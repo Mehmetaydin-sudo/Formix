@@ -111,7 +111,10 @@ fn scan_recursive(path: &Path, depth: usize, options: &TreeOptions) -> Result<Fs
             let file_type = match entry.file_type() {
                 Ok(ft) => ft,
                 Err(err) => {
-                    warn!("Skipping entry with unreadable type {:?}: {}", child_path, err);
+                    warn!(
+                        "Skipping entry with unreadable type {:?}: {}",
+                        child_path, err
+                    );
                     continue;
                 }
             };

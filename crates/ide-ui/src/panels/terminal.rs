@@ -1,19 +1,39 @@
 use egui::{Color32, FontId, RichText, ScrollArea, Ui};
 use ide_core::ThemePalette;
-use ide_runner::TerminalBuffer;
+use ide_lsp::{Diagnostic, DiagnosticSeverity, LspPosition};
+use ide_runner::{OutputStreamKind, TerminalBuffer};
+use std::path::PathBuf;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum BottomPanelTab {
     Terminal,
-    BuildOutput,
+    Output,
+    Problems,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum OutputLineStyle {
+    Stdout,
+    Stderr,
+    Info,
+    Success,
+    Error,
+}
+
+#[derive(Debug, Clone)]
+pub struct OutputLineEntry {
+    pub style: OutputLineStyle,
+    pub text: String,
 }
 
 #[derive(Debug, Default)]
 pub struct TerminalAction {
     pub send_line: Option<String>,
     pub send_ctrl_c: bool,
-    pub clear_output: bool,
+    pub clear_terminal: bool,
     pub restart_shell: bool,
+    pub clear_output: bool,
+    pub jump_to_problem: Option<(PathBuf, LspPosition)>,
 }
 
 pub struct TerminalPanelState {
@@ -21,6 +41,7 @@ pub struct TerminalPanelState {
     pub command_input: String,
     pub command_history: Vec<String>,
     pub history_cursor: Option<usize>,
+    pub output_lines: Vec<OutputLineEntry>,
 }
 
 impl Default for TerminalPanelState {
@@ -30,16 +51,38 @@ impl Default for TerminalPanelState {
             command_input: String::new(),
             command_history: Vec::new(),
             history_cursor: None,
+            output_lines: Vec::new(),
         }
     }
 }
 
+impl TerminalPanelState {
+    pub fn push_output(&mut self, stream: OutputStreamKind, text: String) {
+        let style = match stream {
+            OutputStreamKind::Stdout => OutputLineStyle::Stdout,
+            OutputStreamKind::Stderr => OutputLineStyle::Stderr,
+            OutputStreamKind::System => OutputLineStyle::Info,
+        };
+        self.push_styled_output(style, text);
+    }
+
+    pub fn push_styled_output(&mut self, style: OutputLineStyle, text: String) {
+        if self.output_lines.len() >= 4000 {
+            self.output_lines.drain(0..500);
+        }
+        self.output_lines.push(OutputLineEntry { style, text });
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
 pub fn render_bottom_panel(
     ui: &mut Ui,
     state: &mut TerminalPanelState,
     buffer: &TerminalBuffer,
+    diagnostics: &[Diagnostic],
     shell_label: &str,
     terminal_running: bool,
+    runner_running: bool,
     font_size: f32,
     palette: &ThemePalette,
 ) -> TerminalAction {
@@ -60,39 +103,88 @@ pub fn render_bottom_panel(
         palette.text_primary[1],
         palette.text_primary[2],
     );
+    let err_color = Color32::from_rgb(
+        palette.error_color[0],
+        palette.error_color[1],
+        palette.error_color[2],
+    );
+    let warn_color = Color32::from_rgb(
+        palette.warning_color[0],
+        palette.warning_color[1],
+        palette.warning_color[2],
+    );
+    let info_color = Color32::from_rgb(
+        palette.info_color[0],
+        palette.info_color[1],
+        palette.info_color[2],
+    );
+    let ok_color = Color32::from_rgb(
+        palette.success_color[0],
+        palette.success_color[1],
+        palette.success_color[2],
+    );
+
+    let problems_label = if diagnostics.is_empty() {
+        "Sorunlar (0)".to_string()
+    } else {
+        format!("Sorunlar ({})", diagnostics.len())
+    };
+    let output_label = if runner_running {
+        "Çıktı (çalışıyor...)".to_string()
+    } else {
+        "Çıktı".to_string()
+    };
 
     ui.horizontal(|ui| {
         ui.selectable_value(&mut state.active_tab, BottomPanelTab::Terminal, "Terminal");
+        ui.selectable_value(&mut state.active_tab, BottomPanelTab::Output, output_label);
         ui.selectable_value(
             &mut state.active_tab,
-            BottomPanelTab::BuildOutput,
-            "Build Output",
+            BottomPanelTab::Problems,
+            problems_label,
         );
 
         ui.separator();
-        ui.label(
-            RichText::new(format!(
-                "Shell: {shell_label} ({})",
-                if terminal_running { "running" } else { "stopped" }
-            ))
-            .small()
-            .color(accent),
-        );
+        if state.active_tab == BottomPanelTab::Terminal {
+            ui.label(
+                RichText::new(format!(
+                    "Shell: {shell_label} ({})",
+                    if terminal_running {
+                        "running"
+                    } else {
+                        "stopped"
+                    }
+                ))
+                .small()
+                .color(accent),
+            );
+        }
 
-        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            if ui.small_button("Restart").clicked() {
-                action.restart_shell = true;
-            }
-            if ui.small_button("Clear").clicked() {
-                action.clear_output = true;
-            }
-            if ui
-                .add_enabled(terminal_running, egui::Button::new("Ctrl+C").small())
-                .clicked()
-            {
-                action.send_ctrl_c = true;
-            }
-        });
+        ui.with_layout(
+            egui::Layout::right_to_left(egui::Align::Center),
+            |ui| match state.active_tab {
+                BottomPanelTab::Terminal => {
+                    if ui.small_button("Restart").clicked() {
+                        action.restart_shell = true;
+                    }
+                    if ui.small_button("Clear").clicked() {
+                        action.clear_terminal = true;
+                    }
+                    if ui
+                        .add_enabled(terminal_running, egui::Button::new("Ctrl+C").small())
+                        .clicked()
+                    {
+                        action.send_ctrl_c = true;
+                    }
+                }
+                BottomPanelTab::Output => {
+                    if ui.small_button("Clear").clicked() {
+                        action.clear_output = true;
+                    }
+                }
+                BottomPanelTab::Problems => {}
+            },
+        );
     });
 
     ui.separator();
@@ -126,7 +218,11 @@ pub fn render_bottom_panel(
             ui.add_space(4.0);
 
             ui.horizontal(|ui| {
-                ui.label(RichText::new(">").font(FontId::monospace(font_size)).color(accent));
+                ui.label(
+                    RichText::new(">")
+                        .font(FontId::monospace(font_size))
+                        .color(accent),
+                );
                 let resp = ui.add_enabled(
                     terminal_running,
                     egui::TextEdit::singleline(&mut state.command_input)
@@ -176,15 +272,90 @@ pub fn render_bottom_panel(
                 }
             });
         }
-        BottomPanelTab::BuildOutput => {
-            ui.label(
-                RichText::new(
-                    "One-click Build & Run output (gcc / g++ / cmake / dotnet) will appear here in Phase 2.",
-                )
-                .small()
-                .italics()
-                .color(muted),
-            );
+        BottomPanelTab::Output => {
+            egui::Frame::NONE
+                .fill(term_bg)
+                .inner_margin(egui::Margin::same(6))
+                .show(ui, |ui| {
+                    ScrollArea::both()
+                        .id_salt("build_output_scroll")
+                        .auto_shrink([false, false])
+                        .stick_to_bottom(true)
+                        .show(ui, |ui| {
+                            if state.output_lines.is_empty() {
+                                ui.label(
+                                    RichText::new(
+                                        "Derle (F7) veya Çalıştır (F5) ile canlı derleme ve program çıktıları burada görünür.",
+                                    )
+                                    .small()
+                                    .italics()
+                                    .color(muted),
+                                );
+                            } else {
+                                for entry in &state.output_lines {
+                                    let col = match entry.style {
+                                        OutputLineStyle::Stdout => text_primary,
+                                        OutputLineStyle::Stderr => warn_color,
+                                        OutputLineStyle::Info => info_color,
+                                        OutputLineStyle::Success => ok_color,
+                                        OutputLineStyle::Error => err_color,
+                                    };
+                                    ui.add(
+                                        egui::Label::new(
+                                            RichText::new(&entry.text)
+                                                .font(FontId::monospace(font_size))
+                                                .color(col),
+                                        )
+                                        .selectable(true),
+                                    );
+                                }
+                            }
+                        });
+                });
+        }
+        BottomPanelTab::Problems => {
+            ScrollArea::vertical()
+                .id_salt("problems_list_scroll")
+                .auto_shrink([false, false])
+                .show(ui, |ui| {
+                    if diagnostics.is_empty() {
+                        ui.label(
+                            RichText::new("Herhangi bir LSP hatası veya uyarısı yok.")
+                                .small()
+                                .italics()
+                                .color(muted),
+                        );
+                    } else {
+                        for diag in diagnostics {
+                            let (badge, col) = match diag.severity {
+                                DiagnosticSeverity::Error => ("ERR", err_color),
+                                DiagnosticSeverity::Warning => ("WRN", warn_color),
+                                DiagnosticSeverity::Information | DiagnosticSeverity::Hint => {
+                                    ("INF", info_color)
+                                }
+                            };
+                            let file_name = diag
+                                .file
+                                .file_name()
+                                .and_then(|n| n.to_str())
+                                .unwrap_or("file");
+                            let line_1 = diag.range.start.line + 1;
+                            let col_1 = diag.range.start.character + 1;
+
+                            let row_text = format!(
+                                "[{badge}] {file_name}:{line_1}:{col_1}  —  {}",
+                                diag.message
+                            );
+                            if ui
+                                .selectable_label(false, RichText::new(row_text).color(col))
+                                .clicked()
+                            {
+                                action.jump_to_problem =
+                                    Some((diag.file.clone(), diag.range.start));
+                            }
+                        }
+                    }
+                });
         }
     }
 

@@ -1,13 +1,16 @@
 use egui::{Color32, RichText, Ui};
 use ide_core::{Notification, NotificationLevel, ProfileRegistry, ThemePalette};
 use ide_editor::EditorTab;
+use ide_lsp::LspStatus;
 use std::path::Path;
 
+#[allow(clippy::too_many_arguments)]
 pub fn render_status_bar(
     ui: &mut Ui,
     workspace_root: &Path,
     profiles: &ProfileRegistry,
     active_tab: Option<&EditorTab>,
+    active_lsp_status: Option<&LspStatus>,
     last_notification: Option<&Notification>,
     palette: &ThemePalette,
 ) {
@@ -15,6 +18,16 @@ pub fn render_status_bar(
         palette.text_muted[0],
         palette.text_muted[1],
         palette.text_muted[2],
+    );
+    let warn_color = Color32::from_rgb(
+        palette.warning_color[0],
+        palette.warning_color[1],
+        palette.warning_color[2],
+    );
+    let ok_color = Color32::from_rgb(
+        palette.success_color[0],
+        palette.success_color[1],
+        palette.success_color[2],
     );
 
     ui.horizontal(|ui| {
@@ -30,6 +43,32 @@ pub fn render_status_bar(
                 .color(muted),
         );
 
+        if let Some(lsp_status) = active_lsp_status {
+            ui.separator();
+            match lsp_status {
+                LspStatus::Ready(cmd) => {
+                    ui.label(RichText::new(format!("LSP: {cmd}")).small().color(ok_color));
+                }
+                LspStatus::Starting(cmd) => {
+                    ui.label(
+                        RichText::new(format!("LSP: starting {cmd}..."))
+                            .small()
+                            .color(muted),
+                    );
+                }
+                LspStatus::Unavailable(msg) => {
+                    ui.label(
+                        RichText::new(format!("⚠ LSP: {msg}"))
+                            .small()
+                            .color(warn_color),
+                    );
+                }
+                LspStatus::Stopped => {
+                    ui.label(RichText::new("LSP: stopped").small().color(muted));
+                }
+            }
+        }
+
         if let Some(notif) = last_notification {
             ui.separator();
             let color = match notif.level {
@@ -38,11 +77,7 @@ pub fn render_status_bar(
                     palette.info_color[1],
                     palette.info_color[2],
                 ),
-                NotificationLevel::Warning => Color32::from_rgb(
-                    palette.warning_color[0],
-                    palette.warning_color[1],
-                    palette.warning_color[2],
-                ),
+                NotificationLevel::Warning => warn_color,
                 NotificationLevel::Error => Color32::from_rgb(
                     palette.error_color[0],
                     palette.error_color[1],
@@ -56,13 +91,9 @@ pub fn render_status_bar(
             if let Some(tab) = active_tab {
                 let lang = tab.language_name.as_deref().unwrap_or("Plain Text");
                 ui.label(
-                    RichText::new(format!(
-                        "{}  |  {} lines  |  UTF-8",
-                        lang,
-                        tab.line_count()
-                    ))
-                    .small()
-                    .color(muted),
+                    RichText::new(format!("{}  |  {} lines  |  UTF-8", lang, tab.line_count()))
+                        .small()
+                        .color(muted),
                 );
             } else {
                 ui.label(RichText::new("Ready").small().color(muted));

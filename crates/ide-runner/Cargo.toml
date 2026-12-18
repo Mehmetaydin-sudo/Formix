@@ -9,4 +9,5 @@ crossbeam-channel.workspace = true
 ide-core.workspace = true
 portable-pty.workspace = true
 thiserror.workspace = true
+tokio.workspace = true
 tracing.workspace = true

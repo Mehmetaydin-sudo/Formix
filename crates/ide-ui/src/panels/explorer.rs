@@ -113,7 +113,11 @@ pub fn render_left_panel(
                     if let Some(root) = tree {
                         render_tree_node(ui, root, active_file, true, palette, &mut action);
                     } else {
-                        ui.label(RichText::new("Scanning workspace...").italics().color(muted));
+                        ui.label(
+                            RichText::new("Scanning workspace...")
+                                .italics()
+                                .color(muted),
+                        );
                     }
                 });
         }

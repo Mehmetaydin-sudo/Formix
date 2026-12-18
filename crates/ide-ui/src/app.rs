@@ -1,24 +1,48 @@
-use crate::panels::editor::{render_editor_panel, CenterMode};
+use crate::panels::editor::{render_editor_panel, CenterMode, CompletionPopupState};
 use crate::panels::explorer::{render_left_panel, ExplorerPanelState};
 use crate::panels::inspector::render_inspector_panel;
 use crate::panels::status_bar::render_status_bar;
-use crate::panels::terminal::{render_bottom_panel, TerminalPanelState};
-use crate::worker::{BackgroundWorker, WorkerCommand, WorkerEvent};
+use crate::panels::terminal::{
+    render_bottom_panel, BottomPanelTab, OutputLineStyle, TerminalPanelState,
+};
+use crate::worker::{BackgroundWorker, HighlightWorker, WorkerCommand, WorkerEvent};
+use crossbeam_channel::{unbounded, Receiver};
 use ide_core::{IdeSettings, Notification, ProfileRegistry, ThemeMode, ThemePalette};
-use ide_editor::TabManager;
+use ide_editor::{TabId, TabManager, TextEditDelta};
 use ide_fs::{FsNode, WorkspaceWatcher};
-use ide_runner::{TerminalBuffer, TerminalEvent, TerminalSession};
+use ide_lsp::{
+    char_index_to_utf8_offset, normalize_diagnostic_key, utf8_to_lsp_position, Diagnostic,
+    LspEvent, LspManager, LspPosition, LspStatus,
+};
+use ide_runner::{
+    BuildTaskSpec, CommandContext, ProcessRunner, RunnerEvent, TerminalBuffer, TerminalEvent,
+    TerminalSession,
+};
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 use tokio::runtime::Runtime;
 use tracing::{info, warn};
 
+const LSP_CHANGE_DEBOUNCE: Duration = Duration::from_millis(200);
+
 pub struct FormixApp {
     workspace_root: PathBuf,
     settings: IdeSettings,
     profiles: ProfileRegistry,
     worker: BackgroundWorker,
+    highlighter: HighlightWorker,
+    lsp_manager: LspManager,
+    lsp_rx: Receiver<LspEvent>,
+    lsp_statuses: HashMap<String, LspStatus>,
+    diagnostics_by_file: HashMap<String, Vec<Diagnostic>>,
+    pending_lsp_changes: HashMap<PathBuf, Instant>,
+    completion_popup: CompletionPopupState,
+    pending_jump_file: Option<(PathBuf, LspPosition)>,
+    pending_jump_cursor: Option<LspPosition>,
+    process_runner: ProcessRunner,
+    runner_rx: Receiver<RunnerEvent>,
     watcher: Option<WorkspaceWatcher>,
     file_tree: Option<FsNode>,
     tabs: TabManager,
@@ -78,10 +102,27 @@ impl FormixApp {
             }
         };
 
-        let worker = BackgroundWorker::new(runtime, cc.egui_ctx.clone());
+        let worker = BackgroundWorker::new(Arc::clone(&runtime), cc.egui_ctx.clone());
         worker.dispatch(WorkerCommand::ScanWorkspace {
             root: workspace_root.clone(),
         });
+
+        let highlighter = HighlightWorker::new(&runtime, cc.egui_ctx.clone());
+
+        let repaint_for_lsp = cc.egui_ctx.clone();
+        let lsp_repaint: Arc<dyn Fn() + Send + Sync> = Arc::new(move || {
+            repaint_for_lsp.request_repaint();
+        });
+        let (lsp_tx, lsp_rx) = unbounded();
+        let lsp_manager = LspManager::new(
+            Arc::clone(&runtime),
+            workspace_root.clone(),
+            lsp_tx,
+            Arc::clone(&lsp_repaint),
+        );
+
+        let (runner_tx, runner_rx) = unbounded();
+        let process_runner = ProcessRunner::new(Arc::clone(&runtime), runner_tx, lsp_repaint);
 
         let watcher = match WorkspaceWatcher::new(&workspace_root) {
             Ok(w) => Some(w),
@@ -103,6 +144,17 @@ impl FormixApp {
             settings,
             profiles,
             worker,
+            highlighter,
+            lsp_manager,
+            lsp_rx,
+            lsp_statuses: HashMap::new(),
+            diagnostics_by_file: HashMap::new(),
+            pending_lsp_changes: HashMap::new(),
+            completion_popup: CompletionPopupState::default(),
+            pending_jump_file: None,
+            pending_jump_cursor: None,
+            process_runner,
+            runner_rx,
             watcher,
             file_tree: None,
             tabs: TabManager::new(),
@@ -121,6 +173,7 @@ impl FormixApp {
     }
 
     fn drain_background_events(&mut self) {
+        // 1. Filesystem background worker events.
         while let Ok(event) = self.worker.receiver().try_recv() {
             match event {
                 WorkerEvent::WorkspaceScanned { root, tree } => {
@@ -129,29 +182,65 @@ impl FormixApp {
                     }
                 }
                 WorkerEvent::FileOpened { path, content } => {
-                    let language_name = self
-                        .profiles
-                        .find_for_path(&path)
-                        .map(|p| p.name.clone());
-                    self.tabs.open_file(path.clone(), content, language_name);
+                    let profile_opt = self.profiles.find_for_path(&path).cloned();
+                    let language_name = profile_opt.as_ref().map(|p| p.name.clone());
+                    let grammar_name = profile_opt
+                        .as_ref()
+                        .and_then(|p| p.treesitter_grammar.clone());
+
+                    let tab_id = self.tabs.open_file(
+                        path.clone(),
+                        content.clone(),
+                        language_name,
+                        grammar_name.clone(),
+                    );
                     self.center_mode = CenterMode::Code;
-                    self.last_notification = Some(Notification::info(format!(
-                        "Opened {}",
-                        path.display()
-                    )));
+
+                    if let Some(grammar) = grammar_name {
+                        let rev = self
+                            .tabs
+                            .active_tab()
+                            .map(|t| t.buffer.revision())
+                            .unwrap_or(0);
+                        self.highlighter
+                            .request_parse(tab_id, grammar, rev, content.clone(), None);
+                    }
+
+                    if let Some(profile) = profile_opt {
+                        self.lsp_manager
+                            .did_open(&profile, path.clone(), content, 1);
+                    }
+
+                    if let Some((jump_path, pos)) = self.pending_jump_file.take() {
+                        if normalize_diagnostic_key(&jump_path) == normalize_diagnostic_key(&path) {
+                            self.pending_jump_cursor = Some(pos);
+                        } else {
+                            self.pending_jump_file = Some((jump_path, pos));
+                        }
+                    }
+
+                    self.last_notification =
+                        Some(Notification::info(format!("Opened {}", path.display())));
                 }
                 WorkerEvent::FileSaved { path } => {
                     self.tabs.mark_saved_by_path(&path);
-                    self.last_notification = Some(Notification::info(format!(
-                        "Saved {}",
-                        path.display()
-                    )));
+                    if let Some(profile) = self.profiles.find_for_path(&path).cloned() {
+                        if let Some(tab_id) = self.tabs.find_by_path(&path) {
+                            if let Some(tab) = self.tabs.tabs().iter().find(|t| t.id == tab_id) {
+                                self.lsp_manager.did_save(
+                                    &profile,
+                                    path.clone(),
+                                    tab.buffer.text(),
+                                );
+                            }
+                        }
+                    }
+                    self.last_notification =
+                        Some(Notification::info(format!("Saved {}", path.display())));
                 }
                 WorkerEvent::FileCreated { path } => {
-                    self.last_notification = Some(Notification::info(format!(
-                        "Created {}",
-                        path.display()
-                    )));
+                    self.last_notification =
+                        Some(Notification::info(format!("Created {}", path.display())));
                     self.worker.dispatch(WorkerCommand::ScanWorkspace {
                         root: self.workspace_root.clone(),
                     });
@@ -163,6 +252,126 @@ impl FormixApp {
             }
         }
 
+        // 2. Tree-sitter background highlight results.
+        while let Ok(res) = self.highlighter.receiver().try_recv() {
+            if let Some(tab) = self.tabs.tab_mut(res.tab_id) {
+                tab.set_highlight_spans(res.revision, res.spans);
+            }
+        }
+
+        // 3. LSP events (status, diagnostics, completions).
+        while let Ok(ev) = self.lsp_rx.try_recv() {
+            match ev {
+                LspEvent::StatusChanged { language, status } => {
+                    self.lsp_statuses
+                        .insert(language.to_ascii_lowercase(), status);
+                }
+                LspEvent::Diagnostics { file, diagnostics } => {
+                    let key = normalize_diagnostic_key(&file);
+                    if diagnostics.is_empty() {
+                        self.diagnostics_by_file.remove(&key);
+                    } else {
+                        self.diagnostics_by_file.insert(key, diagnostics);
+                    }
+                }
+                LspEvent::Completions {
+                    request_id,
+                    file,
+                    items,
+                } => {
+                    let active_matches = self
+                        .tabs
+                        .active_tab()
+                        .and_then(|t| t.path.as_deref())
+                        .is_some_and(|p| {
+                            normalize_diagnostic_key(p) == normalize_diagnostic_key(&file)
+                        });
+                    if active_matches {
+                        self.completion_popup.show(request_id, items);
+                    }
+                }
+            }
+        }
+
+        // 4. Flush debounced LSP `didChange` notifications (200ms).
+        let ready_paths: Vec<PathBuf> = self
+            .pending_lsp_changes
+            .iter()
+            .filter(|(_, ts)| ts.elapsed() >= LSP_CHANGE_DEBOUNCE)
+            .map(|(p, _)| p.clone())
+            .collect();
+
+        for path in ready_paths {
+            self.pending_lsp_changes.remove(&path);
+            if let Some(profile) = self.profiles.find_for_path(&path).cloned() {
+                if let Some(tab_id) = self.tabs.find_by_path(&path) {
+                    if let Some(tab) = self.tabs.tabs().iter().find(|t| t.id == tab_id) {
+                        self.lsp_manager.did_change(
+                            &profile,
+                            path,
+                            tab.buffer.text(),
+                            tab.lsp_version,
+                        );
+                    }
+                }
+            }
+        }
+
+        // 5. Build & Run runner output stream events.
+        while let Ok(ev) = self.runner_rx.try_recv() {
+            match ev {
+                RunnerEvent::Started {
+                    label,
+                    command_display,
+                } => {
+                    self.terminal_state.push_styled_output(
+                        OutputLineStyle::Info,
+                        format!("=== [{label}] $ {command_display} ==="),
+                    );
+                }
+                RunnerEvent::OutputLine { stream, line } => {
+                    self.terminal_state.push_output(stream, line);
+                }
+                RunnerEvent::Finished {
+                    label,
+                    exit_code,
+                    elapsed_ms,
+                    stopped,
+                    is_final,
+                } => {
+                    if is_final {
+                        self.process_runner.clear_finished();
+                    }
+                    if stopped {
+                        self.terminal_state.push_styled_output(
+                            OutputLineStyle::Stderr,
+                            format!("=== [{label}] Durduruldu ({elapsed_ms} ms) ==="),
+                        );
+                    } else {
+                        let code = exit_code.unwrap_or(-1);
+                        let style = if code == 0 {
+                            OutputLineStyle::Success
+                        } else {
+                            OutputLineStyle::Error
+                        };
+                        self.terminal_state.push_styled_output(
+                            style,
+                            format!("=== [{label}] Exit code: {code} ({elapsed_ms} ms) ==="),
+                        );
+                    }
+                }
+                RunnerEvent::Failed { label, reason } => {
+                    self.process_runner.clear_finished();
+                    self.terminal_state.push_styled_output(
+                        OutputLineStyle::Error,
+                        format!("=== [{label}] Başlatılamadı: {reason} ==="),
+                    );
+                    self.last_notification = Some(Notification::error(reason));
+                }
+            }
+        }
+
+        // 6. Workspace file watcher.
         if let Some(watcher) = &self.watcher {
             while watcher.receiver().try_recv().is_ok() {
                 self.pending_tree_refresh = true;
@@ -179,6 +388,7 @@ impl FormixApp {
             });
         }
 
+        // 7. Embedded PTY terminal events.
         if let Some(session) = &self.terminal_session {
             while let Ok(event) = session.receiver().try_recv() {
                 match event {
@@ -196,6 +406,23 @@ impl FormixApp {
         }
     }
 
+    fn on_tab_modified(&mut self, tab_id: TabId, delta: Option<TextEditDelta>) {
+        if let Some(tab) = self.tabs.tabs().iter().find(|t| t.id == tab_id) {
+            if let Some(grammar) = tab.grammar_name.clone() {
+                self.highlighter.request_parse(
+                    tab_id,
+                    grammar,
+                    tab.buffer.revision(),
+                    tab.buffer.text(),
+                    delta,
+                );
+            }
+            if let Some(path) = tab.path.clone() {
+                self.pending_lsp_changes.insert(path, Instant::now());
+            }
+        }
+    }
+
     fn save_active_tab(&mut self) {
         let Some(tab) = self.tabs.active_tab() else {
             return;
@@ -207,7 +434,91 @@ impl FormixApp {
             return;
         };
         let content = tab.buffer.text();
-        self.worker.dispatch(WorkerCommand::SaveFile { path, content });
+        self.worker
+            .dispatch(WorkerCommand::SaveFile { path, content });
+    }
+
+    fn trigger_build(&mut self, also_run: bool) {
+        let Some(tab) = self.tabs.active_tab() else {
+            self.last_notification = Some(Notification::warning(
+                "Derlemek için önce bir kaynak dosya açın.",
+            ));
+            return;
+        };
+        let Some(path) = tab.path.clone() else {
+            self.last_notification = Some(Notification::warning(
+                "Kaydedilmemiş sekme derlenemez. Önce dosyayı Explorer'dan oluşturun.",
+            ));
+            return;
+        };
+        let Some(profile) = self.profiles.find_for_path(&path).cloned() else {
+            self.last_notification = Some(Notification::warning(format!(
+                "'{}' uzantısı için tanımlı dil profili bulunamadı.",
+                path.display()
+            )));
+            return;
+        };
+
+        // Ensure latest buffer contents are saved to disk before invoking the compiler.
+        if tab.is_dirty() {
+            let content = tab.buffer.text();
+            if let Err(err) = ide_fs::write_string_to_file(&path, &content) {
+                self.last_notification = Some(Notification::error(format!(
+                    "Derleme öncesi dosya kaydedilemedi: {err}"
+                )));
+                return;
+            }
+            self.tabs.mark_saved_by_path(&path);
+        }
+
+        let ctx = CommandContext::new(self.workspace_root.clone(), Some(path));
+        let mut steps = Vec::new();
+
+        if also_run {
+            let run_spec = match BuildTaskSpec::from_profile_run(&profile, &ctx) {
+                Ok(s) => s,
+                Err(err) => {
+                    self.last_notification = Some(Notification::error(err.to_string()));
+                    return;
+                }
+            };
+
+            // `dotnet run` builds automatically; for C/C++ build first then execute binary.
+            let is_self_building_run = run_spec.command.program.eq_ignore_ascii_case("dotnet");
+            if !is_self_building_run {
+                match BuildTaskSpec::from_profile_build(&profile, &ctx) {
+                    Ok(build_spec) => {
+                        steps.push((format!("Derle ({})", profile.name), build_spec.command));
+                    }
+                    Err(err) => {
+                        self.last_notification = Some(Notification::error(err.to_string()));
+                        return;
+                    }
+                }
+            }
+            steps.push((format!("Çalıştır ({})", profile.name), run_spec.command));
+        } else {
+            match BuildTaskSpec::from_profile_build(&profile, &ctx) {
+                Ok(build_spec) => {
+                    steps.push((format!("Derle ({})", profile.name), build_spec.command));
+                }
+                Err(err) => {
+                    self.last_notification = Some(Notification::error(err.to_string()));
+                    return;
+                }
+            }
+        }
+
+        self.settings.show_bottom_terminal = true;
+        self.terminal_state.active_tab = BottomPanelTab::Output;
+        self.process_runner
+            .start_steps(steps, self.workspace_root.clone());
+    }
+
+    fn stop_running_process(&mut self) {
+        if self.process_runner.stop() {
+            self.last_notification = Some(Notification::info("Çalışan süreç durduruluyor..."));
+        }
     }
 
     fn switch_workspace(&mut self, new_root: PathBuf) {
@@ -223,8 +534,12 @@ impl FormixApp {
         self.workspace_root = new_root.clone();
         self.explorer_state.workspace_input = new_root.display().to_string();
         self.file_tree = None;
-        self.worker
-            .dispatch(WorkerCommand::ScanWorkspace { root: new_root.clone() });
+        self.diagnostics_by_file.clear();
+        self.lsp_statuses.clear();
+        self.lsp_manager.set_workspace_root(new_root.clone());
+        self.worker.dispatch(WorkerCommand::ScanWorkspace {
+            root: new_root.clone(),
+        });
 
         self.watcher = WorkspaceWatcher::new(&new_root).ok();
         self.restart_terminal();
@@ -248,14 +563,17 @@ impl FormixApp {
     }
 
     fn handle_shortcuts(&mut self, ctx: &egui::Context) {
-        let (save, new_tab, undo, redo) = ctx.input(|i| {
+        let (save, new_tab, undo, redo, build_key, run_key, stop_key) = ctx.input(|i| {
             let cmd = i.modifiers.command;
+            let shift = i.modifiers.shift;
             (
                 cmd && i.key_pressed(egui::Key::S),
                 cmd && i.key_pressed(egui::Key::N),
-                cmd && !i.modifiers.shift && i.key_pressed(egui::Key::Z),
-                cmd && (i.key_pressed(egui::Key::Y)
-                    || (i.modifiers.shift && i.key_pressed(egui::Key::Z))),
+                cmd && !shift && i.key_pressed(egui::Key::Z),
+                cmd && (i.key_pressed(egui::Key::Y) || (shift && i.key_pressed(egui::Key::Z))),
+                i.key_pressed(egui::Key::F7),
+                !shift && i.key_pressed(egui::Key::F5),
+                shift && i.key_pressed(egui::Key::F5),
             )
         });
 
@@ -268,25 +586,79 @@ impl FormixApp {
         }
         if undo {
             if let Some(tab) = self.tabs.active_tab_mut() {
-                tab.undo();
+                if tab.undo() {
+                    let id = tab.id;
+                    self.on_tab_modified(id, None);
+                }
             }
         }
         if redo {
             if let Some(tab) = self.tabs.active_tab_mut() {
-                tab.redo();
+                if tab.redo() {
+                    let id = tab.id;
+                    self.on_tab_modified(id, None);
+                }
             }
         }
+        if build_key {
+            self.trigger_build(false);
+        }
+        if run_key {
+            self.trigger_build(true);
+        }
+        if stop_key {
+            self.stop_running_process();
+        }
+    }
+
+    fn active_lsp_status(&self) -> Option<&LspStatus> {
+        let active_lang = self
+            .tabs
+            .active_tab()
+            .and_then(|t| t.language_name.as_deref())
+            .map(str::to_ascii_lowercase);
+        if let Some(lang) = active_lang {
+            if let Some(st) = self.lsp_statuses.get(&lang) {
+                return Some(st);
+            }
+        }
+        // Surface any Unavailable warning even if another tab is selected.
+        self.lsp_statuses
+            .values()
+            .find(|s| matches!(s, LspStatus::Unavailable(_)))
+            .or_else(|| self.lsp_statuses.values().next())
+    }
+
+    fn all_diagnostics_flat(&self) -> Vec<Diagnostic> {
+        let mut all = Vec::new();
+        for list in self.diagnostics_by_file.values() {
+            all.extend(list.iter().cloned());
+        }
+        all.sort_by(|a, b| {
+            a.file
+                .cmp(&b.file)
+                .then(a.range.start.line.cmp(&b.range.start.line))
+                .then(a.range.start.character.cmp(&b.range.start.character))
+        });
+        all
     }
 }
 
 impl eframe::App for FormixApp {
+    fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
+        info!("Shutting down Formix IDE background servers and processes...");
+        self.process_runner.stop();
+        self.lsp_manager.shutdown_all();
+        self.terminal_session = None;
+    }
+
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         self.drain_background_events();
         self.handle_shortcuts(ctx);
 
         let palette = ThemePalette::for_mode(self.settings.theme);
 
-        // Top menu bar
+        // Top menu bar + Build/Run/Stop toolbar
         egui::TopBottomPanel::top("formix_menu_bar").show(ctx, |ui| {
             egui::menu::bar(ui, |ui| {
                 ui.menu_button("File", |ui| {
@@ -317,7 +689,7 @@ impl eframe::App for FormixApp {
                         &mut self.settings.show_right_inspector,
                         "Properties Inspector",
                     );
-                    ui.checkbox(&mut self.settings.show_bottom_terminal, "Bottom Terminal");
+                    ui.checkbox(&mut self.settings.show_bottom_terminal, "Bottom Panel");
                     ui.separator();
                     let next_theme = match self.settings.theme {
                         ThemeMode::Dark => ("Switch to Light Theme", ThemeMode::Light),
@@ -336,18 +708,54 @@ impl eframe::App for FormixApp {
                     } else {
                         for profile in self.profiles.profiles() {
                             ui.label(format!(
-                                "{}  [{}]  (LSP: {})",
+                                "{}  [{}]  (Grammar: {}, LSP: {})",
                                 profile.name,
                                 profile.extensions.join(", "),
+                                profile.treesitter_grammar.as_deref().unwrap_or("none"),
                                 profile.lsp_command
                             ));
                         }
                     }
                 });
+
+                ui.separator();
+
+                let has_active_file = self
+                    .tabs
+                    .active_tab()
+                    .and_then(|t| t.path.as_deref())
+                    .is_some();
+                let is_running = self.process_runner.is_running();
+
+                if ui
+                    .add_enabled(
+                        has_active_file && !is_running,
+                        egui::Button::new("🔨 Derle (F7)").small(),
+                    )
+                    .clicked()
+                {
+                    self.trigger_build(false);
+                }
+                if ui
+                    .add_enabled(
+                        has_active_file && !is_running,
+                        egui::Button::new("▶ Çalıştır (F5)").small(),
+                    )
+                    .clicked()
+                {
+                    self.trigger_build(true);
+                }
+                if ui
+                    .add_enabled(is_running, egui::Button::new("⏹ Durdur (Shift+F5)").small())
+                    .clicked()
+                {
+                    self.stop_running_process();
+                }
             });
         });
 
         // Bottom status bar (placed first so terminal panel docks cleanly above it)
+        let active_lsp = self.active_lsp_status().cloned();
         egui::TopBottomPanel::bottom("formix_status_bar")
             .exact_height(24.0)
             .show(ctx, |ui| {
@@ -356,13 +764,15 @@ impl eframe::App for FormixApp {
                     &self.workspace_root,
                     &self.profiles,
                     self.tabs.active_tab(),
+                    active_lsp.as_ref(),
                     self.last_notification.as_ref(),
                     &palette,
                 );
             });
 
-        // Bottom embedded terminal panel
+        // Bottom panel (Terminal / Output / Problems)
         if self.settings.show_bottom_terminal {
+            let all_diags = self.all_diagnostics_flat();
             let term_action = egui::TopBottomPanel::bottom("formix_terminal_panel")
                 .resizable(true)
                 .default_height(220.0)
@@ -372,8 +782,10 @@ impl eframe::App for FormixApp {
                         ui,
                         &mut self.terminal_state,
                         &self.terminal_buffer,
+                        &all_diags,
                         &self.terminal_shell_name,
                         self.terminal_running,
+                        self.process_runner.is_running(),
                         self.settings.terminal_font_size,
                         &palette,
                     )
@@ -383,9 +795,8 @@ impl eframe::App for FormixApp {
             if let Some(line) = term_action.send_line {
                 if let Some(session) = self.terminal_session.as_mut() {
                     if let Err(err) = session.send_line(&line) {
-                        self.last_notification = Some(Notification::error(format!(
-                            "Terminal write failed: {err}"
-                        )));
+                        self.last_notification =
+                            Some(Notification::error(format!("Terminal write failed: {err}")));
                     }
                 }
             }
@@ -394,11 +805,24 @@ impl eframe::App for FormixApp {
                     let _ = session.send_ctrl_c();
                 }
             }
-            if term_action.clear_output {
+            if term_action.clear_terminal {
                 self.terminal_buffer.clear();
+            }
+            if term_action.clear_output {
+                self.terminal_state.output_lines.clear();
             }
             if term_action.restart_shell {
                 self.restart_terminal();
+            }
+            if let Some((file, pos)) = term_action.jump_to_problem {
+                if let Some(existing_id) = self.tabs.find_by_path(&file) {
+                    self.tabs.set_active(existing_id);
+                    self.center_mode = CenterMode::Code;
+                    self.pending_jump_cursor = Some(pos);
+                } else {
+                    self.pending_jump_file = Some((file.clone(), pos));
+                    self.worker.dispatch(WorkerCommand::OpenFile { path: file });
+                }
             }
         }
 
@@ -448,22 +872,26 @@ impl eframe::App for FormixApp {
                 .default_width(260.0)
                 .min_width(200.0)
                 .show(ctx, |ui| {
-                    render_inspector_panel(
-                        ui,
-                        self.tabs.active_tab(),
-                        &self.profiles,
-                        &palette,
-                    );
+                    render_inspector_panel(ui, self.tabs.active_tab(), &self.profiles, &palette);
                 });
         }
 
         // Center Editor / Designer panel
+        let active_diags: Vec<Diagnostic> = active_path
+            .as_deref()
+            .and_then(|p| self.diagnostics_by_file.get(&normalize_diagnostic_key(p)))
+            .cloned()
+            .unwrap_or_default();
+
         let editor_action = egui::CentralPanel::default()
             .show(ctx, |ui| {
                 render_editor_panel(
                     ui,
                     &mut self.tabs,
                     &self.profiles,
+                    &active_diags,
+                    &mut self.completion_popup,
+                    &mut self.pending_jump_cursor,
                     &mut self.center_mode,
                     self.settings.show_line_numbers,
                     self.settings.editor_font_size,
@@ -476,7 +904,15 @@ impl eframe::App for FormixApp {
             self.tabs.set_active(id);
         }
         if let Some(id) = editor_action.close_tab {
-            self.tabs.close_tab(id);
+            if let Some(closed) = self.tabs.close_tab(id) {
+                self.highlighter.remove_tab(id);
+                if let Some(path) = closed.path {
+                    self.pending_lsp_changes.remove(&path);
+                    if let Some(profile) = self.profiles.find_for_path(&path).cloned() {
+                        self.lsp_manager.did_close(&profile, path);
+                    }
+                }
+            }
         }
         if editor_action.new_untitled {
             self.tabs.new_untitled();
@@ -487,17 +923,48 @@ impl eframe::App for FormixApp {
         }
         if editor_action.undo {
             if let Some(tab) = self.tabs.active_tab_mut() {
-                tab.undo();
+                if tab.undo() {
+                    let id = tab.id;
+                    self.on_tab_modified(id, None);
+                }
             }
         }
         if editor_action.redo {
             if let Some(tab) = self.tabs.active_tab_mut() {
-                tab.redo();
+                if tab.redo() {
+                    let id = tab.id;
+                    self.on_tab_modified(id, None);
+                }
+            }
+        }
+        if let Some((tab_id, delta)) = editor_action.text_edited {
+            self.on_tab_modified(tab_id, delta);
+        }
+        if let Some(cursor_char_idx) = editor_action.trigger_completion {
+            if let Some(tab) = self.tabs.active_tab() {
+                if let Some(path) = tab.path.clone() {
+                    if let Some(profile) = self.profiles.find_for_path(&path).cloned() {
+                        // Sync latest content immediately so LSP completion sees what was just typed.
+                        let text = tab.buffer.text();
+                        let version = tab.lsp_version;
+                        self.pending_lsp_changes.remove(&path);
+                        self.lsp_manager
+                            .did_change(&profile, path.clone(), text.clone(), version);
+
+                        let byte_off = char_index_to_utf8_offset(&text, cursor_char_idx);
+                        let pos = utf8_to_lsp_position(&text, byte_off);
+                        if let Some(req_id) =
+                            self.lsp_manager.request_completion(&profile, path, pos)
+                        {
+                            self.completion_popup.request_id = req_id;
+                        }
+                    }
+                }
             }
         }
 
-        // Periodic gentle repaint to pick up watcher events when idle.
-        ctx.request_repaint_after(Duration::from_millis(250));
+        // Periodic gentle repaint to flush debounced LSP edits and file watcher events.
+        ctx.request_repaint_after(Duration::from_millis(120));
     }
 }
 

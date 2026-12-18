@@ -16,6 +16,7 @@ egui.workspace = true
 ide-core.workspace = true
 ide-editor.workspace = true
 ide-fs.workspace = true
+ide-lsp.workspace = true
 ide-runner.workspace = true
 tokio.workspace = true
 tracing.workspace = true

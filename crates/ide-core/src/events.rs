@@ -39,17 +39,9 @@ impl Notification {
 /// Decoupled events sent from background tasks to the UI layer.
 #[derive(Debug, Clone)]
 pub enum AppEvent {
-    FileOpened {
-        path: PathBuf,
-        content: String,
-    },
-    FileSaved {
-        path: PathBuf,
-    },
-    FileOperationFailed {
-        path: PathBuf,
-        reason: String,
-    },
+    FileOpened { path: PathBuf, content: String },
+    FileSaved { path: PathBuf },
+    FileOperationFailed { path: PathBuf, reason: String },
     WorkspaceTreeInvalidated,
     Notification(Notification),
 }

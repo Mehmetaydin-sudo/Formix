@@ -35,6 +35,8 @@ impl CommandSpec {
 pub struct LanguageProfile {
     pub name: String,
     pub extensions: Vec<String>,
+    #[serde(default)]
+    pub treesitter_grammar: Option<String>,
     pub lsp_command: String,
     #[serde(default)]
     pub lsp_args: Vec<String>,
@@ -52,10 +54,11 @@ fn default_codegen_target() -> String {
 
 impl LanguageProfile {
     pub fn from_toml_str(content: &str, source_path: &Path) -> Result<Self, CoreError> {
-        let mut profile: Self = toml::from_str(content).map_err(|source| CoreError::ParseProfile {
-            path: source_path.to_path_buf(),
-            source,
-        })?;
+        let mut profile: Self =
+            toml::from_str(content).map_err(|source| CoreError::ParseProfile {
+                path: source_path.to_path_buf(),
+                source: Box::new(source),
+            })?;
 
         if profile.name.trim().is_empty() {
             return Err(CoreError::InvalidProfile {
@@ -332,8 +335,19 @@ codegen_target = "csharp-avalonia"
 
         assert!(registry.warnings().is_empty());
         assert_eq!(registry.len(), 3);
-        assert!(registry.find_for_path(Path::new("main.c")).is_some());
-        assert!(registry.find_for_path(Path::new("main.cpp")).is_some());
-        assert!(registry.find_for_path(Path::new("Program.cs")).is_some());
+        let c = registry
+            .find_for_path(Path::new("main.c"))
+            .expect("C profile");
+        assert_eq!(c.treesitter_grammar.as_deref(), Some("c"));
+
+        let cpp = registry
+            .find_for_path(Path::new("main.cpp"))
+            .expect("C++ profile");
+        assert_eq!(cpp.treesitter_grammar.as_deref(), Some("cpp"));
+
+        let cs = registry
+            .find_for_path(Path::new("Program.cs"))
+            .expect("C# profile");
+        assert_eq!(cs.treesitter_grammar.as_deref(), Some("csharp"));
     }
 }

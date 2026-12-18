@@ -43,9 +43,7 @@ pub fn render_inspector_panel(
                         ui.end_row();
 
                         ui.label(RichText::new("Modified").small().color(muted));
-                        ui.label(
-                            RichText::new(if tab.is_dirty() { "Yes" } else { "No" }).small(),
-                        );
+                        ui.label(RichText::new(if tab.is_dirty() { "Yes" } else { "No" }).small());
                         ui.end_row();
                     });
 
@@ -54,11 +52,7 @@ pub fn render_inspector_panel(
                 ui.label(RichText::new("Matched Language Profile").strong().small());
                 ui.add_space(4.0);
 
-                if let Some(profile) = tab
-                    .path
-                    .as_deref()
-                    .and_then(|p| profiles.find_for_path(p))
-                {
+                if let Some(profile) = tab.path.as_deref().and_then(|p| profiles.find_for_path(p)) {
                     egui::Grid::new("profile_properties_grid")
                         .num_columns(2)
                         .spacing([12.0, 4.0])

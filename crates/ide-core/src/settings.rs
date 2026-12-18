@@ -1,16 +1,11 @@
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub enum ThemeMode {
+    #[default]
     Dark,
     Light,
-}
-
-impl Default for ThemeMode {
-    fn default() -> Self {
-        Self::Dark
-    }
 }
 
 /// Platform-neutral RGB palette used by UI crates to style panels consistently.
@@ -27,6 +22,23 @@ pub struct ThemePalette {
     pub error_color: [u8; 3],
     pub warning_color: [u8; 3],
     pub info_color: [u8; 3],
+    pub success_color: [u8; 3],
+    pub syntax: SyntaxPalette,
+}
+
+/// Syntax highlighting colors for dark and light themes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SyntaxPalette {
+    pub plain: [u8; 3],
+    pub keyword: [u8; 3],
+    pub type_name: [u8; 3],
+    pub function: [u8; 3],
+    pub string: [u8; 3],
+    pub number: [u8; 3],
+    pub comment: [u8; 3],
+    pub operator: [u8; 3],
+    pub preprocessor: [u8; 3],
+    pub punctuation: [u8; 3],
 }
 
 impl ThemePalette {
@@ -44,6 +56,19 @@ impl ThemePalette {
                 error_color: [235, 102, 102],
                 warning_color: [235, 185, 86],
                 info_color: [98, 178, 235],
+                success_color: [115, 201, 145],
+                syntax: SyntaxPalette {
+                    plain: [220, 224, 232],
+                    keyword: [198, 120, 221],
+                    type_name: [229, 192, 123],
+                    function: [97, 175, 239],
+                    string: [152, 195, 121],
+                    number: [209, 154, 102],
+                    comment: [118, 128, 146],
+                    operator: [86, 182, 194],
+                    preprocessor: [224, 108, 117],
+                    punctuation: [171, 178, 191],
+                },
             },
             ThemeMode::Light => Self {
                 background: [244, 245, 248],
@@ -57,6 +82,19 @@ impl ThemePalette {
                 error_color: [196, 45, 45],
                 warning_color: [180, 118, 12],
                 info_color: [32, 108, 186],
+                success_color: [34, 134, 58],
+                syntax: SyntaxPalette {
+                    plain: [36, 41, 47],
+                    keyword: [166, 38, 164],
+                    type_name: [152, 104, 1],
+                    function: [64, 120, 242],
+                    string: [80, 161, 79],
+                    number: [183, 107, 1],
+                    comment: [132, 141, 151],
+                    operator: [1, 132, 188],
+                    preprocessor: [207, 34, 46],
+                    punctuation: [88, 96, 105],
+                },
             },
         }
     }

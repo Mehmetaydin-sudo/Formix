@@ -1,11 +1,49 @@
-use egui::{Color32, FontId, RichText, ScrollArea, Ui};
-use ide_core::{ProfileRegistry, ThemePalette};
-use ide_editor::{TabId, TabManager};
+use egui::text::{CCursor, CCursorRange, LayoutJob};
+use egui::{Color32, FontId, Pos2, RichText, ScrollArea, Stroke, TextFormat, Ui};
+use ide_core::{ProfileRegistry, SyntaxPalette, ThemePalette};
+use ide_editor::{HighlightSpan, TabId, TabManager, TextEditDelta, TokenKind};
+use ide_lsp::{
+    char_index_to_utf8_offset, lsp_to_utf8_offset, utf8_offset_to_char_index, CompletionItem,
+    Diagnostic, DiagnosticSeverity, LspPosition,
+};
+use std::sync::Arc;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CenterMode {
     Code,
     DesignerPreview,
+}
+
+/// Interactive state for the floating LSP autocomplete popup.
+#[derive(Debug, Default)]
+pub struct CompletionPopupState {
+    pub visible: bool,
+    pub request_id: u64,
+    pub items: Vec<CompletionItem>,
+    pub selected: usize,
+    pub anchor_pos: Pos2,
+    pub cursor_char_idx: usize,
+}
+
+impl CompletionPopupState {
+    pub fn close(&mut self) {
+        self.visible = false;
+        self.items.clear();
+        self.selected = 0;
+    }
+
+    pub fn show(&mut self, request_id: u64, items: Vec<CompletionItem>) {
+        if request_id != self.request_id {
+            return;
+        }
+        if items.is_empty() {
+            self.close();
+        } else {
+            self.items = items;
+            self.selected = 0;
+            self.visible = true;
+        }
+    }
 }
 
 #[derive(Debug, Default)]
@@ -16,29 +54,27 @@ pub struct EditorAction {
     pub select_tab: Option<TabId>,
     pub undo: bool,
     pub redo: bool,
+    pub text_edited: Option<(TabId, Option<TextEditDelta>)>,
+    pub trigger_completion: Option<usize>,
 }
 
+#[allow(clippy::too_many_arguments)]
 pub fn render_editor_panel(
     ui: &mut Ui,
     tabs: &mut TabManager,
     profiles: &ProfileRegistry,
+    active_diagnostics: &[Diagnostic],
+    completion_popup: &mut CompletionPopupState,
+    pending_jump: &mut Option<LspPosition>,
     center_mode: &mut CenterMode,
     show_line_numbers: bool,
     font_size: f32,
     palette: &ThemePalette,
 ) -> EditorAction {
     let mut action = EditorAction::default();
-    let muted = Color32::from_rgb(
-        palette.text_muted[0],
-        palette.text_muted[1],
-        palette.text_muted[2],
-    );
-    let accent = Color32::from_rgb(palette.accent[0], palette.accent[1], palette.accent[2]);
-    let dirty_color = Color32::from_rgb(
-        palette.dirty_indicator[0],
-        palette.dirty_indicator[1],
-        palette.dirty_indicator[2],
-    );
+    let muted = color32(palette.text_muted);
+    let accent = color32(palette.accent);
+    let dirty_color = color32(palette.dirty_indicator);
 
     // Top tab strip + toolbar
     ui.horizontal(|ui| {
@@ -64,15 +100,22 @@ pub fn render_editor_panel(
 
                         if ui.selectable_label(is_active, text).clicked() {
                             action.select_tab = Some(tab.id);
+                            completion_popup.close();
                         }
                         if ui.small_button("×").on_hover_text("Close tab").clicked() {
                             action.close_tab = Some(tab.id);
+                            completion_popup.close();
                         }
                         ui.separator();
                     }
 
-                    if ui.small_button("+").on_hover_text("New Untitled (Ctrl+N)").clicked() {
+                    if ui
+                        .small_button("+")
+                        .on_hover_text("New Untitled (Ctrl+N)")
+                        .clicked()
+                    {
                         action.new_untitled = true;
+                        completion_popup.close();
                     }
                 });
             });
@@ -84,7 +127,13 @@ pub fn render_editor_panel(
 
             let (can_save, can_undo, can_redo) = tabs
                 .active_tab()
-                .map(|t| (t.path.is_some() && t.is_dirty(), t.buffer.can_undo(), t.buffer.can_redo()))
+                .map(|t| {
+                    (
+                        t.path.is_some() && t.is_dirty(),
+                        t.buffer.can_undo(),
+                        t.buffer.can_redo(),
+                    )
+                })
                 .unwrap_or((false, false, false));
 
             if ui
@@ -113,39 +162,33 @@ pub fn render_editor_panel(
 
     ui.separator();
 
-    match *center_mode {
-        CenterMode::DesignerPreview => {
-            ui.centered_and_justified(|ui| {
-                ui.vertical_centered(|ui| {
-                    ui.add_space(40.0);
-                    ui.heading("Visual Form Designer (Phase 3)");
-                    ui.add_space(8.0);
-                    ui.label(
-                        RichText::new(
-                            "Drag-and-drop canvas, snap-to-grid, resizing, and .uidesign.json editing will be wired here using ide-designer.",
-                        )
-                        .color(muted),
-                    );
-                    ui.add_space(6.0);
-                    ui.label(
-                        RichText::new(
-                            "Phase 1 already includes the universal JSON UI IR schema (FormDesign / WidgetNode) in crates/ide-designer.",
-                        )
-                        .small()
-                        .color(accent),
-                    );
-                });
+    if *center_mode == CenterMode::DesignerPreview {
+        ui.centered_and_justified(|ui| {
+            ui.vertical_centered(|ui| {
+                ui.add_space(40.0);
+                ui.heading("Visual Form Designer (Phase 3)");
+                ui.add_space(8.0);
+                ui.label(
+                    RichText::new(
+                        "Drag-and-drop canvas, snap-to-grid, resizing, and .uidesign.json editing will be wired here using ide-designer.",
+                    )
+                    .color(muted),
+                );
+                ui.add_space(6.0);
+                ui.label(
+                    RichText::new(
+                        "Phase 1 already includes the universal JSON UI IR schema (FormDesign / WidgetNode) in crates/ide-designer.",
+                    )
+                    .small()
+                    .color(accent),
+                );
             });
-            return action;
-        }
-        CenterMode::Code => {}
+        });
+        return action;
     }
 
     if let Some(tab) = tabs.active_tab_mut() {
-        let matched_profile = tab
-            .path
-            .as_deref()
-            .and_then(|p| profiles.find_for_path(p));
+        let matched_profile = tab.path.as_deref().and_then(|p| profiles.find_for_path(p));
 
         ui.horizontal(|ui| {
             let path_label = tab
@@ -157,9 +200,10 @@ pub fn render_editor_panel(
 
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 if let Some(profile) = matched_profile {
+                    let grammar = profile.treesitter_grammar.as_deref().unwrap_or("plain");
                     ui.label(
                         RichText::new(format!(
-                            "{} | LSP: {} | Target: {}",
+                            "{} ({grammar}) | LSP: {} | Target: {}",
                             profile.name, profile.lsp_command, profile.codegen_target
                         ))
                         .small()
@@ -172,8 +216,82 @@ pub fn render_editor_panel(
         });
         ui.separator();
 
+        // Intercept completion navigation keys BEFORE TextEdit processes them.
+        let mut accept_completion_idx: Option<usize> = None;
+        if completion_popup.visible && !completion_popup.items.is_empty() {
+            ui.input_mut(|i| {
+                if i.consume_key(egui::Modifiers::NONE, egui::Key::ArrowDown) {
+                    completion_popup.selected =
+                        (completion_popup.selected + 1) % completion_popup.items.len();
+                } else if i.consume_key(egui::Modifiers::NONE, egui::Key::ArrowUp) {
+                    if completion_popup.selected == 0 {
+                        completion_popup.selected = completion_popup.items.len() - 1;
+                    } else {
+                        completion_popup.selected -= 1;
+                    }
+                } else if i.consume_key(egui::Modifiers::NONE, egui::Key::Enter)
+                    || i.consume_key(egui::Modifiers::NONE, egui::Key::Tab)
+                {
+                    accept_completion_idx = Some(completion_popup.selected);
+                } else if i.consume_key(egui::Modifiers::NONE, egui::Key::Escape) {
+                    completion_popup.close();
+                }
+            });
+        }
+
+        let ctrl_space_pressed = ui.input_mut(|i| {
+            i.consume_key(egui::Modifiers::CTRL, egui::Key::Space)
+                || i.consume_key(egui::Modifiers::COMMAND, egui::Key::Space)
+        });
+
         let line_count = tab.line_count();
         let available_height = ui.available_height();
+        let spans_snapshot = Arc::clone(&tab.highlight_spans);
+        let diags_snapshot: Vec<Diagnostic> = active_diagnostics.to_vec();
+        let syntax_palette = palette.syntax;
+        let err_color = color32(palette.error_color);
+        let warn_color = color32(palette.warning_color);
+        let info_color = color32(palette.info_color);
+        let editor_id = ui.make_persistent_id(("formix_code_editor", tab.id));
+
+        let mut layouter = move |ui: &Ui, text: &str, wrap_width: f32| {
+            let mut job = build_highlighted_layout_job(
+                text,
+                &spans_snapshot,
+                &diags_snapshot,
+                font_size,
+                &syntax_palette,
+                err_color,
+                warn_color,
+                info_color,
+            );
+            job.wrap.max_width = wrap_width;
+            ui.fonts(|f| f.layout_job(job))
+        };
+
+        let mut cursor_to_apply: Option<usize> = None;
+
+        // Apply accepted completion item into the buffer before rendering.
+        if let Some(idx) = accept_completion_idx {
+            if let Some(item) = completion_popup.items.get(idx).cloned() {
+                let insert = item.insert_text.unwrap_or(item.label);
+                let new_cursor = apply_completion_to_text(
+                    &mut tab.edit_cache,
+                    completion_popup.cursor_char_idx,
+                    &insert,
+                );
+                let delta = tab.commit_cache_to_buffer();
+                action.text_edited = Some((tab.id, delta));
+                cursor_to_apply = Some(new_cursor);
+            }
+            completion_popup.close();
+        }
+
+        // Apply pending jump from Problems panel.
+        if let Some(target_pos) = pending_jump.take() {
+            let byte_off = lsp_to_utf8_offset(&tab.edit_cache, target_pos);
+            cursor_to_apply = Some(utf8_offset_to_char_index(&tab.edit_cache, byte_off));
+        }
 
         ScrollArea::both()
             .id_salt(("editor_code_scroll", tab.id))
@@ -200,20 +318,166 @@ pub fn render_editor_panel(
                         ui.separator();
                     }
 
-                    let response = ui.add_sized(
-                        [ui.available_width(), available_height.max(300.0)],
-                        egui::TextEdit::multiline(&mut tab.edit_cache)
-                            .font(FontId::monospace(font_size))
-                            .code_editor()
-                            .lock_focus(true)
-                            .desired_width(f32::INFINITY),
-                    );
+                    let mut output = egui::TextEdit::multiline(&mut tab.edit_cache)
+                        .id(editor_id)
+                        .font(FontId::monospace(font_size))
+                        .code_editor()
+                        .lock_focus(true)
+                        .desired_width(f32::INFINITY)
+                        .min_size(egui::vec2(
+                            ui.available_width(),
+                            available_height.max(300.0),
+                        ))
+                        .layouter(&mut layouter)
+                        .show(ui);
 
-                    if response.changed() {
-                        tab.commit_cache_to_buffer();
+                    // Update cursor if a jump or completion insertion occurred.
+                    if let Some(new_char_idx) = cursor_to_apply {
+                        let ccursor = CCursor::new(new_char_idx);
+                        output
+                            .state
+                            .cursor
+                            .set_char_range(Some(CCursorRange::one(ccursor)));
+                        output.state.store(ui.ctx(), output.response.id);
+                        output.response.request_focus();
+                    }
+
+                    let current_cursor_char = output
+                        .cursor_range
+                        .map(|r| r.primary.ccursor.index)
+                        .unwrap_or(completion_popup.cursor_char_idx);
+
+                    if let Some(range) = output.cursor_range {
+                        let caret_rect = output.galley.pos_from_cursor(&range.primary);
+                        let screen_pos = output.galley_pos
+                            + egui::vec2(caret_rect.min.x, caret_rect.max.y + 4.0);
+                        completion_popup.anchor_pos = screen_pos;
+                        completion_popup.cursor_char_idx = current_cursor_char;
+                    }
+
+                    if output.response.changed() {
+                        let delta = tab.commit_cache_to_buffer();
+                        action.text_edited = Some((tab.id, delta));
+
+                        // Trigger completion automatically on `.`, `->`, `::`.
+                        let byte_pos =
+                            char_index_to_utf8_offset(&tab.edit_cache, current_cursor_char);
+                        let before = &tab.edit_cache[..byte_pos];
+                        if before.ends_with('.') || before.ends_with("->") || before.ends_with("::")
+                        {
+                            action.trigger_completion = Some(current_cursor_char);
+                        } else if before
+                            .chars()
+                            .last()
+                            .is_some_and(|c| c.is_whitespace() || matches!(c, ';' | ')' | '}'))
+                        {
+                            completion_popup.close();
+                        }
+                    }
+
+                    if ctrl_space_pressed && output.response.has_focus() {
+                        action.trigger_completion = Some(current_cursor_char);
+                    }
+
+                    // Show diagnostic tooltip when hovering over an underlined diagnostic range.
+                    if !active_diagnostics.is_empty() && output.response.hovered() {
+                        if let Some(pointer_pos) = ui.ctx().pointer_hover_pos() {
+                            let local = pointer_pos - output.galley_pos;
+                            let hovered_cursor = output.galley.cursor_from_pos(local);
+                            let hover_byte = char_index_to_utf8_offset(
+                                &tab.edit_cache,
+                                hovered_cursor.ccursor.index,
+                            );
+
+                            let matching: Vec<&Diagnostic> = active_diagnostics
+                                .iter()
+                                .filter(|d| {
+                                    let (s, e) = diagnostic_byte_span(&tab.edit_cache, d);
+                                    hover_byte >= s && hover_byte <= e
+                                })
+                                .collect();
+
+                            if !matching.is_empty() {
+                                egui::show_tooltip_at_pointer(
+                                    ui.ctx(),
+                                    ui.layer_id(),
+                                    egui::Id::new("lsp_diag_tooltip"),
+                                    |ui| {
+                                        ui.set_max_width(440.0);
+                                        for diag in matching {
+                                            let (badge, col) = match diag.severity {
+                                                DiagnosticSeverity::Error => ("Error", err_color),
+                                                DiagnosticSeverity::Warning => {
+                                                    ("Warning", warn_color)
+                                                }
+                                                DiagnosticSeverity::Information
+                                                | DiagnosticSeverity::Hint => ("Info", info_color),
+                                            };
+                                            ui.horizontal_wrapped(|ui| {
+                                                ui.label(
+                                                    RichText::new(format!("[{badge}]"))
+                                                        .strong()
+                                                        .color(col),
+                                                );
+                                                ui.label(&diag.message);
+                                            });
+                                        }
+                                    },
+                                );
+                            }
+                        }
                     }
                 });
             });
+
+        // Floating autocomplete popup (`egui::Area`).
+        if completion_popup.visible && !completion_popup.items.is_empty() {
+            let mut clicked_idx: Option<usize> = None;
+            egui::Area::new(egui::Id::new("lsp_completion_popup"))
+                .order(egui::Order::Foreground)
+                .fixed_pos(completion_popup.anchor_pos)
+                .show(ui.ctx(), |ui| {
+                    egui::Frame::popup(ui.style()).show(ui, |ui| {
+                        ui.set_min_width(240.0);
+                        ui.set_max_width(420.0);
+                        ScrollArea::vertical()
+                            .id_salt("lsp_completion_scroll")
+                            .max_height(210.0)
+                            .show(ui, |ui| {
+                                for (idx, item) in completion_popup.items.iter().enumerate() {
+                                    let is_selected = idx == completion_popup.selected;
+                                    let label_text = if let Some(detail) = &item.detail {
+                                        format!("{}   —   {}", item.label, detail)
+                                    } else {
+                                        item.label.clone()
+                                    };
+                                    let resp = ui.selectable_label(
+                                        is_selected,
+                                        RichText::new(label_text)
+                                            .font(FontId::monospace(font_size - 1.0)),
+                                    );
+                                    if resp.clicked() {
+                                        clicked_idx = Some(idx);
+                                    }
+                                }
+                            });
+                    });
+                });
+
+            if let Some(idx) = clicked_idx {
+                if let Some(item) = completion_popup.items.get(idx).cloned() {
+                    let insert = item.insert_text.unwrap_or(item.label);
+                    let _ = apply_completion_to_text(
+                        &mut tab.edit_cache,
+                        completion_popup.cursor_char_idx,
+                        &insert,
+                    );
+                    let delta = tab.commit_cache_to_buffer();
+                    action.text_edited = Some((tab.id, delta));
+                }
+                completion_popup.close();
+            }
+        }
     } else {
         ui.centered_and_justified(|ui| {
             ui.vertical_centered(|ui| {
@@ -221,8 +485,10 @@ pub fn render_editor_panel(
                 ui.heading("Formix IDE");
                 ui.add_space(8.0);
                 ui.label(
-                    RichText::new("Open a file from the Explorer panel or create a new untitled tab.")
-                        .color(muted),
+                    RichText::new(
+                        "Open a file from the Explorer panel or create a new untitled tab.",
+                    )
+                    .color(muted),
                 );
                 ui.add_space(12.0);
                 if ui.button("New Untitled File (Ctrl+N)").clicked() {
@@ -233,4 +499,172 @@ pub fn render_editor_panel(
     }
 
     action
+}
+
+#[allow(clippy::too_many_arguments)]
+fn build_highlighted_layout_job(
+    text: &str,
+    spans: &[HighlightSpan],
+    diagnostics: &[Diagnostic],
+    font_size: f32,
+    syntax: &SyntaxPalette,
+    err_color: Color32,
+    warn_color: Color32,
+    info_color: Color32,
+) -> LayoutJob {
+    let mut job = LayoutJob::default();
+    let font_id = FontId::monospace(font_size);
+
+    if text.is_empty() {
+        return job;
+    }
+
+    // Precompute diagnostic byte spans with severity colors.
+    let diag_ranges: Vec<(usize, usize, Color32)> = diagnostics
+        .iter()
+        .map(|d| {
+            let (s, e) = diagnostic_byte_span(text, d);
+            let col = match d.severity {
+                DiagnosticSeverity::Error => err_color,
+                DiagnosticSeverity::Warning => warn_color,
+                DiagnosticSeverity::Information | DiagnosticSeverity::Hint => info_color,
+            };
+            (s, e, col)
+        })
+        .collect();
+
+    // Collect boundary cut points from both highlight spans and diagnostics.
+    let mut cuts = Vec::with_capacity(spans.len() * 2 + diag_ranges.len() * 2 + 2);
+    cuts.push(0usize);
+    cuts.push(text.len());
+
+    for span in spans {
+        let s = clamp_char_boundary(text, span.start_byte);
+        let e = clamp_char_boundary(text, span.end_byte);
+        if s < e {
+            cuts.push(s);
+            cuts.push(e);
+        }
+    }
+    for &(s, e, _) in &diag_ranges {
+        let s = clamp_char_boundary(text, s);
+        let e = clamp_char_boundary(text, e);
+        if s < e {
+            cuts.push(s);
+            cuts.push(e);
+        }
+    }
+    cuts.sort_unstable();
+    cuts.dedup();
+
+    let mut span_cursor = 0usize;
+    for pair in cuts.windows(2) {
+        let start = pair[0];
+        let end = pair[1];
+        if start >= end {
+            continue;
+        }
+
+        while span_cursor < spans.len() && spans[span_cursor].end_byte <= start {
+            span_cursor += 1;
+        }
+
+        let token_kind = spans
+            .get(span_cursor)
+            .filter(|sp| sp.start_byte <= start && sp.end_byte >= end)
+            .map(|sp| sp.token_kind)
+            .unwrap_or(TokenKind::Plain);
+
+        let underline = diag_ranges
+            .iter()
+            .find(|&&(ds, de, _)| ds <= start && de >= end)
+            .map(|&(_, _, col)| Stroke::new(1.5_f32, col))
+            .unwrap_or(Stroke::NONE);
+
+        let fg = token_color(token_kind, syntax);
+        job.append(
+            &text[start..end],
+            0.0,
+            TextFormat {
+                font_id: font_id.clone(),
+                color: fg,
+                underline,
+                ..Default::default()
+            },
+        );
+    }
+
+    job
+}
+
+fn diagnostic_byte_span(text: &str, diag: &Diagnostic) -> (usize, usize) {
+    let start = clamp_char_boundary(text, lsp_to_utf8_offset(text, diag.range.start));
+    let mut end = clamp_char_boundary(text, lsp_to_utf8_offset(text, diag.range.end));
+
+    if end <= start && start < text.len() {
+        // Expand zero-width diagnostic to the next token/character on the same line.
+        let mut iter = text[start..].char_indices();
+        if let Some((_, first_ch)) = iter.next() {
+            if first_ch == '\n' {
+                end = start;
+            } else {
+                end = start + first_ch.len_utf8();
+                for (rel, ch) in iter {
+                    if ch.is_alphanumeric() || ch == '_' {
+                        end = start + rel + ch.len_utf8();
+                    } else {
+                        break;
+                    }
+                }
+            }
+        }
+    }
+
+    (start, end.max(start))
+}
+
+fn clamp_char_boundary(text: &str, byte_idx: usize) -> usize {
+    let mut idx = byte_idx.min(text.len());
+    while idx > 0 && !text.is_char_boundary(idx) {
+        idx -= 1;
+    }
+    idx
+}
+
+fn apply_completion_to_text(text: &mut String, cursor_char_idx: usize, insert: &str) -> usize {
+    let byte_pos = char_index_to_utf8_offset(text, cursor_char_idx);
+    let prefix = &text[..byte_pos];
+
+    // Replace any partially typed identifier immediately before the cursor.
+    let mut replace_start = byte_pos;
+    for (idx, ch) in prefix.char_indices().rev() {
+        if ch.is_alphanumeric() || ch == '_' {
+            replace_start = idx;
+        } else {
+            break;
+        }
+    }
+
+    text.replace_range(replace_start..byte_pos, insert);
+    utf8_offset_to_char_index(text, replace_start + insert.len())
+}
+
+fn token_color(kind: TokenKind, syntax: &SyntaxPalette) -> Color32 {
+    let rgb = match kind {
+        TokenKind::Plain => syntax.plain,
+        TokenKind::Keyword => syntax.keyword,
+        TokenKind::Type => syntax.type_name,
+        TokenKind::Function => syntax.function,
+        TokenKind::String => syntax.string,
+        TokenKind::Number => syntax.number,
+        TokenKind::Comment => syntax.comment,
+        TokenKind::Operator => syntax.operator,
+        TokenKind::Preprocessor => syntax.preprocessor,
+        TokenKind::Punctuation => syntax.punctuation,
+    };
+    color32(rgb)
+}
+
+fn color32(rgb: [u8; 3]) -> Color32 {
+    Color32::from_rgb(rgb[0], rgb[1], rgb[2])
 }

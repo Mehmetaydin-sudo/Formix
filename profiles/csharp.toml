@@ -1,8 +1,9 @@
 name = "C#"
 extensions = [".cs", ".csproj"]
+treesitter_grammar = "csharp"
 lsp_command = "csharp-ls"
 lsp_args = []
-build_command = "dotnet build"
-run_command = "dotnet run"
+build_command = "dotnet build {project_dir}"
+run_command = "dotnet run --project {project_dir}"
 supports_designer = true
 codegen_target = "csharp-avalonia"

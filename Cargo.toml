@@ -32,9 +32,14 @@ tokio = { version = "1.43", features = ["rt-multi-thread", "macros", "sync", "pr
 toml = "0.8"
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+tree-sitter = "0.25"
+tree-sitter-c = "0.23"
+tree-sitter-cpp = "0.23"
+tree-sitter-c-sharp = "0.23"
 
 ide-core = { path = "crates/ide-core" }
 ide-fs = { path = "crates/ide-fs" }
 ide-editor = { path = "crates/ide-editor" }
+ide-lsp = { path = "crates/ide-lsp" }
 ide-runner = { path = "crates/ide-runner" }
 ide-designer = { path = "crates/ide-designer" }

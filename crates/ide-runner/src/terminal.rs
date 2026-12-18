@@ -216,7 +216,10 @@ impl TerminalSession {
         let (tx, rx): (Sender<TerminalEvent>, Receiver<TerminalEvent>) = unbounded();
         let shell_name = shell.display_name.clone();
 
-        info!("Spawned embedded PTY terminal ({}) in {:?}", shell_name, cwd);
+        info!(
+            "Spawned embedded PTY terminal ({}) in {:?}",
+            shell_name, cwd
+        );
 
         thread::Builder::new()
             .name("formix-pty-reader".to_string())
@@ -226,9 +229,8 @@ impl TerminalSession {
                 loop {
                     match reader.read(&mut buf) {
                         Ok(0) => {
-                            let _ = tx.send(TerminalEvent::Exited(format!(
-                                "[{shell_name} exited]"
-                            )));
+                            let _ =
+                                tx.send(TerminalEvent::Exited(format!("[{shell_name} exited]")));
                             if let Some(ref notify) = on_event_notify {
                                 notify();
                             }

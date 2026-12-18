@@ -1,8 +1,9 @@
 name = "C++"
 extensions = [".cpp", ".hpp", ".cc", ".cxx", ".hxx"]
+treesitter_grammar = "cpp"
 lsp_command = "clangd"
 lsp_args = ["--background-index"]
-build_command = "g++ -std=c++20 -Wall -Wextra -g {file} -o {output}"
-run_command = "{output}"
+build_command = "g++ -std=c++20 -Wall -Wextra -g {file} -o {project_dir}/{file_stem}{exe_ext}"
+run_command = "{project_dir}/{file_stem}{exe_ext}"
 supports_designer = true
 codegen_target = "cpp-gtk4"

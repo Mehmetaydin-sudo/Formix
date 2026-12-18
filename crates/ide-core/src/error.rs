@@ -24,7 +24,7 @@ pub enum CoreError {
     ParseProfile {
         path: PathBuf,
         #[source]
-        source: toml::de::Error,
+        source: Box<toml::de::Error>,
     },
 
     #[error("invalid profile '{path}': {reason}")]

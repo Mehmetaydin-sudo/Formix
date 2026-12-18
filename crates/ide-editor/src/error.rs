@@ -14,4 +14,7 @@ pub enum EditorError {
 
     #[error("tab not found: {0}")]
     TabNotFound(u64),
+
+    #[error("failed to initialize tree-sitter grammar: {0}")]
+    GrammarInit(String),
 }
