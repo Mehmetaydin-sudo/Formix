@@ -1,0 +1,9 @@
+[package]
+name = "ide-codegen"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+ide-designer.workspace = true
+thiserror.workspace = true

@@ -1,0 +1,40 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/ide-core",
+    "crates/ide-fs",
+    "crates/ide-editor",
+    "crates/ide-lsp",
+    "crates/ide-runner",
+    "crates/ide-designer",
+    "crates/ide-codegen",
+    "crates/ide-ui",
+]
+default-members = ["crates/ide-ui"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+
+[workspace.dependencies]
+anyhow = "1.0"
+crossbeam-channel = "0.5"
+eframe = "0.31"
+egui = "0.31"
+notify = "6.1"
+portable-pty = "0.8"
+ropey = "1.6"
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+thiserror = "2.0"
+tokio = { version = "1.43", features = ["rt-multi-thread", "macros", "sync", "process", "io-util", "time"] }
+toml = "0.8"
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+
+ide-core = { path = "crates/ide-core" }
+ide-fs = { path = "crates/ide-fs" }
+ide-editor = { path = "crates/ide-editor" }
+ide-runner = { path = "crates/ide-runner" }
+ide-designer = { path = "crates/ide-designer" }

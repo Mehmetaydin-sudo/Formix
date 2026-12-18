@@ -1,0 +1,11 @@
+pub mod error;
+pub mod events;
+pub mod profile;
+pub mod settings;
+
+pub use error::CoreError;
+pub use events::{AppEvent, Notification, NotificationLevel};
+pub use profile::{
+    normalize_extension, CommandSpec, LanguageProfile, ProfileLoadWarning, ProfileRegistry,
+};
+pub use settings::{IdeSettings, ThemeMode, ThemePalette};

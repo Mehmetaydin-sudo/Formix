@@ -1,0 +1,22 @@
+[package]
+name = "ide-ui"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "formix"
+path = "src/main.rs"
+
+[dependencies]
+anyhow.workspace = true
+crossbeam-channel.workspace = true
+eframe.workspace = true
+egui.workspace = true
+ide-core.workspace = true
+ide-editor.workspace = true
+ide-fs.workspace = true
+ide-runner.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true

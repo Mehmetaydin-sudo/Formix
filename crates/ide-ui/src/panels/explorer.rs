@@ -1,0 +1,183 @@
+use egui::{Color32, RichText, ScrollArea, Ui};
+use ide_core::ThemePalette;
+use ide_fs::FsNode;
+use std::path::{Path, PathBuf};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LeftPanelTab {
+    Explorer,
+    Toolbox,
+}
+
+#[derive(Debug, Default)]
+pub struct ExplorerAction {
+    pub open_file: Option<PathBuf>,
+    pub refresh_tree: bool,
+    pub change_workspace: Option<PathBuf>,
+    pub create_file_relative: Option<String>,
+}
+
+pub struct ExplorerPanelState {
+    pub active_tab: LeftPanelTab,
+    pub workspace_input: String,
+    pub new_file_input: String,
+    pub show_new_file_row: bool,
+}
+
+impl ExplorerPanelState {
+    pub fn new(workspace_root: &Path) -> Self {
+        Self {
+            active_tab: LeftPanelTab::Explorer,
+            workspace_input: workspace_root.display().to_string(),
+            new_file_input: String::new(),
+            show_new_file_row: false,
+        }
+    }
+}
+
+pub fn render_left_panel(
+    ui: &mut Ui,
+    state: &mut ExplorerPanelState,
+    tree: Option<&FsNode>,
+    active_file: Option<&Path>,
+    palette: &ThemePalette,
+) -> ExplorerAction {
+    let mut action = ExplorerAction::default();
+    let muted = Color32::from_rgb(
+        palette.text_muted[0],
+        palette.text_muted[1],
+        palette.text_muted[2],
+    );
+
+    ui.horizontal(|ui| {
+        ui.selectable_value(&mut state.active_tab, LeftPanelTab::Explorer, "Explorer");
+        ui.selectable_value(&mut state.active_tab, LeftPanelTab::Toolbox, "Toolbox");
+    });
+    ui.separator();
+
+    match state.active_tab {
+        LeftPanelTab::Explorer => {
+            ui.horizontal(|ui| {
+                ui.label(RichText::new("Workspace").small().color(muted));
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if ui.small_button("Refresh").clicked() {
+                        action.refresh_tree = true;
+                    }
+                    if ui.small_button("+ File").clicked() {
+                        state.show_new_file_row = !state.show_new_file_row;
+                    }
+                });
+            });
+
+            ui.horizontal(|ui| {
+                let response = ui.add(
+                    egui::TextEdit::singleline(&mut state.workspace_input)
+                        .desired_width(ui.available_width() - 48.0)
+                        .hint_text("Workspace folder path..."),
+                );
+                let submit = response.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+                if ui.small_button("Open").clicked() || submit {
+                    let trimmed = state.workspace_input.trim();
+                    if !trimmed.is_empty() {
+                        action.change_workspace = Some(PathBuf::from(trimmed));
+                    }
+                }
+            });
+
+            if state.show_new_file_row {
+                ui.add_space(4.0);
+                ui.horizontal(|ui| {
+                    let resp = ui.add(
+                        egui::TextEdit::singleline(&mut state.new_file_input)
+                            .desired_width(ui.available_width() - 56.0)
+                            .hint_text("e.g. src/main.c"),
+                    );
+                    let enter = resp.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+                    if ui.small_button("Create").clicked() || enter {
+                        let rel = state.new_file_input.trim().to_string();
+                        if !rel.is_empty() {
+                            action.create_file_relative = Some(rel);
+                            state.new_file_input.clear();
+                            state.show_new_file_row = false;
+                        }
+                    }
+                });
+            }
+
+            ui.separator();
+
+            ScrollArea::both()
+                .id_salt("explorer_tree_scroll")
+                .auto_shrink([false, false])
+                .show(ui, |ui| {
+                    if let Some(root) = tree {
+                        render_tree_node(ui, root, active_file, true, palette, &mut action);
+                    } else {
+                        ui.label(RichText::new("Scanning workspace...").italics().color(muted));
+                    }
+                });
+        }
+        LeftPanelTab::Toolbox => {
+            ui.label(RichText::new("Visual Form Toolbox").strong());
+            ui.add_space(4.0);
+            ui.label(
+                RichText::new(
+                    "Drag-and-drop widgets into the visual canvas will be enabled in Phase 3 (ide-designer).",
+                )
+                .small()
+                .color(muted),
+            );
+            ui.separator();
+            for (kind, desc) in [
+                ("Window", "Top-level form container"),
+                ("Panel", "Nested layout container"),
+                ("Button", "Clickable push button"),
+                ("Label", "Static text display"),
+                ("TextBox", "Editable text field"),
+                ("CheckBox", "Boolean toggle control"),
+            ] {
+                ui.add_enabled(false, egui::Button::new(format!("[{kind}]  {desc}")));
+                ui.add_space(2.0);
+            }
+        }
+    }
+
+    action
+}
+
+fn render_tree_node(
+    ui: &mut Ui,
+    node: &FsNode,
+    active_file: Option<&Path>,
+    default_open: bool,
+    palette: &ThemePalette,
+    action: &mut ExplorerAction,
+) {
+    if node.is_dir() {
+        let id = ui.make_persistent_id(&node.path);
+        egui::CollapsingHeader::new(format!("📁 {}", node.name))
+            .id_salt(id)
+            .default_open(default_open)
+            .show(ui, |ui| {
+                if node.children.is_empty() {
+                    let muted = Color32::from_rgb(
+                        palette.text_muted[0],
+                        palette.text_muted[1],
+                        palette.text_muted[2],
+                    );
+                    ui.label(RichText::new("(empty)").small().italics().color(muted));
+                } else {
+                    for child in &node.children {
+                        render_tree_node(ui, child, active_file, false, palette, action);
+                    }
+                }
+            });
+    } else {
+        let is_selected = active_file == Some(node.path.as_path());
+        let label = format!("📄 {}", node.name);
+        let response = ui.selectable_label(is_selected, label);
+        if response.clicked() {
+            action.open_file = Some(node.path.clone());
+        }
+    }
+}

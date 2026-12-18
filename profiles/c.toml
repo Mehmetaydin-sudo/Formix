@@ -1,0 +1,8 @@
+name = "C"
+extensions = [".c", ".h"]
+lsp_command = "clangd"
+lsp_args = ["--background-index"]
+build_command = "gcc -Wall -Wextra -g {file} -o {output}"
+run_command = "{output}"
+supports_designer = false
+codegen_target = "none"

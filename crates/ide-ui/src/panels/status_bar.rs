@@ -1,0 +1,72 @@
+use egui::{Color32, RichText, Ui};
+use ide_core::{Notification, NotificationLevel, ProfileRegistry, ThemePalette};
+use ide_editor::EditorTab;
+use std::path::Path;
+
+pub fn render_status_bar(
+    ui: &mut Ui,
+    workspace_root: &Path,
+    profiles: &ProfileRegistry,
+    active_tab: Option<&EditorTab>,
+    last_notification: Option<&Notification>,
+    palette: &ThemePalette,
+) {
+    let muted = Color32::from_rgb(
+        palette.text_muted[0],
+        palette.text_muted[1],
+        palette.text_muted[2],
+    );
+
+    ui.horizontal(|ui| {
+        ui.label(
+            RichText::new(format!("Workspace: {}", workspace_root.display()))
+                .small()
+                .color(muted),
+        );
+        ui.separator();
+        ui.label(
+            RichText::new(format!("Profiles: {}", profiles.len()))
+                .small()
+                .color(muted),
+        );
+
+        if let Some(notif) = last_notification {
+            ui.separator();
+            let color = match notif.level {
+                NotificationLevel::Info => Color32::from_rgb(
+                    palette.info_color[0],
+                    palette.info_color[1],
+                    palette.info_color[2],
+                ),
+                NotificationLevel::Warning => Color32::from_rgb(
+                    palette.warning_color[0],
+                    palette.warning_color[1],
+                    palette.warning_color[2],
+                ),
+                NotificationLevel::Error => Color32::from_rgb(
+                    palette.error_color[0],
+                    palette.error_color[1],
+                    palette.error_color[2],
+                ),
+            };
+            ui.label(RichText::new(&notif.message).small().color(color));
+        }
+
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            if let Some(tab) = active_tab {
+                let lang = tab.language_name.as_deref().unwrap_or("Plain Text");
+                ui.label(
+                    RichText::new(format!(
+                        "{}  |  {} lines  |  UTF-8",
+                        lang,
+                        tab.line_count()
+                    ))
+                    .small()
+                    .color(muted),
+                );
+            } else {
+                ui.label(RichText::new("Ready").small().color(muted));
+            }
+        });
+    });
+}

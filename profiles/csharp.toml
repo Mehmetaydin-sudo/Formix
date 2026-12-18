@@ -1,0 +1,8 @@
+name = "C#"
+extensions = [".cs", ".csproj"]
+lsp_command = "csharp-ls"
+lsp_args = []
+build_command = "dotnet build"
+run_command = "dotnet run"
+supports_designer = true
+codegen_target = "csharp-avalonia"
