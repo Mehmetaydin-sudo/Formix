@@ -342,6 +342,10 @@ fn fallback_compiler(program: &str) -> Option<&'static str> {
         Some("clang")
     } else if program.eq_ignore_ascii_case("g++") {
         Some("clang++")
+    } else if program.eq_ignore_ascii_case("python") {
+        Some("python3")
+    } else if program.eq_ignore_ascii_case("python3") {
+        Some("python")
     } else {
         None
     }

@@ -10,15 +10,17 @@ use std::path::{Path, PathBuf};
 pub enum ProjectTemplateKind {
     CSharpAvalonia,
     CppGtk4,
+    PythonPySide6,
 }
 
 impl ProjectTemplateKind {
-    pub const ALL: [Self; 2] = [Self::CSharpAvalonia, Self::CppGtk4];
+    pub const ALL: [Self; 3] = [Self::CSharpAvalonia, Self::CppGtk4, Self::PythonPySide6];
 
     pub const fn display_name(self) -> &'static str {
         match self {
             Self::CSharpAvalonia => "C# Avalonia Desktop (.NET 8)",
             Self::CppGtk4 => "C++ GTK4 Desktop (CMake)",
+            Self::PythonPySide6 => "Python PySide6 Desktop (Qt6)",
         }
     }
 
@@ -28,6 +30,9 @@ impl ProjectTemplateKind {
                 "Cross-platform .NET 8 Avalonia UI desktop app ready for F5 Build & Run."
             }
             Self::CppGtk4 => "Native C++20 GTK4 desktop app configured with CMake + PkgConfig.",
+            Self::PythonPySide6 => {
+                "Cross-platform Python 3 + PySide6 (Qt6) desktop app ready for F5 Run."
+            }
         }
     }
 
@@ -35,6 +40,7 @@ impl ProjectTemplateKind {
         match self {
             Self::CSharpAvalonia => "csharp_avalonia",
             Self::CppGtk4 => "cpp_gtk4",
+            Self::PythonPySide6 => "python_pyside6",
         }
     }
 }
@@ -90,6 +96,9 @@ pub fn create_project_from_template(
         }
         ProjectTemplateKind::CppGtk4 => {
             write_cpp_gtk4_project_files(&project_dir, &project_name)?;
+        }
+        ProjectTemplateKind::PythonPySide6 => {
+            write_python_pyside6_project_files(&project_dir)?;
         }
     }
 
@@ -254,6 +263,31 @@ int main(int argc, char** argv) {{
     Ok(())
 }
 
+fn write_python_pyside6_project_files(project_dir: &Path) -> Result<(), CodegenError> {
+    let requirements = "PySide6>=6.7\n";
+    let main_py = r#"from __future__ import annotations
+
+import sys
+from PySide6.QtWidgets import QApplication
+from main_form import MainForm
+
+
+def main() -> int:
+    app = QApplication(sys.argv)
+    window = MainForm()
+    window.show()
+    return app.exec()
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
+"#;
+
+    write_file(&project_dir.join("requirements.txt"), requirements)?;
+    write_file(&project_dir.join("main.py"), main_py)?;
+    Ok(())
+}
+
 fn write_file(path: &Path, content: &str) -> Result<(), CodegenError> {
     fs::write(path, content).map_err(|source| CodegenError::WriteFile {
         path: path.to_path_buf(),
@@ -334,6 +368,32 @@ mod tests {
             fs::read_to_string(created.project_dir.join("main_form_ui.hpp")).expect("read hpp");
         assert!(hpp.contains("gtk_button_new_with_label(\"Say Hello\")"));
         assert!(hpp.contains("g_signal_connect(btn_greet, \"clicked\""));
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn scaffolds_complete_python_pyside6_desktop_project() {
+        let root = unique_temp_dir("python");
+        let created =
+            create_project_from_template(&root, "PyDesktopApp", ProjectTemplateKind::PythonPySide6)
+                .expect("create python project");
+
+        assert_eq!(created.project_name, "PyDesktopApp");
+        assert_eq!(created.codegen_target, "python_pyside6");
+        assert!(created.project_dir.join("requirements.txt").is_file());
+        assert!(created.project_dir.join("main.py").is_file());
+        assert!(created.project_dir.join("MainForm.uidesign.json").is_file());
+        assert!(created.project_dir.join("main_form_ui.py").is_file());
+        assert!(created.project_dir.join("main_form.py").is_file());
+
+        let req = fs::read_to_string(created.project_dir.join("requirements.txt"))
+            .expect("read requirements");
+        assert!(req.contains("PySide6>=6.7"));
+
+        let main_py = fs::read_to_string(created.project_dir.join("main.py")).expect("read main");
+        assert!(main_py.contains("QApplication"));
+        assert!(main_py.contains("MainForm"));
 
         let _ = fs::remove_dir_all(&root);
     }

@@ -1,18 +1,21 @@
 use crate::panels::designer::{render_designer_panel, DesignerCanvasState};
 use crate::panels::editor::{render_editor_panel, CenterMode, CompletionPopupState};
 use crate::panels::explorer::{render_left_panel, ExplorerPanelState, LeftPanelTab};
+use crate::panels::git::{render_diff_view, GitAvailability, GitPanelAction, GitPanelState};
 use crate::panels::inspector::{render_inspector_panel, InspectorPanelState};
 use crate::panels::palette::{render_palette_overlay, CommandId, PaletteState};
+use crate::panels::settings::{render_settings_modal, SettingsModalState};
 use crate::panels::status_bar::render_status_bar;
 use crate::panels::terminal::{
     render_bottom_panel, BottomPanelTab, OutputLineStyle, TerminalPanelState,
 };
 use crate::worker::{
-    is_uidesign_file, BackgroundWorker, HighlightWorker, WorkerCommand, WorkerEvent,
+    is_uidesign_file, BackgroundWorker, GitCommand, GitEvent, GitWorker, HighlightWorker,
+    WorkerCommand, WorkerEvent,
 };
 use crossbeam_channel::{unbounded, Receiver};
 use ide_codegen::{sanitize_project_name, ProjectTemplateKind};
-use ide_core::{IdeSettings, Notification, ProfileRegistry, ThemeMode, ThemePalette};
+use ide_core::{AppSettings, Notification, ProfileRegistry, ThemeMode, ThemePalette};
 use ide_dap::{
     DapClient, DapCommand, DapEvent, DapLaunchConfig, DapStatus, StackFrameInfo, VariableInfo,
 };
@@ -35,18 +38,23 @@ use tokio::runtime::Runtime;
 use tracing::{info, warn};
 
 const LSP_CHANGE_DEBOUNCE: Duration = Duration::from_millis(200);
+const AUTO_SAVE_DEBOUNCE: Duration = Duration::from_millis(1200);
 
 pub struct FormixApp {
     workspace_root: PathBuf,
-    settings: IdeSettings,
+    settings: AppSettings,
+    settings_modal: SettingsModalState,
     profiles: ProfileRegistry,
     worker: BackgroundWorker,
+    git_worker: GitWorker,
+    git_state: GitPanelState,
     highlighter: HighlightWorker,
     lsp_manager: LspManager,
     lsp_rx: Receiver<LspEvent>,
     lsp_statuses: HashMap<String, LspStatus>,
     diagnostics_by_file: HashMap<String, Vec<Diagnostic>>,
     pending_lsp_changes: HashMap<PathBuf, Instant>,
+    pending_auto_saves: HashMap<PathBuf, Instant>,
     completion_popup: CompletionPopupState,
     pending_jump_file: Option<(PathBuf, LspPosition)>,
     pending_jump_cursor: Option<LspPosition>,
@@ -96,12 +104,12 @@ impl FormixApp {
         workspace_root: PathBuf,
         profiles_dir: PathBuf,
     ) -> Self {
-        let mut settings = IdeSettings {
-            profiles_dir: profiles_dir.clone(),
-            ..IdeSettings::default()
-        };
+        let mut settings = AppSettings::load_or_default();
+        settings.profiles_dir = profiles_dir.clone();
+        settings.sanitize();
 
         apply_theme(&cc.egui_ctx, settings.theme);
+        cc.egui_ctx.set_zoom_factor(settings.ui_scale);
 
         let (profiles, startup_notification) = match ProfileRegistry::load_from_dir(&profiles_dir) {
             Ok(reg) => {
@@ -135,6 +143,11 @@ impl FormixApp {
         let worker = BackgroundWorker::new(Arc::clone(&runtime), cc.egui_ctx.clone());
         worker.dispatch(WorkerCommand::ScanWorkspace {
             root: workspace_root.clone(),
+        });
+
+        let git_worker = GitWorker::new(Arc::clone(&runtime), cc.egui_ctx.clone());
+        git_worker.dispatch(GitCommand::Refresh {
+            repo_dir: workspace_root.clone(),
         });
 
         let highlighter = HighlightWorker::new(&runtime, cc.egui_ctx.clone());
@@ -185,20 +198,28 @@ impl FormixApp {
             .unwrap_or_else(|| "csharp_avalonia".to_string());
         let designer_canvas = DesignerCanvasState {
             selected_codegen_target: default_codegen_target,
+            auto_generate_on_save: settings.designer_auto_codegen_on_save,
             ..DesignerCanvasState::default()
         };
+        let mut designer_doc = DesignerDocument::new_empty("MainForm");
+        designer_doc.design.grid_size = settings.designer_grid_size;
+        designer_doc.design.snap_to_grid = settings.designer_snap_to_grid;
 
         Self {
             workspace_root,
             settings,
+            settings_modal: SettingsModalState::default(),
             profiles,
             worker,
+            git_worker,
+            git_state: GitPanelState::default(),
             highlighter,
             lsp_manager,
             lsp_rx,
             lsp_statuses: HashMap::new(),
             diagnostics_by_file: HashMap::new(),
             pending_lsp_changes: HashMap::new(),
+            pending_auto_saves: HashMap::new(),
             completion_popup: CompletionPopupState::default(),
             pending_jump_file: None,
             pending_jump_cursor: None,
@@ -217,7 +238,7 @@ impl FormixApp {
             palette_state: PaletteState::default(),
             tabs: TabManager::new(),
             center_mode: CenterMode::Code,
-            designer_doc: DesignerDocument::new_empty("MainForm"),
+            designer_doc,
             designer_canvas,
             inspector_state: InspectorPanelState::default(),
             explorer_state,
@@ -641,6 +662,159 @@ impl FormixApp {
                 }
             }
         }
+
+        // 8. Background Git worker events.
+        while let Ok(ev) = self.git_worker.receiver().try_recv() {
+            self.git_state.busy = false;
+            match ev {
+                GitEvent::StatusUpdated { status, branches } => {
+                    self.git_state.availability = GitAvailability::Ready;
+                    self.git_state.status = Some(status);
+                    self.git_state.branches = branches;
+                }
+                GitEvent::NotARepository => {
+                    self.git_state.availability = GitAvailability::NotARepository;
+                    self.git_state.status = None;
+                    self.git_state.branches.clear();
+                }
+                GitEvent::GitNotInstalled => {
+                    self.git_state.availability = GitAvailability::GitNotInstalled;
+                    self.git_state.status = None;
+                    self.git_state.branches.clear();
+                }
+                GitEvent::DiffLoaded(diff) => {
+                    self.git_state.active_diff = Some(diff);
+                    self.center_mode = CenterMode::Code;
+                }
+                GitEvent::CommitSucceeded(summary) => {
+                    self.git_state.commit_message.clear();
+                    self.git_state.active_diff = None;
+                    self.last_notification = Some(Notification::info(summary));
+                }
+                GitEvent::OperationMessage(notif) => {
+                    self.last_notification = Some(notif);
+                }
+                GitEvent::Error(msg) => {
+                    if self.git_state.status.is_none() {
+                        self.git_state.availability = GitAvailability::Error(msg.clone());
+                    }
+                    self.last_notification = Some(Notification::error(msg));
+                }
+            }
+        }
+
+        // 9. Debounced auto-save for modified tabs when enabled in settings.
+        if self.settings.auto_save && !self.pending_auto_saves.is_empty() {
+            let now = Instant::now();
+            let ready: Vec<PathBuf> = self
+                .pending_auto_saves
+                .iter()
+                .filter_map(|(p, t)| {
+                    if now.duration_since(*t) >= AUTO_SAVE_DEBOUNCE {
+                        Some(p.clone())
+                    } else {
+                        None
+                    }
+                })
+                .collect();
+            for path in ready {
+                self.pending_auto_saves.remove(&path);
+                if let Some(tab_id) = self.tabs.find_by_path(&path) {
+                    if let Some(tab) = self.tabs.tabs().iter().find(|t| t.id == tab_id) {
+                        if tab.is_dirty() {
+                            self.worker.dispatch(WorkerCommand::SaveFile {
+                                path,
+                                content: tab.buffer.text(),
+                            });
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    fn apply_and_save_settings(&mut self, ctx: &egui::Context) {
+        self.settings.sanitize();
+        apply_theme(ctx, self.settings.theme);
+        ctx.set_zoom_factor(self.settings.ui_scale);
+        self.designer_doc.design.grid_size = self.settings.designer_grid_size;
+        self.designer_doc.design.snap_to_grid = self.settings.designer_snap_to_grid;
+        self.designer_canvas.auto_generate_on_save = self.settings.designer_auto_codegen_on_save;
+        if let Err(err) = self.settings.save() {
+            warn!("Failed to persist settings: {}", err);
+            self.last_notification = Some(Notification::warning(err));
+        }
+    }
+
+    fn handle_git_action(&mut self, action: GitPanelAction) {
+        let repo_dir = self.workspace_root.clone();
+        if action.refresh {
+            self.git_state.busy = true;
+            self.git_worker.dispatch(GitCommand::Refresh { repo_dir });
+            return;
+        }
+        if action.init_repo {
+            self.git_state.busy = true;
+            self.git_worker.dispatch(GitCommand::Init { repo_dir });
+            return;
+        }
+        if let Some(file) = action.stage_file {
+            self.git_state.busy = true;
+            self.git_worker
+                .dispatch(GitCommand::Stage { repo_dir, file });
+            return;
+        }
+        if let Some(file) = action.unstage_file {
+            self.git_state.busy = true;
+            self.git_worker
+                .dispatch(GitCommand::Unstage { repo_dir, file });
+            return;
+        }
+        if action.stage_all {
+            self.git_state.busy = true;
+            self.git_worker.dispatch(GitCommand::StageAll { repo_dir });
+            return;
+        }
+        if let Some((file, untracked)) = action.discard_file {
+            self.git_state.busy = true;
+            self.git_worker.dispatch(GitCommand::Discard {
+                repo_dir,
+                file,
+                untracked,
+            });
+            return;
+        }
+        if let Some(message) = action.commit {
+            self.git_state.busy = true;
+            self.git_worker
+                .dispatch(GitCommand::Commit { repo_dir, message });
+            return;
+        }
+        if action.push {
+            self.git_state.busy = true;
+            self.git_worker.dispatch(GitCommand::Push { repo_dir });
+            return;
+        }
+        if action.pull {
+            self.git_state.busy = true;
+            self.git_worker.dispatch(GitCommand::Pull { repo_dir });
+            return;
+        }
+        if let Some(branch) = action.checkout_branch {
+            self.git_state.busy = true;
+            self.git_worker
+                .dispatch(GitCommand::Checkout { repo_dir, branch });
+            return;
+        }
+        if let Some((file, staged, untracked)) = action.open_diff {
+            self.git_state.busy = true;
+            self.git_worker.dispatch(GitCommand::Diff {
+                repo_dir,
+                file,
+                staged,
+                untracked,
+            });
+        }
     }
 
     fn on_tab_modified(&mut self, tab_id: TabId, delta: Option<TextEditDelta>) {
@@ -655,7 +829,11 @@ impl FormixApp {
                 );
             }
             if let Some(path) = tab.path.clone() {
-                self.pending_lsp_changes.insert(path, Instant::now());
+                let now = Instant::now();
+                self.pending_lsp_changes.insert(path.clone(), now);
+                if self.settings.auto_save {
+                    self.pending_auto_saves.insert(path, now);
+                }
             }
         }
     }
@@ -976,6 +1154,10 @@ impl FormixApp {
         self.worker.dispatch(WorkerCommand::ScanWorkspace {
             root: new_root.clone(),
         });
+        self.git_state = GitPanelState::default();
+        self.git_worker.dispatch(GitCommand::Refresh {
+            repo_dir: new_root.clone(),
+        });
 
         self.watcher = WorkspaceWatcher::new(&new_root).ok();
         self.restart_terminal();
@@ -1003,6 +1185,7 @@ impl FormixApp {
             cmd_palette,
             quick_open,
             search_ws,
+            open_settings,
             save,
             new_tab,
             undo,
@@ -1021,6 +1204,7 @@ impl FormixApp {
                 cmd && shift && i.key_pressed(egui::Key::P),
                 cmd && !shift && i.key_pressed(egui::Key::P),
                 cmd && shift && i.key_pressed(egui::Key::F),
+                cmd && i.key_pressed(egui::Key::Comma),
                 cmd && i.key_pressed(egui::Key::S),
                 cmd && i.key_pressed(egui::Key::N),
                 cmd && !shift && i.key_pressed(egui::Key::Z),
@@ -1046,6 +1230,10 @@ impl FormixApp {
         if search_ws {
             self.explorer_state.active_tab = LeftPanelTab::Search;
             self.explorer_state.search_focus = true;
+            return;
+        }
+        if open_settings {
+            self.settings_modal.open = !self.settings_modal.open;
             return;
         }
 
@@ -1162,15 +1350,24 @@ impl FormixApp {
                 self.terminal_state.active_tab = BottomPanelTab::Problems;
             }
             CommandId::ToggleTheme => {
-                self.settings.theme = match self.settings.theme {
-                    ThemeMode::Dark => ThemeMode::Light,
-                    ThemeMode::Light => ThemeMode::Dark,
-                };
-                apply_theme(ctx, self.settings.theme);
+                self.settings.theme = self.settings.theme.next();
+                self.apply_and_save_settings(ctx);
+            }
+            CommandId::OpenSettings => {
+                self.settings_modal.open = true;
+            }
+            CommandId::ShowGit => {
+                self.explorer_state.active_tab = LeftPanelTab::Git;
+                self.git_worker.dispatch(GitCommand::Refresh {
+                    repo_dir: self.workspace_root.clone(),
+                });
             }
             CommandId::RefreshWorkspace => {
                 self.worker.dispatch(WorkerCommand::ScanWorkspace {
                     root: self.workspace_root.clone(),
+                });
+                self.git_worker.dispatch(GitCommand::Refresh {
+                    repo_dir: self.workspace_root.clone(),
                 });
             }
         }
@@ -1205,7 +1402,7 @@ impl FormixApp {
             .collapsible(false)
             .resizable(false)
             .anchor(egui::Align2::CENTER_CENTER, egui::vec2(0.0, -30.0))
-            .fixed_size(egui::vec2(440.0, 265.0))
+            .fixed_size(egui::vec2(460.0, 315.0))
             .show(ctx, |ui| {
                 ui.label("Proje Adı:");
                 let resp = ui.add(
@@ -1472,6 +1669,13 @@ impl eframe::App for FormixApp {
                         self.worker.dispatch(WorkerCommand::ScanWorkspace {
                             root: self.workspace_root.clone(),
                         });
+                        self.git_worker.dispatch(GitCommand::Refresh {
+                            repo_dir: self.workspace_root.clone(),
+                        });
+                        ui.close_menu();
+                    }
+                    if ui.button("Ayarlar (Ctrl+,)...").clicked() {
+                        self.settings_modal.open = true;
                         ui.close_menu();
                     }
                     ui.separator();
@@ -1488,13 +1692,17 @@ impl eframe::App for FormixApp {
                     );
                     ui.checkbox(&mut self.settings.show_bottom_terminal, "Bottom Panel");
                     ui.separator();
-                    let next_theme = match self.settings.theme {
-                        ThemeMode::Dark => ("Switch to Light Theme", ThemeMode::Light),
-                        ThemeMode::Light => ("Switch to Dark Theme", ThemeMode::Dark),
-                    };
-                    if ui.button(next_theme.0).clicked() {
-                        self.settings.theme = next_theme.1;
-                        apply_theme(ctx, self.settings.theme);
+                    let next = self.settings.theme.next();
+                    if ui
+                        .button(format!("Tema: {}", next.display_name()))
+                        .clicked()
+                    {
+                        self.settings.theme = next;
+                        self.apply_and_save_settings(ctx);
+                        ui.close_menu();
+                    }
+                    if ui.button("Ayarlar (Ctrl+,)...").clicked() {
+                        self.settings_modal.open = true;
                         ui.close_menu();
                     }
                 });
@@ -1527,6 +1735,8 @@ impl eframe::App for FormixApp {
                     root.children.iter().any(|c| {
                         c.is_file()
                             && (c.name.eq_ignore_ascii_case("CMakeLists.txt")
+                                || c.name.eq_ignore_ascii_case("requirements.txt")
+                                || c.name.eq_ignore_ascii_case("main.py")
                                 || c.name.to_ascii_lowercase().ends_with(".csproj"))
                     })
                 });
@@ -1595,12 +1805,14 @@ impl eframe::App for FormixApp {
 
         // Bottom status bar (placed first so terminal panel docks cleanly above it)
         let active_lsp = self.active_lsp_status().cloned();
+        let git_branch = self.git_state.branch_label();
         egui::TopBottomPanel::bottom("formix_status_bar")
             .exact_height(24.0)
             .show(ctx, |ui| {
                 render_status_bar(
                     ui,
                     &self.workspace_root,
+                    git_branch.as_deref(),
                     &self.profiles,
                     self.tabs.active_tab(),
                     active_lsp.as_ref(),
@@ -1697,6 +1909,7 @@ impl eframe::App for FormixApp {
                 render_left_panel(
                     ui,
                     &mut self.explorer_state,
+                    &mut self.git_state,
                     self.file_tree.as_ref(),
                     active_path.as_deref(),
                     &self.designer_doc,
@@ -1705,7 +1918,10 @@ impl eframe::App for FormixApp {
             })
             .inner;
 
+        self.handle_git_action(explorer_action.git_action);
+
         if let Some(path) = explorer_action.open_file {
+            self.git_state.active_diff = None;
             if let Some(existing) = self.tabs.find_by_path(&path) {
                 self.tabs.set_active(existing);
                 if is_uidesign_file(&path) {
@@ -1832,126 +2048,146 @@ impl eframe::App for FormixApp {
                 }
             }
             CenterMode::Code => {
-                let active_diags: Vec<Diagnostic> = active_path
-                    .as_deref()
-                    .and_then(|p| self.diagnostics_by_file.get(&normalize_diagnostic_key(p)))
-                    .cloned()
-                    .unwrap_or_default();
-
-                let active_breakpoints: Vec<u32> = active_path
-                    .as_deref()
-                    .map(|p| self.breakpoints.lines_for(p))
-                    .unwrap_or_default();
-                let paused_line: Option<u32> = match (&self.dap_status, active_path.as_deref()) {
-                    (
-                        DapStatus::Paused {
-                            file: Some(paused_file),
-                            line,
-                            ..
-                        },
-                        Some(cur_path),
-                    ) if normalize_diagnostic_key(paused_file)
-                        == normalize_diagnostic_key(cur_path) =>
-                    {
-                        Some(*line)
+                if let Some(diff_snapshot) = self.git_state.active_diff.clone() {
+                    let close_diff = egui::CentralPanel::default()
+                        .show(ctx, |ui| {
+                            render_diff_view(
+                                ui,
+                                &diff_snapshot,
+                                &palette,
+                                self.settings.editor_font_size,
+                            )
+                        })
+                        .inner;
+                    if close_diff {
+                        self.git_state.active_diff = None;
                     }
-                    _ => None,
-                };
+                } else {
+                    let active_diags: Vec<Diagnostic> = active_path
+                        .as_deref()
+                        .and_then(|p| self.diagnostics_by_file.get(&normalize_diagnostic_key(p)))
+                        .cloned()
+                        .unwrap_or_default();
 
-                let editor_action = egui::CentralPanel::default()
-                    .show(ctx, |ui| {
-                        render_editor_panel(
-                            ui,
-                            &mut self.tabs,
-                            &self.profiles,
-                            &active_diags,
-                            &active_breakpoints,
-                            paused_line,
-                            &mut self.completion_popup,
-                            &mut self.pending_jump_cursor,
-                            &mut self.center_mode,
-                            self.settings.show_line_numbers,
-                            self.settings.editor_font_size,
-                            &palette,
-                        )
-                    })
-                    .inner;
+                    let active_breakpoints: Vec<u32> = active_path
+                        .as_deref()
+                        .map(|p| self.breakpoints.lines_for(p))
+                        .unwrap_or_default();
+                    let paused_line: Option<u32> = match (&self.dap_status, active_path.as_deref())
+                    {
+                        (
+                            DapStatus::Paused {
+                                file: Some(paused_file),
+                                line,
+                                ..
+                            },
+                            Some(cur_path),
+                        ) if normalize_diagnostic_key(paused_file)
+                            == normalize_diagnostic_key(cur_path) =>
+                        {
+                            Some(*line)
+                        }
+                        _ => None,
+                    };
 
-                if prev_mode == CenterMode::Code && self.center_mode == CenterMode::Designer {
-                    self.sync_code_tab_to_designer();
-                    self.explorer_state.active_tab = LeftPanelTab::Toolbox;
-                }
+                    let editor_action = egui::CentralPanel::default()
+                        .show(ctx, |ui| {
+                            render_editor_panel(
+                                ui,
+                                &mut self.tabs,
+                                &self.profiles,
+                                &active_diags,
+                                &active_breakpoints,
+                                paused_line,
+                                &mut self.completion_popup,
+                                &mut self.pending_jump_cursor,
+                                &mut self.center_mode,
+                                self.settings.show_line_numbers,
+                                self.settings.word_wrap,
+                                self.settings.editor_font_size,
+                                &palette,
+                            )
+                        })
+                        .inner;
 
-                if let Some(id) = editor_action.select_tab {
-                    self.tabs.set_active(id);
-                }
-                if let Some(id) = editor_action.close_tab {
-                    if let Some(closed) = self.tabs.close_tab(id) {
-                        self.highlighter.remove_tab(id);
-                        if let Some(path) = closed.path {
-                            self.pending_lsp_changes.remove(&path);
-                            if let Some(profile) = self.profiles.find_for_path(&path).cloned() {
-                                self.lsp_manager.did_close(&profile, path);
+                    if prev_mode == CenterMode::Code && self.center_mode == CenterMode::Designer {
+                        self.sync_code_tab_to_designer();
+                        self.explorer_state.active_tab = LeftPanelTab::Toolbox;
+                    }
+
+                    if let Some(id) = editor_action.select_tab {
+                        self.tabs.set_active(id);
+                    }
+                    if let Some(id) = editor_action.close_tab {
+                        if let Some(closed) = self.tabs.close_tab(id) {
+                            self.highlighter.remove_tab(id);
+                            if let Some(path) = closed.path {
+                                self.pending_lsp_changes.remove(&path);
+                                self.pending_auto_saves.remove(&path);
+                                if let Some(profile) = self.profiles.find_for_path(&path).cloned() {
+                                    self.lsp_manager.did_close(&profile, path);
+                                }
                             }
                         }
                     }
-                }
-                if editor_action.new_untitled {
-                    self.open_new_file_modal();
-                }
-                if editor_action.save_active {
-                    self.save_active_tab();
-                }
-                if editor_action.undo {
-                    if let Some(tab) = self.tabs.active_tab_mut() {
-                        if tab.undo() {
-                            let id = tab.id;
-                            self.on_tab_modified(id, None);
+                    if editor_action.new_untitled {
+                        self.open_new_file_modal();
+                    }
+                    if editor_action.save_active {
+                        self.save_active_tab();
+                    }
+                    if editor_action.undo {
+                        if let Some(tab) = self.tabs.active_tab_mut() {
+                            if tab.undo() {
+                                let id = tab.id;
+                                self.on_tab_modified(id, None);
+                            }
                         }
                     }
-                }
-                if editor_action.redo {
-                    if let Some(tab) = self.tabs.active_tab_mut() {
-                        if tab.redo() {
-                            let id = tab.id;
-                            self.on_tab_modified(id, None);
+                    if editor_action.redo {
+                        if let Some(tab) = self.tabs.active_tab_mut() {
+                            if tab.redo() {
+                                let id = tab.id;
+                                self.on_tab_modified(id, None);
+                            }
                         }
                     }
-                }
-                if let Some((tab_id, delta)) = editor_action.text_edited {
-                    self.on_tab_modified(tab_id, delta);
-                }
-                if let Some((bp_path, line_1)) = editor_action.toggle_breakpoint {
-                    self.breakpoints.toggle(&bp_path, line_1);
-                    if self.dap_client.is_active() {
-                        let lines = self.breakpoints.lines_for(&bp_path);
-                        self.dap_client.send(DapCommand::SetBreakpoints {
-                            file: bp_path,
-                            lines,
-                        });
+                    if let Some((tab_id, delta)) = editor_action.text_edited {
+                        self.on_tab_modified(tab_id, delta);
                     }
-                }
-                if let Some(cursor_char_idx) = editor_action.trigger_completion {
-                    if let Some(tab) = self.tabs.active_tab() {
-                        if let Some(path) = tab.path.clone() {
-                            if let Some(profile) = self.profiles.find_for_path(&path).cloned() {
-                                // Sync latest content immediately so LSP completion sees what was just typed.
-                                let text = tab.buffer.text();
-                                let version = tab.lsp_version;
-                                self.pending_lsp_changes.remove(&path);
-                                self.lsp_manager.did_change(
-                                    &profile,
-                                    path.clone(),
-                                    text.clone(),
-                                    version,
-                                );
+                    if let Some((bp_path, line_1)) = editor_action.toggle_breakpoint {
+                        self.breakpoints.toggle(&bp_path, line_1);
+                        if self.dap_client.is_active() {
+                            let lines = self.breakpoints.lines_for(&bp_path);
+                            self.dap_client.send(DapCommand::SetBreakpoints {
+                                file: bp_path,
+                                lines,
+                            });
+                        }
+                    }
+                    if let Some(cursor_char_idx) = editor_action.trigger_completion {
+                        if let Some(tab) = self.tabs.active_tab() {
+                            if let Some(path) = tab.path.clone() {
+                                if let Some(profile) = self.profiles.find_for_path(&path).cloned() {
+                                    // Sync latest content immediately so LSP completion sees what was just typed.
+                                    let text = tab.buffer.text();
+                                    let version = tab.lsp_version;
+                                    self.pending_lsp_changes.remove(&path);
+                                    self.lsp_manager.did_change(
+                                        &profile,
+                                        path.clone(),
+                                        text.clone(),
+                                        version,
+                                    );
 
-                                let byte_off = char_index_to_utf8_offset(&text, cursor_char_idx);
-                                let pos = utf8_to_lsp_position(&text, byte_off);
-                                if let Some(req_id) =
-                                    self.lsp_manager.request_completion(&profile, path, pos)
-                                {
-                                    self.completion_popup.request_id = req_id;
+                                    let byte_off =
+                                        char_index_to_utf8_offset(&text, cursor_char_idx);
+                                    let pos = utf8_to_lsp_position(&text, byte_off);
+                                    if let Some(req_id) =
+                                        self.lsp_manager.request_completion(&profile, path, pos)
+                                    {
+                                        self.completion_popup.request_id = req_id;
+                                    }
                                 }
                             }
                         }
@@ -1962,6 +2198,19 @@ impl eframe::App for FormixApp {
 
         self.render_new_file_modal(ctx);
         self.render_new_project_modal(ctx);
+
+        let settings_action =
+            render_settings_modal(ctx, &mut self.settings_modal, &mut self.settings, &palette);
+        if settings_action.reset_defaults {
+            let profiles_dir = self.settings.profiles_dir.clone();
+            self.settings = AppSettings {
+                profiles_dir,
+                ..AppSettings::default()
+            };
+            self.apply_and_save_settings(ctx);
+        } else if settings_action.changed {
+            self.apply_and_save_settings(ctx);
+        }
 
         let pal_action =
             render_palette_overlay(ctx, &mut self.palette_state, &self.indexed_files, &palette);
@@ -2040,7 +2289,23 @@ fn apply_extension_chip(input: &mut String, ext: &str) {
 
 fn apply_theme(ctx: &egui::Context, mode: ThemeMode) {
     match mode {
-        ThemeMode::Dark => ctx.set_theme(egui::ThemePreference::Dark),
-        ThemeMode::Light => ctx.set_theme(egui::ThemePreference::Light),
+        ThemeMode::Dark => {
+            ctx.set_theme(egui::ThemePreference::Dark);
+            ctx.set_visuals(egui::Visuals::dark());
+        }
+        ThemeMode::Light => {
+            ctx.set_theme(egui::ThemePreference::Light);
+            ctx.set_visuals(egui::Visuals::light());
+        }
+        ThemeMode::HighContrast => {
+            ctx.set_theme(egui::ThemePreference::Dark);
+            let mut visuals = egui::Visuals::dark();
+            visuals.override_text_color = Some(egui::Color32::WHITE);
+            visuals.panel_fill = egui::Color32::from_rgb(10, 10, 14);
+            visuals.extreme_bg_color = egui::Color32::BLACK;
+            visuals.widgets.noninteractive.bg_stroke =
+                egui::Stroke::new(1.2_f32, egui::Color32::from_rgb(140, 160, 190));
+            ctx.set_visuals(visuals);
+        }
     }
 }

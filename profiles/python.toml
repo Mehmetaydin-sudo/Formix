@@ -1,0 +1,9 @@
+name = "Python"
+extensions = [".py"]
+treesitter_grammar = "python"
+lsp_command = "pyright-langserver"
+lsp_args = ["--stdio"]
+build_command = "python -m py_compile {file}"
+run_command = "python {file}"
+supports_designer = true
+codegen_target = "python_pyside6"

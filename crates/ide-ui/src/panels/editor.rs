@@ -72,6 +72,7 @@ pub fn render_editor_panel(
     pending_jump: &mut Option<LspPosition>,
     center_mode: &mut CenterMode,
     show_line_numbers: bool,
+    word_wrap: bool,
     font_size: f32,
     palette: &ThemePalette,
 ) -> EditorAction {
@@ -249,7 +250,7 @@ pub fn render_editor_panel(
                 warn_color,
                 info_color,
             );
-            job.wrap.max_width = wrap_width;
+            job.wrap.max_width = if word_wrap { wrap_width } else { f32::INFINITY };
             ui.fonts(|f| f.layout_job(job))
         };
 

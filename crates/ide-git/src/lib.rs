@@ -1,0 +1,515 @@
+pub mod error;
+
+pub use error::GitError;
+
+use std::path::Path;
+use tokio::process::Command;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum GitFileStatus {
+    Modified,
+    Added,
+    Deleted,
+    Renamed,
+    Copied,
+    Untracked,
+    Conflicted,
+}
+
+impl GitFileStatus {
+    pub const fn short_code(self) -> &'static str {
+        match self {
+            Self::Modified => "M",
+            Self::Added => "A",
+            Self::Deleted => "D",
+            Self::Renamed => "R",
+            Self::Copied => "C",
+            Self::Untracked => "U",
+            Self::Conflicted => "!",
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GitFileEntry {
+    pub path: String,
+    pub status: GitFileStatus,
+    pub staged: bool,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct GitStatus {
+    pub branch: String,
+    pub ahead: usize,
+    pub behind: usize,
+    pub staged: Vec<GitFileEntry>,
+    pub unstaged: Vec<GitFileEntry>,
+    pub untracked: Vec<GitFileEntry>,
+}
+
+impl GitStatus {
+    pub fn total_changes(&self) -> usize {
+        self.staged.len() + self.unstaged.len() + self.untracked.len()
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DiffLineKind {
+    Meta,
+    Header,
+    Context,
+    Added,
+    Removed,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DiffLine {
+    pub kind: DiffLineKind,
+    pub text: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GitDiff {
+    pub file_path: String,
+    pub staged: bool,
+    pub lines: Vec<DiffLine>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GitBranch {
+    pub name: String,
+    pub is_current: bool,
+}
+
+fn git_command(repo_dir: &Path) -> Command {
+    let mut cmd = Command::new("git");
+    cmd.current_dir(repo_dir);
+    // Keep output deterministic and prevent interactive terminal prompts from hanging background tasks.
+    cmd.env("GIT_TERMINAL_PROMPT", "0");
+    cmd.env("LC_ALL", "C");
+    #[cfg(target_os = "windows")]
+    {
+        // CREATE_NO_WINDOW prevents brief console flashes on Windows GUI builds.
+        cmd.creation_flags(0x0800_0000);
+    }
+    cmd
+}
+
+async fn run_git(repo_dir: &Path, args: &[&str]) -> Result<String, GitError> {
+    let output = git_command(repo_dir)
+        .args(args)
+        .output()
+        .await
+        .map_err(|e| {
+            if e.kind() == std::io::ErrorKind::NotFound {
+                GitError::GitNotInstalled
+            } else {
+                GitError::Io(e)
+            }
+        })?;
+
+    let stdout = String::from_utf8_lossy(&output.stdout).into_owned();
+    let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
+
+    if output.status.success() {
+        return Ok(stdout);
+    }
+
+    let lower = stderr.to_ascii_lowercase();
+    if lower.contains("not a git repository") {
+        return Err(GitError::NotARepository);
+    }
+
+    Err(GitError::CommandFailed {
+        command: format!("git {}", args.join(" ")),
+        stderr: if stderr.is_empty() {
+            stdout.trim().to_string()
+        } else {
+            stderr
+        },
+    })
+}
+
+/// Initializes a new git repository inside `repo_dir`.
+pub async fn init(repo_dir: &Path) -> Result<(), GitError> {
+    let _ = run_git(repo_dir, &["init"]).await?;
+    Ok(())
+}
+
+/// Queries branch, ahead/behind, staged, unstaged, and untracked entries via porcelain v2.
+pub async fn status(repo_dir: &Path) -> Result<GitStatus, GitError> {
+    let out = run_git(repo_dir, &["status", "--porcelain=v2", "--branch"]).await?;
+    Ok(parse_porcelain_v2_status(&out))
+}
+
+/// Pure parser for `git status --porcelain=v2 --branch`.
+pub fn parse_porcelain_v2_status(output: &str) -> GitStatus {
+    let mut status = GitStatus {
+        branch: "(detached)".to_string(),
+        ..Default::default()
+    };
+
+    for raw_line in output.lines() {
+        let line = raw_line.trim_end_matches('\r');
+        if let Some(rest) = line.strip_prefix("# branch.head ") {
+            status.branch = if rest == "(detached)" {
+                "(detached)".to_string()
+            } else {
+                rest.to_string()
+            };
+        } else if let Some(rest) = line.strip_prefix("# branch.ab ") {
+            for part in rest.split_whitespace() {
+                if let Some(a) = part.strip_prefix('+') {
+                    status.ahead = a.parse().unwrap_or(0);
+                } else if let Some(b) = part.strip_prefix('-') {
+                    status.behind = b.parse().unwrap_or(0);
+                }
+            }
+        } else if let Some(rest) = line.strip_prefix("1 ") {
+            // Format: 1 <XY> <sub> <mH> <mI> <mW> <hH> <hI> <path>
+            let parts: Vec<&str> = rest.splitn(8, ' ').collect();
+            if parts.len() == 8 {
+                let xy = parts[0];
+                let path = parts[7].to_string();
+                push_xy_entries(&mut status, xy, path);
+            }
+        } else if let Some(rest) = line.strip_prefix("2 ") {
+            // Format: 2 <XY> <sub> <mH> <mI> <mW> <hH> <hI> <X><score> <path>\t<origPath>
+            let parts: Vec<&str> = rest.splitn(9, ' ').collect();
+            if parts.len() == 9 {
+                let xy = parts[0];
+                let path_field = parts[8];
+                let path = path_field
+                    .split('\t')
+                    .next()
+                    .unwrap_or(path_field)
+                    .to_string();
+                push_xy_entries(&mut status, xy, path);
+            }
+        } else if let Some(rest) = line.strip_prefix("u ") {
+            // Unmerged entry: u <XY> <sub> <m1> <m2> <m3> <mW> <h1> <h2> <h3> <path>
+            let parts: Vec<&str> = rest.splitn(10, ' ').collect();
+            if parts.len() == 10 {
+                status.unstaged.push(GitFileEntry {
+                    path: parts[9].to_string(),
+                    status: GitFileStatus::Conflicted,
+                    staged: false,
+                });
+            }
+        } else if let Some(path) = line.strip_prefix("? ") {
+            status.untracked.push(GitFileEntry {
+                path: path.to_string(),
+                status: GitFileStatus::Untracked,
+                staged: false,
+            });
+        }
+    }
+
+    status
+}
+
+fn push_xy_entries(status: &mut GitStatus, xy: &str, path: String) {
+    let mut chars = xy.chars();
+    let x = chars.next().unwrap_or('.');
+    let y = chars.next().unwrap_or('.');
+
+    if let Some(st) = char_to_status(x) {
+        status.staged.push(GitFileEntry {
+            path: path.clone(),
+            status: st,
+            staged: true,
+        });
+    }
+    if let Some(st) = char_to_status(y) {
+        status.unstaged.push(GitFileEntry {
+            path,
+            status: st,
+            staged: false,
+        });
+    }
+}
+
+fn char_to_status(ch: char) -> Option<GitFileStatus> {
+    match ch {
+        'M' => Some(GitFileStatus::Modified),
+        'A' => Some(GitFileStatus::Added),
+        'D' => Some(GitFileStatus::Deleted),
+        'R' => Some(GitFileStatus::Renamed),
+        'C' => Some(GitFileStatus::Copied),
+        'U' => Some(GitFileStatus::Conflicted),
+        _ => None,
+    }
+}
+
+/// Computes a line-by-line colored diff for a tracked or untracked file.
+pub async fn diff(
+    repo_dir: &Path,
+    file_path: &str,
+    staged: bool,
+    is_untracked: bool,
+) -> Result<GitDiff, GitError> {
+    if is_untracked && !staged {
+        let full = repo_dir.join(file_path);
+        let content = tokio::task::spawn_blocking(move || std::fs::read_to_string(&full))
+            .await
+            .map_err(|err| GitError::Io(std::io::Error::other(err)))??;
+        let mut lines = vec![
+            DiffLine {
+                kind: DiffLineKind::Meta,
+                text: format!("diff --git a/{file_path} b/{file_path} (untracked)"),
+            },
+            DiffLine {
+                kind: DiffLineKind::Header,
+                text: "@@ -0,0 +1 @@ (Yeni dosya)".to_string(),
+            },
+        ];
+        for line in content.lines() {
+            lines.push(DiffLine {
+                kind: DiffLineKind::Added,
+                text: format!("+{line}"),
+            });
+        }
+        return Ok(GitDiff {
+            file_path: file_path.to_string(),
+            staged: false,
+            lines,
+        });
+    }
+
+    let raw = if staged {
+        run_git(
+            repo_dir,
+            &["diff", "--no-color", "--cached", "--", file_path],
+        )
+        .await?
+    } else {
+        run_git(repo_dir, &["diff", "--no-color", "--", file_path]).await?
+    };
+
+    Ok(GitDiff {
+        file_path: file_path.to_string(),
+        staged,
+        lines: parse_unified_diff(&raw),
+    })
+}
+
+pub fn parse_unified_diff(raw: &str) -> Vec<DiffLine> {
+    raw.lines()
+        .map(|l| {
+            let text = l.trim_end_matches('\r').to_string();
+            let kind = if text.starts_with("@@") {
+                DiffLineKind::Header
+            } else if text.starts_with("diff ")
+                || text.starts_with("index ")
+                || text.starts_with("--- ")
+                || text.starts_with("+++ ")
+                || text.starts_with("new file")
+                || text.starts_with("deleted file")
+            {
+                DiffLineKind::Meta
+            } else if text.starts_with('+') {
+                DiffLineKind::Added
+            } else if text.starts_with('-') {
+                DiffLineKind::Removed
+            } else {
+                DiffLineKind::Context
+            };
+            DiffLine { kind, text }
+        })
+        .collect()
+}
+
+pub async fn stage(repo_dir: &Path, file_path: &str) -> Result<(), GitError> {
+    let _ = run_git(repo_dir, &["add", "--", file_path]).await?;
+    Ok(())
+}
+
+pub async fn stage_all(repo_dir: &Path) -> Result<(), GitError> {
+    let _ = run_git(repo_dir, &["add", "-A"]).await?;
+    Ok(())
+}
+
+pub async fn unstage(repo_dir: &Path, file_path: &str) -> Result<(), GitError> {
+    // Try `git reset HEAD -- <file>`, falling back to `git rm --cached` on repos with no commits yet.
+    match run_git(repo_dir, &["reset", "HEAD", "--", file_path]).await {
+        Ok(_) => Ok(()),
+        Err(GitError::CommandFailed { .. }) => {
+            let _ = run_git(repo_dir, &["rm", "--cached", "--", file_path]).await?;
+            Ok(())
+        }
+        Err(err) => Err(err),
+    }
+}
+
+pub async fn discard(repo_dir: &Path, file_path: &str, is_untracked: bool) -> Result<(), GitError> {
+    if is_untracked {
+        let full = repo_dir.join(file_path);
+        tokio::task::spawn_blocking(move || -> std::io::Result<()> {
+            if full.is_file() {
+                std::fs::remove_file(&full)?;
+            }
+            Ok(())
+        })
+        .await
+        .map_err(|err| GitError::Io(std::io::Error::other(err)))??;
+        return Ok(());
+    }
+    let _ = run_git(repo_dir, &["checkout", "--", file_path]).await?;
+    Ok(())
+}
+
+pub async fn commit(repo_dir: &Path, message: &str) -> Result<String, GitError> {
+    let trimmed = message.trim();
+    if trimmed.is_empty() {
+        return Err(GitError::CommandFailed {
+            command: "git commit".to_string(),
+            stderr: "Commit mesajı boş olamaz.".to_string(),
+        });
+    }
+    run_git(repo_dir, &["commit", "-m", trimmed]).await
+}
+
+pub async fn push(repo_dir: &Path) -> Result<String, GitError> {
+    run_git(repo_dir, &["push"]).await
+}
+
+pub async fn pull(repo_dir: &Path) -> Result<String, GitError> {
+    run_git(repo_dir, &["pull"]).await
+}
+
+pub async fn list_branches(repo_dir: &Path) -> Result<Vec<GitBranch>, GitError> {
+    let out = run_git(repo_dir, &["branch", "--format=%(HEAD) %(refname:short)"]).await?;
+    let mut branches = Vec::new();
+    for line in out.lines() {
+        let trimmed = line.trim_end_matches('\r');
+        if let Some(name) = trimmed.strip_prefix("* ") {
+            branches.push(GitBranch {
+                name: name.trim().to_string(),
+                is_current: true,
+            });
+        } else if let Some(name) = trimmed.strip_prefix("  ") {
+            let clean = name.trim();
+            if !clean.is_empty() {
+                branches.push(GitBranch {
+                    name: clean.to_string(),
+                    is_current: false,
+                });
+            }
+        }
+    }
+    Ok(branches)
+}
+
+pub async fn checkout(repo_dir: &Path, branch: &str) -> Result<(), GitError> {
+    let _ = run_git(repo_dir, &["checkout", branch]).await?;
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::path::PathBuf;
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    fn unique_temp_dir(prefix: &str) -> PathBuf {
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0);
+        let dir = std::env::temp_dir().join(format!("formix_git_{prefix}_{nanos}"));
+        let _ = std::fs::create_dir_all(&dir);
+        dir
+    }
+
+    #[test]
+    fn parses_porcelain_v2_branch_ahead_behind_and_entries() {
+        let sample = "\
+# branch.oid 0123456789abcdef
+# branch.head main
+# branch.upstream origin/main
+# branch.ab +2 -1
+1 M. N... 100644 100644 100644 abc def src/main.rs
+1 .M N... 100644 100644 100644 abc def Cargo.toml
+1 MM N... 100644 100644 100644 abc def README.md
+? notes.txt
+";
+        let st = parse_porcelain_v2_status(sample);
+        assert_eq!(st.branch, "main");
+        assert_eq!(st.ahead, 2);
+        assert_eq!(st.behind, 1);
+        assert_eq!(st.staged.len(), 2);
+        assert_eq!(st.unstaged.len(), 2);
+        assert_eq!(st.untracked.len(), 1);
+        assert_eq!(st.untracked[0].path, "notes.txt");
+    }
+
+    #[tokio::test]
+    async fn runs_full_init_status_stage_diff_commit_workflow_in_temp_repo() {
+        let repo = unique_temp_dir("workflow");
+
+        init(&repo).await.expect("git init");
+        // Configure repo-local git identity so commits work cleanly even on CI runners.
+        let _ = run_git(&repo, &["config", "user.name", "Formix Test"]).await;
+        let _ = run_git(&repo, &["config", "user.email", "test@formix.local"]).await;
+
+        let file = repo.join("hello.txt");
+        std::fs::write(&file, "line one\nline two\n").expect("write file");
+
+        let st1 = status(&repo).await.expect("status untracked");
+        assert_eq!(st1.untracked.len(), 1);
+        assert_eq!(st1.untracked[0].path, "hello.txt");
+
+        let untracked_diff = diff(&repo, "hello.txt", false, true)
+            .await
+            .expect("untracked diff");
+        assert!(untracked_diff
+            .lines
+            .iter()
+            .any(|l| l.kind == DiffLineKind::Added && l.text.contains("+line one")));
+
+        stage(&repo, "hello.txt").await.expect("stage");
+        let st2 = status(&repo).await.expect("status staged");
+        assert_eq!(st2.staged.len(), 1);
+        assert!(st2.untracked.is_empty());
+
+        let staged_diff = diff(&repo, "hello.txt", true, false)
+            .await
+            .expect("staged diff");
+        assert!(staged_diff
+            .lines
+            .iter()
+            .any(|l| l.kind == DiffLineKind::Added && l.text == "+line two"));
+
+        let commit_out = commit(&repo, "feat: add hello").await.expect("commit");
+        assert!(!commit_out.is_empty());
+
+        let st3 = status(&repo).await.expect("status clean");
+        assert_eq!(st3.total_changes(), 0);
+
+        // Modify file and test unstaged diff + discard.
+        std::fs::write(&file, "line one\nline two updated\n").expect("modify file");
+        let st4 = status(&repo).await.expect("status modified");
+        assert_eq!(st4.unstaged.len(), 1);
+
+        let mod_diff = diff(&repo, "hello.txt", false, false)
+            .await
+            .expect("unstaged diff");
+        assert!(mod_diff
+            .lines
+            .iter()
+            .any(|l| l.kind == DiffLineKind::Removed && l.text == "-line two"));
+        assert!(mod_diff
+            .lines
+            .iter()
+            .any(|l| l.kind == DiffLineKind::Added && l.text == "+line two updated"));
+
+        discard(&repo, "hello.txt", false).await.expect("discard");
+        let st5 = status(&repo).await.expect("status after discard");
+        assert_eq!(st5.total_changes(), 0);
+
+        let branches = list_branches(&repo).await.expect("list branches");
+        assert!(branches.iter().any(|b| b.is_current));
+
+        let _ = std::fs::remove_dir_all(&repo);
+    }
+}

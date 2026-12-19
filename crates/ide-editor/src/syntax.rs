@@ -31,6 +31,7 @@ pub enum GrammarId {
     C,
     Cpp,
     CSharp,
+    Python,
 }
 
 impl GrammarId {
@@ -39,6 +40,7 @@ impl GrammarId {
             "c" => Some(Self::C),
             "cpp" | "c++" | "cxx" => Some(Self::Cpp),
             "csharp" | "c-sharp" | "c_sharp" | "c#" => Some(Self::CSharp),
+            "python" | "py" => Some(Self::Python),
             _ => None,
         }
     }
@@ -48,6 +50,7 @@ impl GrammarId {
             Self::C => tree_sitter_c::LANGUAGE.into(),
             Self::Cpp => tree_sitter_cpp::LANGUAGE.into(),
             Self::CSharp => tree_sitter_c_sharp::LANGUAGE.into(),
+            Self::Python => tree_sitter_python::LANGUAGE.into(),
         }
     }
 }
@@ -188,13 +191,16 @@ fn push_span(spans: &mut Vec<HighlightSpan>, start: usize, end: usize, token_kin
 fn classify_compound_node(kind: &str) -> Option<TokenKind> {
     match kind {
         "comment" => Some(TokenKind::Comment),
-        "string_literal"
+        "string"
+        | "string_literal"
         | "raw_string_literal"
         | "verbatim_string_literal"
         | "char_literal"
         | "character_literal"
         | "system_lib_string" => Some(TokenKind::String),
-        "number_literal" | "integer_literal" | "real_literal" => Some(TokenKind::Number),
+        "number_literal" | "integer_literal" | "real_literal" | "integer" | "float" => {
+            Some(TokenKind::Number)
+        }
         _ => None,
     }
 }
@@ -218,12 +224,14 @@ fn classify_leaf_node(node: Node<'_>, source: &str) -> Option<TokenKind> {
         | "system_lib_string"
         | "\""
         | "'" => return Some(TokenKind::String),
-        "number_literal" | "integer_literal" | "real_literal" => return Some(TokenKind::Number),
+        "number_literal" | "integer_literal" | "real_literal" | "integer" | "float" => {
+            return Some(TokenKind::Number);
+        }
         "primitive_type" | "type_identifier" | "predefined_type" | "sized_type_specifier" => {
             return Some(TokenKind::Type);
         }
         "preproc_directive" | "preproc_arg" => return Some(TokenKind::Preprocessor),
-        "true" | "false" | "null" | "nullptr" | "boolean_literal" | "null_literal" => {
+        "true" | "false" | "none" | "null" | "nullptr" | "boolean_literal" | "null_literal" => {
             return Some(TokenKind::Keyword);
         }
         _ => {}
@@ -301,8 +309,9 @@ fn classify_identifier_by_context(node: Node<'_>, kind: &str) -> Option<TokenKin
     let parent_kind = parent.kind();
 
     match parent_kind {
-        // Function/method definitions & declarations in C, C++, C#
+        // Function/method definitions & declarations in C, C++, C#, Python
         "function_declarator"
+        | "function_definition"
         | "method_declaration"
         | "local_function_statement"
         | "constructor_declaration"
@@ -311,21 +320,25 @@ fn classify_identifier_by_context(node: Node<'_>, kind: &str) -> Option<TokenKin
                 return Some(TokenKind::Function);
             }
         }
-        // Direct function calls: `printf(...)`, `DoWork(...)`
-        "call_expression" | "invocation_expression" => {
+        // Direct function calls: `printf(...)`, `DoWork(...)`, `print(...)`
+        "call_expression" | "invocation_expression" | "call" => {
             if let Some(func) = parent.child_by_field_name("function") {
                 if func.id() == node.id() {
                     return Some(TokenKind::Function);
                 }
             }
         }
-        // Member calls: `Console.WriteLine(...)`, `obj.Run()`, `ptr->Run()`
-        "field_expression" | "member_access_expression" => {
+        // Member calls: `Console.WriteLine(...)`, `obj.Run()`, `ptr->Run()`, `self.show()`
+        "field_expression" | "member_access_expression" | "attribute" => {
             if let Some(grand) = parent.parent() {
-                if matches!(grand.kind(), "call_expression" | "invocation_expression") {
+                if matches!(
+                    grand.kind(),
+                    "call_expression" | "invocation_expression" | "call"
+                ) {
                     if let Some(name_node) = parent
                         .child_by_field_name("field")
                         .or_else(|| parent.child_by_field_name("name"))
+                        .or_else(|| parent.child_by_field_name("attribute"))
                     {
                         if name_node.id() == node.id() {
                             return Some(TokenKind::Function);
@@ -349,8 +362,9 @@ fn classify_identifier_by_context(node: Node<'_>, kind: &str) -> Option<TokenKin
                 }
             }
         }
-        // Type declarations in C / C++ / C#
+        // Type declarations in C / C++ / C# / Python
         "class_declaration"
+        | "class_definition"
         | "struct_declaration"
         | "interface_declaration"
         | "enum_declaration"
@@ -404,7 +418,9 @@ fn is_keyword_text(text: &str) -> bool {
     matches!(
         text,
         "abstract"
+            | "and"
             | "as"
+            | "assert"
             | "async"
             | "auto"
             | "await"
@@ -425,47 +441,63 @@ fn is_keyword_text(text: &str) -> bool {
             | "constinit"
             | "continue"
             | "decltype"
+            | "def"
             | "default"
+            | "del"
             | "delegate"
             | "delete"
             | "do"
+            | "elif"
             | "else"
             | "enum"
             | "event"
+            | "except"
             | "explicit"
             | "extern"
             | "false"
+            | "False"
             | "final"
             | "finally"
             | "fixed"
             | "for"
             | "foreach"
             | "friend"
+            | "from"
             | "get"
+            | "global"
             | "goto"
             | "if"
             | "implicit"
+            | "import"
             | "in"
             | "init"
             | "inline"
             | "interface"
             | "internal"
             | "is"
+            | "lambda"
             | "lock"
+            | "match"
             | "mutable"
             | "namespace"
             | "new"
             | "noexcept"
+            | "None"
+            | "nonlocal"
+            | "not"
             | "null"
             | "nullptr"
             | "operator"
+            | "or"
             | "out"
             | "override"
             | "params"
             | "partial"
+            | "pass"
             | "private"
             | "protected"
             | "public"
+            | "raise"
             | "readonly"
             | "record"
             | "ref"
@@ -484,6 +516,7 @@ fn is_keyword_text(text: &str) -> bool {
             | "this"
             | "throw"
             | "true"
+            | "True"
             | "try"
             | "typedef"
             | "typeid"
@@ -500,6 +533,7 @@ fn is_keyword_text(text: &str) -> bool {
             | "volatile"
             | "where"
             | "while"
+            | "with"
             | "yield"
     )
 }
@@ -664,5 +698,32 @@ public class Program {
             "\"Dünya\"",
             TokenKind::String
         ));
+    }
+
+    #[test]
+    fn highlights_python_source_correctly() {
+        let src = r#"# Python greeting
+class Greeter:
+    def hello(self, name):
+        print("Merhaba", 42)
+        return True
+"#;
+        let mut hl = TreeSitterHighlighter::new(GrammarId::Python).expect("Python grammar");
+        let spans = hl.parse_full(src);
+        assert!(!spans.is_empty());
+        assert!(has_token(
+            &spans,
+            src,
+            "# Python greeting",
+            TokenKind::Comment
+        ));
+        assert!(has_token(&spans, src, "class", TokenKind::Keyword));
+        assert!(has_token(&spans, src, "Greeter", TokenKind::Type));
+        assert!(has_token(&spans, src, "def", TokenKind::Keyword));
+        assert!(has_token(&spans, src, "hello", TokenKind::Function));
+        assert!(has_token(&spans, src, "print", TokenKind::Function));
+        assert!(has_token(&spans, src, "\"Merhaba\"", TokenKind::String));
+        assert!(has_token(&spans, src, "42", TokenKind::Number));
+        assert!(has_token(&spans, src, "return", TokenKind::Keyword));
     }
 }

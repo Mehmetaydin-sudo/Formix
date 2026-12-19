@@ -21,6 +21,8 @@ pub enum CommandId {
     ToggleInspector,
     ShowProblems,
     ToggleTheme,
+    OpenSettings,
+    ShowGit,
     RefreshWorkspace,
 }
 
@@ -108,7 +110,17 @@ pub const ALL_COMMANDS: &[PaletteCommand] = &[
     },
     PaletteCommand {
         id: CommandId::ToggleTheme,
-        label: "Temayı Değiştir (Koyu / Açık)",
+        label: "Temayı Değiştir (Koyu / Açık / Yüksek Kontrast)",
+        shortcut: "",
+    },
+    PaletteCommand {
+        id: CommandId::OpenSettings,
+        label: "Ayarlar (Settings)",
+        shortcut: "Ctrl+,",
+    },
+    PaletteCommand {
+        id: CommandId::ShowGit,
+        label: "Git (Kaynak Kontrolü) Panelini Aç",
         shortcut: "",
     },
     PaletteCommand {

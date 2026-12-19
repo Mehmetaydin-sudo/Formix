@@ -1,11 +1,33 @@
 use serde::{Deserialize, Serialize};
-use std::path::PathBuf;
+use std::fs;
+use std::path::{Path, PathBuf};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub enum ThemeMode {
     #[default]
     Dark,
     Light,
+    HighContrast,
+}
+
+impl ThemeMode {
+    pub const ALL: [Self; 3] = [Self::Dark, Self::Light, Self::HighContrast];
+
+    pub const fn display_name(self) -> &'static str {
+        match self {
+            Self::Dark => "Koyu (Dark)",
+            Self::Light => "Açık (Light)",
+            Self::HighContrast => "Yüksek Kontrast (High Contrast)",
+        }
+    }
+
+    pub const fn next(self) -> Self {
+        match self {
+            Self::Dark => Self::Light,
+            Self::Light => Self::HighContrast,
+            Self::HighContrast => Self::Dark,
+        }
+    }
 }
 
 /// Platform-neutral RGB palette used by UI crates to style panels consistently.
@@ -26,7 +48,7 @@ pub struct ThemePalette {
     pub syntax: SyntaxPalette,
 }
 
-/// Syntax highlighting colors for dark and light themes.
+/// Syntax highlighting colors for dark, light, and high-contrast themes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct SyntaxPalette {
     pub plain: [u8; 3],
@@ -96,33 +118,241 @@ impl ThemePalette {
                     punctuation: [88, 96, 105],
                 },
             },
+            ThemeMode::HighContrast => Self {
+                background: [0, 0, 0],
+                panel_background: [12, 12, 16],
+                editor_background: [0, 0, 0],
+                terminal_background: [0, 0, 0],
+                accent: [64, 210, 255],
+                text_primary: [255, 255, 255],
+                text_muted: [204, 212, 224],
+                dirty_indicator: [255, 220, 64],
+                error_color: [255, 85, 85],
+                warning_color: [255, 215, 64],
+                info_color: [96, 210, 255],
+                success_color: [90, 255, 130],
+                syntax: SyntaxPalette {
+                    plain: [255, 255, 255],
+                    keyword: [255, 135, 255],
+                    type_name: [255, 230, 102],
+                    function: [96, 210, 255],
+                    string: [120, 255, 140],
+                    number: [255, 184, 108],
+                    comment: [176, 190, 206],
+                    operator: [102, 240, 255],
+                    preprocessor: [255, 105, 120],
+                    punctuation: [240, 244, 250],
+                },
+            },
         }
     }
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct IdeSettings {
+fn default_editor_font_size() -> f32 {
+    14.0
+}
+fn default_terminal_font_size() -> f32 {
+    13.0
+}
+fn default_ui_scale() -> f32 {
+    1.0
+}
+fn default_tab_width() -> usize {
+    4
+}
+fn default_true() -> bool {
+    true
+}
+fn default_grid_size() -> f32 {
+    16.0
+}
+fn default_profiles_dir() -> PathBuf {
+    PathBuf::from("profiles")
+}
+
+/// Persistent application settings saved to `~/.config/formix/settings.toml`
+/// (Linux/macOS) or `%APPDATA%\formix\settings.toml` (Windows).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct AppSettings {
+    #[serde(default)]
     pub theme: ThemeMode,
+    #[serde(default = "default_editor_font_size")]
     pub editor_font_size: f32,
+    #[serde(default = "default_terminal_font_size")]
     pub terminal_font_size: f32,
+    #[serde(default = "default_ui_scale")]
+    pub ui_scale: f32,
+
+    #[serde(default = "default_tab_width")]
     pub tab_width: usize,
+    #[serde(default = "default_true")]
     pub show_line_numbers: bool,
+    #[serde(default)]
+    pub word_wrap: bool,
+    #[serde(default)]
+    pub auto_save: bool,
+
+    #[serde(default = "default_grid_size")]
+    pub designer_grid_size: f32,
+    #[serde(default = "default_true")]
+    pub designer_snap_to_grid: bool,
+    #[serde(default = "default_true")]
+    pub designer_auto_codegen_on_save: bool,
+
+    #[serde(default = "default_true")]
     pub show_right_inspector: bool,
+    #[serde(default = "default_true")]
     pub show_bottom_terminal: bool,
+    #[serde(default = "default_profiles_dir")]
     pub profiles_dir: PathBuf,
 }
 
-impl Default for IdeSettings {
+/// Backwards-compatible alias kept for earlier crate imports.
+pub type IdeSettings = AppSettings;
+
+impl Default for AppSettings {
     fn default() -> Self {
         Self {
             theme: ThemeMode::Dark,
-            editor_font_size: 14.0,
-            terminal_font_size: 13.0,
-            tab_width: 4,
+            editor_font_size: default_editor_font_size(),
+            terminal_font_size: default_terminal_font_size(),
+            ui_scale: default_ui_scale(),
+            tab_width: default_tab_width(),
             show_line_numbers: true,
+            word_wrap: false,
+            auto_save: false,
+            designer_grid_size: default_grid_size(),
+            designer_snap_to_grid: true,
+            designer_auto_codegen_on_save: true,
             show_right_inspector: true,
             show_bottom_terminal: true,
-            profiles_dir: PathBuf::from("profiles"),
+            profiles_dir: default_profiles_dir(),
+        }
+    }
+}
+
+impl AppSettings {
+    /// Clamps numeric values into safe UI ranges.
+    pub fn sanitize(&mut self) {
+        self.editor_font_size = self.editor_font_size.clamp(10.0, 28.0);
+        self.terminal_font_size = self.terminal_font_size.clamp(10.0, 24.0);
+        self.ui_scale = self.ui_scale.clamp(0.8, 1.75);
+        self.tab_width = self.tab_width.clamp(2, 8);
+        self.designer_grid_size = self.designer_grid_size.clamp(4.0, 64.0);
+    }
+
+    /// Returns the OS-standard persistent settings path:
+    /// - Windows: `%APPDATA%\formix\settings.toml`
+    /// - Linux/macOS: `$XDG_CONFIG_HOME/formix/settings.toml` or `$HOME/.config/formix/settings.toml`
+    pub fn default_config_path() -> Option<PathBuf> {
+        #[cfg(target_os = "windows")]
+        {
+            std::env::var_os("APPDATA")
+                .map(PathBuf::from)
+                .map(|dir| dir.join("formix").join("settings.toml"))
+        }
+        #[cfg(not(target_os = "windows"))]
+        {
+            if let Some(xdg) = std::env::var_os("XDG_CONFIG_HOME").filter(|v| !v.is_empty()) {
+                return Some(PathBuf::from(xdg).join("formix").join("settings.toml"));
+            }
+            std::env::var_os("HOME")
+                .map(PathBuf::from)
+                .map(|dir| dir.join(".config").join("formix").join("settings.toml"))
+        }
+    }
+
+    pub fn load_from_path(path: &Path) -> Result<Self, String> {
+        let raw = fs::read_to_string(path)
+            .map_err(|err| format!("Ayar dosyası okunamadı ({}): {err}", path.display()))?;
+        let mut settings: Self = toml::from_str(&raw)
+            .map_err(|err| format!("Ayar dosyası ayrıştırılamadı ({}): {err}", path.display()))?;
+        settings.sanitize();
+        Ok(settings)
+    }
+
+    pub fn save_to_path(&self, path: &Path) -> Result<(), String> {
+        if let Some(parent) = path.parent() {
+            fs::create_dir_all(parent).map_err(|err| {
+                format!("Ayar klasörü oluşturulamadı ({}): {err}", parent.display())
+            })?;
+        }
+        let mut clean = self.clone();
+        clean.sanitize();
+        let serialized = toml::to_string_pretty(&clean)
+            .map_err(|err| format!("Ayarlar serileştirilemedi: {err}"))?;
+        fs::write(path, serialized)
+            .map_err(|err| format!("Ayar dosyası yazılamadı ({}): {err}", path.display()))
+    }
+
+    pub fn load_or_default() -> Self {
+        let Some(path) = Self::default_config_path() else {
+            return Self::default();
+        };
+        if !path.is_file() {
+            return Self::default();
+        }
+        Self::load_from_path(&path).unwrap_or_default()
+    }
+
+    pub fn save(&self) -> Result<PathBuf, String> {
+        let path = Self::default_config_path()
+            .ok_or_else(|| "Standart kullanıcı yapılandırma klasörü bulunamadı.".to_string())?;
+        self.save_to_path(&path)?;
+        Ok(path)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    #[test]
+    fn round_trips_app_settings_toml_and_defaults() {
+        let defaults = AppSettings::default();
+        assert_eq!(defaults.theme, ThemeMode::Dark);
+        assert_eq!(defaults.tab_width, 4);
+        assert_eq!(defaults.designer_grid_size, 16.0);
+        assert!(defaults.designer_snap_to_grid);
+        assert!(defaults.designer_auto_codegen_on_save);
+
+        let mut custom = AppSettings {
+            theme: ThemeMode::HighContrast,
+            editor_font_size: 20.0,
+            ui_scale: 1.25,
+            tab_width: 2,
+            word_wrap: true,
+            auto_save: true,
+            designer_grid_size: 8.0,
+            designer_snap_to_grid: false,
+            designer_auto_codegen_on_save: false,
+            ..Default::default()
+        };
+        custom.sanitize();
+
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0);
+        let path = std::env::temp_dir()
+            .join(format!("formix_settings_test_{nanos}"))
+            .join("settings.toml");
+
+        custom.save_to_path(&path).expect("save settings");
+        let loaded = AppSettings::load_from_path(&path).expect("load settings");
+        assert_eq!(loaded, custom);
+
+        // Partial TOML should cleanly fill missing fields with defaults.
+        let partial: AppSettings =
+            toml::from_str("theme = \"Light\"\ntab_width = 2\n").expect("parse partial settings");
+        assert_eq!(partial.theme, ThemeMode::Light);
+        assert_eq!(partial.tab_width, 2);
+        assert_eq!(partial.editor_font_size, 14.0);
+        assert_eq!(partial.designer_grid_size, 16.0);
+
+        if let Some(parent) = path.parent() {
+            let _ = fs::remove_dir_all(parent);
         }
     }
 }

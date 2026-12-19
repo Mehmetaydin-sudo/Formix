@@ -1,3 +1,4 @@
+use crate::panels::git::{render_git_panel, GitPanelAction, GitPanelState};
 use egui::{Color32, RichText, ScrollArea, Sense, Ui};
 use ide_core::ThemePalette;
 use ide_designer::{DesignerDocument, WidgetKind};
@@ -8,6 +9,7 @@ use std::path::{Path, PathBuf};
 pub enum LeftPanelTab {
     Explorer,
     Search,
+    Git,
     Toolbox,
 }
 
@@ -22,6 +24,7 @@ pub struct ExplorerAction {
     pub select_widget_id: Option<String>,
     pub run_search: Option<(String, SearchOptions)>,
     pub jump_to_search_match: Option<(PathBuf, usize, usize)>,
+    pub git_action: GitPanelAction,
 }
 
 pub struct ExplorerPanelState {
@@ -56,9 +59,11 @@ impl ExplorerPanelState {
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 pub fn render_left_panel(
     ui: &mut Ui,
     state: &mut ExplorerPanelState,
+    git_state: &mut GitPanelState,
     tree: Option<&FsNode>,
     active_file: Option<&Path>,
     designer_doc: &DesignerDocument,
@@ -72,14 +77,26 @@ pub fn render_left_panel(
     );
     let accent = Color32::from_rgb(palette.accent[0], palette.accent[1], palette.accent[2]);
 
-    ui.horizontal(|ui| {
+    let git_badge = git_state
+        .status
+        .as_ref()
+        .map(|s| s.total_changes())
+        .filter(|&n| n > 0)
+        .map(|n| format!("Git ({n})"))
+        .unwrap_or_else(|| "Git".to_string());
+
+    ui.horizontal_wrapped(|ui| {
         ui.selectable_value(&mut state.active_tab, LeftPanelTab::Explorer, "Explorer");
         ui.selectable_value(&mut state.active_tab, LeftPanelTab::Search, "Arama");
+        ui.selectable_value(&mut state.active_tab, LeftPanelTab::Git, git_badge);
         ui.selectable_value(&mut state.active_tab, LeftPanelTab::Toolbox, "Toolbox");
     });
     ui.separator();
 
     match state.active_tab {
+        LeftPanelTab::Git => {
+            action.git_action = render_git_panel(ui, git_state, palette);
+        }
         LeftPanelTab::Search => {
             let err_col = Color32::from_rgb(
                 palette.error_color[0],

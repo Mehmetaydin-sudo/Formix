@@ -6,6 +6,7 @@ members = [
     "crates/ide-editor",
     "crates/ide-lsp",
     "crates/ide-dap",
+    "crates/ide-git",
     "crates/ide-runner",
     "crates/ide-designer",
     "crates/ide-codegen",
@@ -14,7 +15,7 @@ members = [
 default-members = ["crates/ide-ui"]
 
 [workspace.package]
-version = "0.2.0-alpha"
+version = "0.3.0-alpha"
 edition = "2021"
 license = "MIT"
 
@@ -38,12 +39,14 @@ tree-sitter = "0.25"
 tree-sitter-c = "0.23"
 tree-sitter-cpp = "0.23"
 tree-sitter-c-sharp = "0.23"
+tree-sitter-python = "0.23"
 
 ide-core = { path = "crates/ide-core" }
 ide-fs = { path = "crates/ide-fs" }
 ide-editor = { path = "crates/ide-editor" }
 ide-lsp = { path = "crates/ide-lsp" }
 ide-dap = { path = "crates/ide-dap" }
+ide-git = { path = "crates/ide-git" }
 ide-runner = { path = "crates/ide-runner" }
 ide-designer = { path = "crates/ide-designer" }
 ide-codegen = { path = "crates/ide-codegen" }

@@ -1,0 +1,34 @@
+# Maintainer: MehmetAydın <161177418+Mehmetaydin-sudo@users.noreply.github.com>
+pkgname=formix-bin
+pkgver=0.3.0
+pkgrel=1
+pkgdesc="Universal, modular Rust IDE with a drag-and-drop visual form designer, LSP/DAP, built-in Git, and JSON UI IR (prebuilt binary)"
+arch=('x86_64')
+url="https://github.com/Mehmetaydin-sudo/Formix"
+license=('MIT')
+provides=('formix')
+conflicts=('formix')
+depends=('wayland' 'libxkbcommon' 'gcc-libs' 'git')
+optdepends=(
+    'clang: C/C++ compiler and clangd LSP support'
+    'lldb: LLDB DAP debugger (lldb-dap) support for C/C++'
+    'cmake: Build system for generated C++ GTK4 projects'
+    'pkgconf: PkgConfig discovery for GTK4 libraries'
+    'gtk4: Runtime and headers for C++ GTK4 desktop applications'
+    'dotnet-sdk: Build and run support for C# Avalonia projects'
+    'python: Python runtime for scripts and PySide6 desktop projects'
+    'pyside6: Qt6 bindings for generated Python PySide6 desktop applications'
+    'pyright: Python language server (pyright-langserver) for LSP diagnostics and completion'
+)
+source=("${pkgname}-${pkgver}-x86_64.tar.gz::${url}/releases/download/v${pkgver}-alpha/formix-linux-x86_64.tar.gz")
+sha256sums=('SKIP')
+
+package() {
+    install -Dm755 "${srcdir}/formix" "${pkgdir}/usr/bin/formix"
+
+    install -dm755 "${pkgdir}/usr/share/formix/profiles"
+    install -Dm644 "${srcdir}"/profiles/*.toml "${pkgdir}/usr/share/formix/profiles/"
+
+    install -Dm644 "${srcdir}/formix.desktop" "${pkgdir}/usr/share/applications/formix.desktop"
+    install -Dm644 "${srcdir}/README.md" "${pkgdir}/usr/share/doc/formix/README.md"
+}

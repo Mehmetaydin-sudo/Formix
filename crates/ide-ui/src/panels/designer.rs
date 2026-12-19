@@ -365,7 +365,7 @@ pub fn render_designer_panel(
 
     // Main scrollable visual form studio canvas
     let studio_bg = match theme_mode {
-        ThemeMode::Dark => Color32::from_rgb(18, 20, 25),
+        ThemeMode::Dark | ThemeMode::HighContrast => Color32::from_rgb(18, 20, 25),
         ThemeMode::Light => Color32::from_rgb(220, 224, 232),
     };
 
@@ -434,7 +434,7 @@ fn render_interactive_canvas(
     );
 
     let (title_bg, surface_bg, border_col, grid_col, text_col) = match theme_mode {
-        ThemeMode::Dark => (
+        ThemeMode::Dark | ThemeMode::HighContrast => (
             Color32::from_rgb(42, 47, 58),
             Color32::from_rgb(31, 35, 43),
             Color32::from_rgb(68, 76, 92),
@@ -898,7 +898,7 @@ fn paint_widget_recursive(
     };
 
     let default_fg = match theme_mode {
-        ThemeMode::Dark => Color32::from_rgb(228, 232, 240),
+        ThemeMode::Dark | ThemeMode::HighContrast => Color32::from_rgb(228, 232, 240),
         ThemeMode::Light => Color32::from_rgb(30, 34, 42),
     };
     let fg = apply_alpha(
@@ -916,7 +916,7 @@ fn paint_widget_recursive(
                     .background
                     .map(color32)
                     .unwrap_or_else(|| match theme_mode {
-                        ThemeMode::Dark => Color32::from_rgb(38, 43, 54),
+                        ThemeMode::Dark | ThemeMode::HighContrast => Color32::from_rgb(38, 43, 54),
                         ThemeMode::Light => Color32::from_rgb(236, 240, 248),
                     }),
                 alpha_scale,
@@ -944,7 +944,7 @@ fn paint_widget_recursive(
                     .background
                     .map(color32)
                     .unwrap_or_else(|| match theme_mode {
-                        ThemeMode::Dark => Color32::from_rgb(34, 44, 52),
+                        ThemeMode::Dark | ThemeMode::HighContrast => Color32::from_rgb(34, 44, 52),
                         ThemeMode::Light => Color32::from_rgb(232, 242, 248),
                     }),
                 alpha_scale,
@@ -974,7 +974,7 @@ fn paint_widget_recursive(
                     .background
                     .map(color32)
                     .unwrap_or_else(|| match theme_mode {
-                        ThemeMode::Dark => Color32::from_rgb(42, 38, 54),
+                        ThemeMode::Dark | ThemeMode::HighContrast => Color32::from_rgb(42, 38, 54),
                         ThemeMode::Light => Color32::from_rgb(240, 236, 248),
                     }),
                 alpha_scale,
@@ -1012,7 +1012,7 @@ fn paint_widget_recursive(
                     .background
                     .map(color32)
                     .unwrap_or_else(|| match theme_mode {
-                        ThemeMode::Dark => Color32::from_rgb(56, 68, 88),
+                        ThemeMode::Dark | ThemeMode::HighContrast => Color32::from_rgb(56, 68, 88),
                         ThemeMode::Light => Color32::from_rgb(224, 230, 240),
                     }),
                 alpha_scale,
@@ -1048,7 +1048,7 @@ fn paint_widget_recursive(
                     .background
                     .map(color32)
                     .unwrap_or_else(|| match theme_mode {
-                        ThemeMode::Dark => Color32::from_rgb(20, 23, 30),
+                        ThemeMode::Dark | ThemeMode::HighContrast => Color32::from_rgb(20, 23, 30),
                         ThemeMode::Light => Color32::WHITE,
                     }),
                 alpha_scale,
@@ -1080,7 +1080,7 @@ fn paint_widget_recursive(
                 Vec2::splat(box_sz),
             );
             let box_bg = match theme_mode {
-                ThemeMode::Dark => Color32::from_rgb(22, 26, 34),
+                ThemeMode::Dark | ThemeMode::HighContrast => Color32::from_rgb(22, 26, 34),
                 ThemeMode::Light => Color32::WHITE,
             };
             painter.rect_filled(
@@ -1117,7 +1117,7 @@ fn paint_widget_recursive(
                     .background
                     .map(color32)
                     .unwrap_or_else(|| match theme_mode {
-                        ThemeMode::Dark => Color32::from_rgb(24, 28, 36),
+                        ThemeMode::Dark | ThemeMode::HighContrast => Color32::from_rgb(24, 28, 36),
                         ThemeMode::Light => Color32::WHITE,
                     }),
                 alpha_scale,
@@ -1176,7 +1176,7 @@ fn paint_widget_recursive(
         }
         WidgetKind::ProgressBar => {
             let track_bg = match theme_mode {
-                ThemeMode::Dark => Color32::from_rgb(24, 28, 36),
+                ThemeMode::Dark | ThemeMode::HighContrast => Color32::from_rgb(24, 28, 36),
                 ThemeMode::Light => Color32::from_rgb(218, 224, 234),
             };
             painter.rect_filled(
@@ -1210,7 +1210,7 @@ fn paint_widget_recursive(
                     .background
                     .map(color32)
                     .unwrap_or_else(|| match theme_mode {
-                        ThemeMode::Dark => Color32::from_rgb(20, 23, 30),
+                        ThemeMode::Dark | ThemeMode::HighContrast => Color32::from_rgb(20, 23, 30),
                         ThemeMode::Light => Color32::WHITE,
                     }),
                 alpha_scale,

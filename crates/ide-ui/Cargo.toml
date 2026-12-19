@@ -19,6 +19,7 @@ ide-dap.workspace = true
 ide-designer.workspace = true
 ide-editor.workspace = true
 ide-fs.workspace = true
+ide-git.workspace = true
 ide-lsp.workspace = true
 ide-runner.workspace = true
 tokio.workspace = true

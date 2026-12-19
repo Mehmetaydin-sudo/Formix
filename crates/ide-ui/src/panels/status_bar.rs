@@ -9,6 +9,7 @@ use std::path::Path;
 pub fn render_status_bar(
     ui: &mut Ui,
     workspace_root: &Path,
+    git_branch: Option<&str>,
     profiles: &ProfileRegistry,
     active_tab: Option<&EditorTab>,
     active_lsp_status: Option<&LspStatus>,
@@ -32,7 +33,13 @@ pub fn render_status_bar(
         palette.success_color[2],
     );
 
+    let accent = Color32::from_rgb(palette.accent[0], palette.accent[1], palette.accent[2]);
+
     ui.horizontal(|ui| {
+        if let Some(branch) = git_branch {
+            ui.label(RichText::new(branch).small().strong().color(accent));
+            ui.separator();
+        }
         ui.label(
             RichText::new(format!("Workspace: {}", workspace_root.display()))
                 .small()

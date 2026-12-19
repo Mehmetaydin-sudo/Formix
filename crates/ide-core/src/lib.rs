@@ -8,4 +8,4 @@ pub use events::{AppEvent, Notification, NotificationLevel};
 pub use profile::{
     normalize_extension, CommandSpec, LanguageProfile, ProfileLoadWarning, ProfileRegistry,
 };
-pub use settings::{IdeSettings, SyntaxPalette, ThemeMode, ThemePalette};
+pub use settings::{AppSettings, IdeSettings, SyntaxPalette, ThemeMode, ThemePalette};

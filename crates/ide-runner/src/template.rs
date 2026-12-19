@@ -164,6 +164,38 @@ pub fn detect_project_steps(
         return Ok(Some(steps));
     }
 
+    // 3. Python desktop/script project (`main.py` alongside `requirements.txt` or `MainForm.uidesign.json`)
+    let main_py = project_dir.join("main.py");
+    if main_py.is_file()
+        && (project_dir.join("requirements.txt").is_file()
+            || project_dir.join("MainForm.uidesign.json").is_file())
+    {
+        #[cfg(target_os = "windows")]
+        let py_exe = "python";
+        #[cfg(not(target_os = "windows"))]
+        let py_exe = "python3";
+
+        let main_str = main_py.to_string_lossy().into_owned();
+        let steps = if also_run {
+            vec![(
+                "Çalıştır (Python)".to_string(),
+                ResolvedCommand {
+                    program: py_exe.to_string(),
+                    args: vec![main_str],
+                },
+            )]
+        } else {
+            vec![(
+                "Sözdizimi Kontrolü (Python)".to_string(),
+                ResolvedCommand {
+                    program: py_exe.to_string(),
+                    args: vec!["-m".to_string(), "py_compile".to_string(), main_str],
+                },
+            )]
+        };
+        return Ok(Some(steps));
+    }
+
     Ok(None)
 }
 
@@ -390,5 +422,16 @@ mod tests {
         assert_eq!(cmake_run.len(), 3);
         assert!(cmake_run[2].1.program.contains("my_app"));
         let _ = std::fs::remove_dir_all(&cmake_dir);
+
+        let py_dir = std::env::temp_dir().join(format!("formix_runner_py_{nanos}"));
+        let _ = std::fs::create_dir_all(&py_dir);
+        std::fs::write(py_dir.join("requirements.txt"), "PySide6>=6.7\n").expect("write req");
+        std::fs::write(py_dir.join("main.py"), "print('hi')\n").expect("write main.py");
+        let py_run = detect_project_steps(&py_dir, true)
+            .expect("detect py")
+            .expect("some py run");
+        assert!(py_run[0].1.program == "python" || py_run[0].1.program == "python3");
+        assert!(py_run[0].1.args[0].ends_with("main.py"));
+        let _ = std::fs::remove_dir_all(&py_dir);
     }
 }

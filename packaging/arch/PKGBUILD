@@ -1,12 +1,12 @@
 # Maintainer: MehmetAydın <161177418+Mehmetaydin-sudo@users.noreply.github.com>
 pkgname=formix
-pkgver=0.2.0
+pkgver=0.3.0
 pkgrel=1
-pkgdesc="Universal, modular Rust IDE with a drag-and-drop visual form designer and language-agnostic JSON UI IR"
+pkgdesc="Universal, modular Rust IDE with a drag-and-drop visual form designer, LSP/DAP, built-in Git, and JSON UI IR"
 arch=('x86_64')
 url="https://github.com/Mehmetaydin-sudo/Formix"
 license=('MIT')
-depends=('wayland' 'libxkbcommon' 'gcc-libs')
+depends=('wayland' 'libxkbcommon' 'gcc-libs' 'git')
 makedepends=('cargo' 'git')
 optdepends=(
     'clang: C/C++ compiler and clangd LSP support'
@@ -15,6 +15,9 @@ optdepends=(
     'pkgconf: PkgConfig discovery for GTK4 libraries'
     'gtk4: Runtime and headers for C++ GTK4 desktop applications'
     'dotnet-sdk: Build and run support for C# Avalonia projects'
+    'python: Python runtime for scripts and PySide6 desktop projects'
+    'pyside6: Qt6 bindings for generated Python PySide6 desktop applications'
+    'pyright: Python language server (pyright-langserver) for LSP diagnostics and completion'
 )
 source=("${pkgname}-${pkgver}.tar.gz::${url}/archive/refs/tags/v${pkgver}-alpha.tar.gz")
 sha256sums=('SKIP')

@@ -1,6 +1,7 @@
 pub mod cpp_gtk4;
 pub mod csharp_avalonia;
 pub mod error;
+pub mod python_pyside6;
 pub mod templates;
 pub mod util;
 pub mod writer;
@@ -8,6 +9,7 @@ pub mod writer;
 pub use cpp_gtk4::CppGtk4Generator;
 pub use csharp_avalonia::CSharpAvaloniaGenerator;
 pub use error::CodegenError;
+pub use python_pyside6::PythonPySide6Generator;
 pub use templates::{
     create_project_from_template, sanitize_project_name, CreatedProject, ProjectTemplateKind,
 };
@@ -56,11 +58,13 @@ impl CodegenRegistry {
         Self::default()
     }
 
-    /// Creates a registry pre-populated with all built-in targets (`csharp_avalonia`, `cpp_gtk4`).
+    /// Creates a registry pre-populated with all built-in targets
+    /// (`csharp_avalonia`, `cpp_gtk4`, `python_pyside6`).
     pub fn with_builtin_generators() -> Self {
         let mut reg = Self::new();
         reg.register(Box::new(CSharpAvaloniaGenerator));
         reg.register(Box::new(CppGtk4Generator));
+        reg.register(Box::new(PythonPySide6Generator));
         reg
     }
 
@@ -488,5 +492,99 @@ void g_object_unref(void*);
         assert!(hpp.contains("gtk_grid_attach(GTK_GRID(grid_body), lst_items, 1, 1, 1, 1);"));
         assert!(hpp.contains("gtk_list_box_new()"));
         assert!(hpp.contains("gtk_list_box_append(GTK_LIST_BOX(lst_items)"));
+    }
+
+    #[test]
+    fn generates_python_pyside6_widgets_layouts_and_protects_user_stub() {
+        let mut form = FormDesign::new_empty("MainForm");
+
+        let mut stack = WidgetNode::new("stack_top", WidgetKind::StackPanel, 16.0, 16.0);
+        stack.layout_props.stack_panel.orientation = ide_designer::Orientation::Vertical;
+        stack.layout_props.stack_panel.spacing = 8.0;
+        let mut lbl = WidgetNode::new("lbl_title", WidgetKind::Label, 0.0, 0.0);
+        lbl.text = "Formix PySide6".to_string();
+        let mut btn = WidgetNode::new("btn_run", WidgetKind::Button, 0.0, 0.0);
+        btn.text = "Çalıştır".to_string();
+        btn.events
+            .insert("on_click".to_string(), "btn_run_Click".to_string());
+        let mut sld = WidgetNode::new("sld_speed", WidgetKind::Slider, 0.0, 0.0);
+        sld.min_value = 0.0;
+        sld.max_value = 100.0;
+        sld.value = 50.0;
+        stack.children.push(lbl);
+        stack.children.push(btn);
+        stack.children.push(sld);
+
+        let mut grid = WidgetNode::new("grid_main", WidgetKind::Grid, 16.0, 140.0);
+        let mut cmb = WidgetNode::new("cmb_mode", WidgetKind::ComboBox, 0.0, 0.0);
+        cmb.items = vec!["Fast".into(), "Safe".into()];
+        cmb.layout_props.grid_row = 0;
+        cmb.layout_props.grid_col = 0;
+        let mut lst = WidgetNode::new("lst_logs", WidgetKind::ListBox, 0.0, 0.0);
+        lst.items = vec!["Ready".into()];
+        lst.layout_props.grid_row = 0;
+        lst.layout_props.grid_col = 1;
+        let mut prog = WidgetNode::new("prg_load", WidgetKind::ProgressBar, 0.0, 0.0);
+        prog.max_value = 100.0;
+        prog.value = 75.0;
+        prog.layout_props.grid_row = 1;
+        prog.layout_props.grid_col = 0;
+        grid.children.push(cmb);
+        grid.children.push(lst);
+        grid.children.push(prog);
+
+        form.root.children.push(stack);
+        form.root.children.push(grid);
+
+        let reg = CodegenRegistry::with_builtin_generators();
+        assert!(reg.supports("python_pyside6"));
+        let py = reg
+            .generate("python_pyside6", &form, "MainForm")
+            .expect("python pyside6 codegen");
+
+        assert_eq!(
+            py.designer_file.relative_path,
+            PathBuf::from("main_form_ui.py")
+        );
+        assert_eq!(
+            py.user_stub_file.relative_path,
+            PathBuf::from("main_form.py")
+        );
+
+        let ui_py = &py.designer_file.content;
+        assert!(ui_py.starts_with(python_pyside6::PY_AUTO_GENERATED_HEADER));
+        assert!(ui_py.contains("class Ui_MainForm:"));
+        assert!(ui_py.contains("QVBoxLayout(self.stack_top)"));
+        assert!(ui_py.contains("QGridLayout(self.grid_main)"));
+        assert!(ui_py.contains("QPushButton(\"Çalıştır\""));
+        assert!(ui_py.contains("self.btn_run.clicked.connect(window.btn_run_Click)"));
+        assert!(ui_py.contains("QSlider(Qt.Orientation.Horizontal"));
+        assert!(ui_py.contains("QComboBox(self.grid_main)"));
+        assert!(ui_py.contains("QListWidget(self.grid_main)"));
+        assert!(ui_py.contains("QProgressBar(self.grid_main)"));
+        assert!(ui_py.contains("self.grid_main_layout.addWidget(self.lst_logs, 0, 1)"));
+
+        let stub_py = &py.user_stub_file.content;
+        assert!(stub_py.contains("from main_form_ui import Ui_MainForm"));
+        assert!(stub_py.contains("def btn_run_Click(self, *args) -> None:"));
+
+        // Verify user stub file protection on disk.
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0);
+        let dir = std::env::temp_dir().join(format!("formix_py_protect_{nanos}"));
+        let _ = fs::create_dir_all(&dir);
+        let r1 = write_generated_files(&dir, &py).expect("write py1");
+        assert!(r1.user_stub_created);
+        let custom = "# CUSTOM USER CODE\n";
+        fs::write(&r1.user_stub_path, custom).expect("write custom stub");
+        let r2 = write_generated_files(&dir, &py).expect("write py2");
+        assert!(!r2.user_stub_created);
+        assert_eq!(
+            fs::read_to_string(&r2.user_stub_path).expect("read"),
+            custom
+        );
+        let _ = fs::remove_dir_all(&dir);
     }
 }

@@ -1,0 +1,26 @@
+pkgbase = formix
+	pkgdesc = Universal, modular Rust IDE with a drag-and-drop visual form designer, LSP/DAP, built-in Git, and JSON UI IR
+	pkgver = 0.3.0
+	pkgrel = 1
+	url = https://github.com/Mehmetaydin-sudo/Formix
+	arch = x86_64
+	license = MIT
+	makedepends = cargo
+	makedepends = git
+	depends = wayland
+	depends = libxkbcommon
+	depends = gcc-libs
+	depends = git
+	optdepends = clang: C/C++ compiler and clangd LSP support
+	optdepends = lldb: LLDB DAP debugger (lldb-dap) support for C/C++
+	optdepends = cmake: Build system for generated C++ GTK4 projects
+	optdepends = pkgconf: PkgConfig discovery for GTK4 libraries
+	optdepends = gtk4: Runtime and headers for C++ GTK4 desktop applications
+	optdepends = dotnet-sdk: Build and run support for C# Avalonia projects
+	optdepends = python: Python runtime for scripts and PySide6 desktop projects
+	optdepends = pyside6: Qt6 bindings for generated Python PySide6 desktop applications
+	optdepends = pyright: Python language server (pyright-langserver) for LSP diagnostics and completion
+	source = formix-0.3.0.tar.gz::https://github.com/Mehmetaydin-sudo/Formix/archive/refs/tags/v0.3.0-alpha.tar.gz
+	sha256sums = SKIP
+
+pkgname = formix
