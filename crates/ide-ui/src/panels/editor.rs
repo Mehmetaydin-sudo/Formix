@@ -11,7 +11,7 @@ use std::sync::Arc;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CenterMode {
     Code,
-    DesignerPreview,
+    Designer,
 }
 
 /// Interactive state for the floating LSP autocomplete popup.
@@ -121,7 +121,7 @@ pub fn render_editor_panel(
             });
 
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            ui.selectable_value(center_mode, CenterMode::DesignerPreview, "Designer");
+            ui.selectable_value(center_mode, CenterMode::Designer, "Designer");
             ui.selectable_value(center_mode, CenterMode::Code, "Code");
             ui.separator();
 
@@ -162,28 +162,7 @@ pub fn render_editor_panel(
 
     ui.separator();
 
-    if *center_mode == CenterMode::DesignerPreview {
-        ui.centered_and_justified(|ui| {
-            ui.vertical_centered(|ui| {
-                ui.add_space(40.0);
-                ui.heading("Visual Form Designer (Phase 3)");
-                ui.add_space(8.0);
-                ui.label(
-                    RichText::new(
-                        "Drag-and-drop canvas, snap-to-grid, resizing, and .uidesign.json editing will be wired here using ide-designer.",
-                    )
-                    .color(muted),
-                );
-                ui.add_space(6.0);
-                ui.label(
-                    RichText::new(
-                        "Phase 1 already includes the universal JSON UI IR schema (FormDesign / WidgetNode) in crates/ide-designer.",
-                    )
-                    .small()
-                    .color(accent),
-                );
-            });
-        });
+    if *center_mode == CenterMode::Designer {
         return action;
     }
 

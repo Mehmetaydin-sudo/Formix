@@ -1,13 +1,17 @@
+use crate::panels::designer::{render_designer_panel, DesignerCanvasState};
 use crate::panels::editor::{render_editor_panel, CenterMode, CompletionPopupState};
-use crate::panels::explorer::{render_left_panel, ExplorerPanelState};
-use crate::panels::inspector::render_inspector_panel;
+use crate::panels::explorer::{render_left_panel, ExplorerPanelState, LeftPanelTab};
+use crate::panels::inspector::{render_inspector_panel, InspectorPanelState};
 use crate::panels::status_bar::render_status_bar;
 use crate::panels::terminal::{
     render_bottom_panel, BottomPanelTab, OutputLineStyle, TerminalPanelState,
 };
-use crate::worker::{BackgroundWorker, HighlightWorker, WorkerCommand, WorkerEvent};
+use crate::worker::{
+    is_uidesign_file, BackgroundWorker, HighlightWorker, WorkerCommand, WorkerEvent,
+};
 use crossbeam_channel::{unbounded, Receiver};
 use ide_core::{IdeSettings, Notification, ProfileRegistry, ThemeMode, ThemePalette};
+use ide_designer::DesignerDocument;
 use ide_editor::{TabId, TabManager, TextEditDelta};
 use ide_fs::{FsNode, WorkspaceWatcher};
 use ide_lsp::{
@@ -47,11 +51,15 @@ pub struct FormixApp {
     file_tree: Option<FsNode>,
     tabs: TabManager,
     center_mode: CenterMode,
+    designer_doc: DesignerDocument,
+    designer_canvas: DesignerCanvasState,
+    inspector_state: InspectorPanelState,
     explorer_state: ExplorerPanelState,
     terminal_state: TerminalPanelState,
     new_file_modal_open: bool,
     new_file_modal_input: String,
     new_file_modal_focus: bool,
+    save_design_on_create: bool,
     terminal_session: Option<TerminalSession>,
     terminal_buffer: TerminalBuffer,
     terminal_running: bool,
@@ -162,11 +170,15 @@ impl FormixApp {
             file_tree: None,
             tabs: TabManager::new(),
             center_mode: CenterMode::Code,
+            designer_doc: DesignerDocument::new_empty("MainForm"),
+            designer_canvas: DesignerCanvasState::default(),
+            inspector_state: InspectorPanelState::default(),
             explorer_state,
             terminal_state: TerminalPanelState::default(),
             new_file_modal_open: false,
             new_file_modal_input: String::new(),
             new_file_modal_focus: false,
+            save_design_on_create: false,
             terminal_session,
             terminal_buffer,
             terminal_running,
@@ -200,7 +212,24 @@ impl FormixApp {
                         language_name,
                         grammar_name.clone(),
                     );
-                    self.center_mode = CenterMode::Code;
+
+                    if is_uidesign_file(&path) {
+                        match DesignerDocument::from_json(&content, Some(path.clone())) {
+                            Ok(doc) => {
+                                self.designer_doc = doc;
+                                self.center_mode = CenterMode::Designer;
+                                self.explorer_state.active_tab = LeftPanelTab::Toolbox;
+                            }
+                            Err(err) => {
+                                self.center_mode = CenterMode::Code;
+                                self.last_notification = Some(Notification::warning(format!(
+                                    "Could not parse .uidesign.json (opened as text): {err}"
+                                )));
+                            }
+                        }
+                    } else {
+                        self.center_mode = CenterMode::Code;
+                    }
 
                     if let Some(grammar) = grammar_name {
                         let rev = self
@@ -230,6 +259,9 @@ impl FormixApp {
                 }
                 WorkerEvent::FileSaved { path } => {
                     self.tabs.mark_saved_by_path(&path);
+                    if self.designer_doc.file_path.as_deref() == Some(path.as_path()) {
+                        self.designer_doc.mark_saved();
+                    }
                     if let Some(profile) = self.profiles.find_for_path(&path).cloned() {
                         if let Some(tab_id) = self.tabs.find_by_path(&path) {
                             if let Some(tab) = self.tabs.tabs().iter().find(|t| t.id == tab_id) {
@@ -429,6 +461,64 @@ impl FormixApp {
         }
     }
 
+    fn save_active_design(&mut self) {
+        let Some(path) = self.designer_doc.file_path.clone() else {
+            let default_name = format!("{}.uidesign.json", self.designer_doc.design.name);
+            self.new_file_modal_open = true;
+            self.new_file_modal_input = default_name;
+            self.new_file_modal_focus = true;
+            self.save_design_on_create = true;
+            return;
+        };
+
+        match self.designer_doc.to_json_pretty() {
+            Ok(json) => {
+                if let Some(tab_id) = self.tabs.find_by_path(&path) {
+                    if let Some(tab) = self.tabs.tab_mut(tab_id) {
+                        tab.edit_cache = json.clone();
+                        tab.commit_cache_to_buffer();
+                    }
+                }
+                self.worker.dispatch(WorkerCommand::SaveFile {
+                    path,
+                    content: json,
+                });
+            }
+            Err(err) => {
+                self.last_notification = Some(Notification::error(format!(
+                    "Failed to serialize form design: {err}"
+                )));
+            }
+        }
+    }
+
+    fn sync_designer_to_code_tab(&mut self) {
+        if let Some(path) = self.designer_doc.file_path.clone() {
+            if let Ok(json) = self.designer_doc.to_json_pretty() {
+                if let Some(tab_id) = self.tabs.find_by_path(&path) {
+                    if let Some(tab) = self.tabs.tab_mut(tab_id) {
+                        tab.edit_cache = json;
+                        tab.commit_cache_to_buffer();
+                    }
+                    self.tabs.set_active(tab_id);
+                }
+            }
+        }
+    }
+
+    fn sync_code_tab_to_designer(&mut self) {
+        if let Some(tab) = self.tabs.active_tab() {
+            if let Some(path) = tab.path.as_deref() {
+                if is_uidesign_file(path) {
+                    let raw = tab.buffer.text();
+                    if let Ok(doc) = DesignerDocument::from_json(&raw, Some(path.to_path_buf())) {
+                        self.designer_doc = doc;
+                    }
+                }
+            }
+        }
+    }
+
     fn save_active_tab(&mut self) {
         let Some(tab) = self.tabs.active_tab() else {
             return;
@@ -584,24 +674,41 @@ impl FormixApp {
         });
 
         if save {
-            self.save_active_tab();
+            match self.center_mode {
+                CenterMode::Designer => self.save_active_design(),
+                CenterMode::Code => self.save_active_tab(),
+            }
         }
         if new_tab {
             self.open_new_file_modal();
         }
         if undo {
-            if let Some(tab) = self.tabs.active_tab_mut() {
-                if tab.undo() {
-                    let id = tab.id;
-                    self.on_tab_modified(id, None);
+            match self.center_mode {
+                CenterMode::Designer => {
+                    self.designer_doc.undo();
+                }
+                CenterMode::Code => {
+                    if let Some(tab) = self.tabs.active_tab_mut() {
+                        if tab.undo() {
+                            let id = tab.id;
+                            self.on_tab_modified(id, None);
+                        }
+                    }
                 }
             }
         }
         if redo {
-            if let Some(tab) = self.tabs.active_tab_mut() {
-                if tab.redo() {
-                    let id = tab.id;
-                    self.on_tab_modified(id, None);
+            match self.center_mode {
+                CenterMode::Designer => {
+                    self.designer_doc.redo();
+                }
+                CenterMode::Code => {
+                    if let Some(tab) = self.tabs.active_tab_mut() {
+                        if tab.redo() {
+                            let id = tab.id;
+                            self.on_tab_modified(id, None);
+                        }
+                    }
                 }
             }
         }
@@ -620,6 +727,14 @@ impl FormixApp {
         self.new_file_modal_open = true;
         self.new_file_modal_input.clear();
         self.new_file_modal_focus = true;
+        self.save_design_on_create = false;
+    }
+
+    fn open_new_form_modal(&mut self) {
+        self.new_file_modal_open = true;
+        self.new_file_modal_input = "MainForm.uidesign.json".to_string();
+        self.new_file_modal_focus = true;
+        self.save_design_on_create = false;
     }
 
     fn render_new_file_modal(&mut self, ctx: &egui::Context) {
@@ -660,13 +775,14 @@ impl FormixApp {
                 }
 
                 ui.add_space(6.0);
-                // Data-driven quick extension chips from loaded TOML profiles.
-                let quick_exts: Vec<String> = self
+                // Data-driven quick extension chips from loaded TOML profiles + .uidesign.json.
+                let mut quick_exts: Vec<String> = self
                     .profiles
                     .profiles()
                     .iter()
                     .filter_map(|p| p.extensions.first().cloned())
                     .collect();
+                quick_exts.push(".uidesign.json".to_string());
 
                 if !quick_exts.is_empty() {
                     ui.horizontal_wrapped(|ui| {
@@ -683,10 +799,12 @@ impl FormixApp {
                 ui.add_space(8.0);
                 ui.horizontal(|ui| {
                     let valid = !self.new_file_modal_input.trim().is_empty();
-                    if ui
-                        .add_enabled(valid, egui::Button::new("Oluştur (Enter)"))
-                        .clicked()
-                    {
+                    let label = if self.save_design_on_create {
+                        "Kaydet (Enter)"
+                    } else {
+                        "Oluştur (Enter)"
+                    };
+                    if ui.add_enabled(valid, egui::Button::new(label)).clicked() {
                         should_create = true;
                     }
                     if ui.button("İptal (Esc)").clicked() {
@@ -699,12 +817,22 @@ impl FormixApp {
             let rel = self.new_file_modal_input.trim().to_string();
             if !rel.is_empty() {
                 let full_path = self.workspace_root.join(rel);
-                self.worker
-                    .dispatch(WorkerCommand::CreateFile { path: full_path });
+                if self.save_design_on_create {
+                    self.save_design_on_create = false;
+                    self.designer_doc.file_path = Some(full_path.clone());
+                    self.save_active_design();
+                    self.worker.dispatch(WorkerCommand::ScanWorkspace {
+                        root: self.workspace_root.clone(),
+                    });
+                } else {
+                    self.worker
+                        .dispatch(WorkerCommand::CreateFile { path: full_path });
+                }
                 self.new_file_modal_open = false;
             }
         } else if should_close {
             self.new_file_modal_open = false;
+            self.save_design_on_create = false;
         }
     }
 
@@ -763,13 +891,20 @@ impl eframe::App for FormixApp {
                         self.open_new_file_modal();
                         ui.close_menu();
                     }
+                    if ui.button("New Form (.uidesign.json)...").clicked() {
+                        self.open_new_form_modal();
+                        ui.close_menu();
+                    }
                     if ui.button("New Scratch Tab").clicked() {
                         self.tabs.new_untitled();
                         self.center_mode = CenterMode::Code;
                         ui.close_menu();
                     }
                     if ui.button("Save Active (Ctrl+S)").clicked() {
-                        self.save_active_tab();
+                        match self.center_mode {
+                            CenterMode::Designer => self.save_active_design(),
+                            CenterMode::Code => self.save_active_tab(),
+                        }
                         ui.close_menu();
                     }
                     if ui.button("Refresh Workspace").clicked() {
@@ -943,6 +1078,7 @@ impl eframe::App for FormixApp {
                     &mut self.explorer_state,
                     self.file_tree.as_ref(),
                     active_path.as_deref(),
+                    &self.designer_doc,
                     &palette,
                 )
             })
@@ -951,10 +1087,28 @@ impl eframe::App for FormixApp {
         if let Some(path) = explorer_action.open_file {
             if let Some(existing) = self.tabs.find_by_path(&path) {
                 self.tabs.set_active(existing);
-                self.center_mode = CenterMode::Code;
+                if is_uidesign_file(&path) {
+                    self.sync_code_tab_to_designer();
+                    self.center_mode = CenterMode::Designer;
+                    self.explorer_state.active_tab = LeftPanelTab::Toolbox;
+                } else {
+                    self.center_mode = CenterMode::Code;
+                }
             } else {
                 self.worker.dispatch(WorkerCommand::OpenFile { path });
             }
+        }
+        if let Some(kind) = explorer_action.start_toolbox_drag {
+            self.center_mode = CenterMode::Designer;
+            self.designer_canvas.dragging_toolbox_kind = Some(kind);
+        }
+        if let Some(kind) = explorer_action.quick_add_widget {
+            self.center_mode = CenterMode::Designer;
+            self.designer_doc.quick_add_widget(kind);
+        }
+        if let Some(widget_id) = explorer_action.select_widget_id {
+            self.center_mode = CenterMode::Designer;
+            self.designer_doc.select(Some(widget_id));
         }
         if explorer_action.refresh_tree {
             self.worker.dispatch(WorkerCommand::ScanWorkspace {
@@ -974,94 +1128,143 @@ impl eframe::App for FormixApp {
         if self.settings.show_right_inspector {
             egui::SidePanel::right("formix_right_inspector")
                 .resizable(true)
-                .default_width(260.0)
-                .min_width(200.0)
+                .default_width(270.0)
+                .min_width(210.0)
                 .max_width(max_side_w)
                 .show(ctx, |ui| {
-                    render_inspector_panel(ui, self.tabs.active_tab(), &self.profiles, &palette);
+                    render_inspector_panel(
+                        ui,
+                        &mut self.inspector_state,
+                        self.center_mode,
+                        self.tabs.active_tab(),
+                        &mut self.designer_doc,
+                        &self.profiles,
+                        &palette,
+                    );
                 });
         }
 
-        // Center Editor / Designer panel
-        let active_diags: Vec<Diagnostic> = active_path
-            .as_deref()
-            .and_then(|p| self.diagnostics_by_file.get(&normalize_diagnostic_key(p)))
-            .cloned()
-            .unwrap_or_default();
+        // Center Editor / Visual Designer panel
+        let prev_mode = self.center_mode;
+        match self.center_mode {
+            CenterMode::Designer => {
+                let designer_action = egui::CentralPanel::default()
+                    .show(ctx, |ui| {
+                        render_designer_panel(
+                            ui,
+                            &mut self.designer_doc,
+                            &mut self.designer_canvas,
+                            self.settings.theme,
+                            &palette,
+                        )
+                    })
+                    .inner;
 
-        let editor_action = egui::CentralPanel::default()
-            .show(ctx, |ui| {
-                render_editor_panel(
-                    ui,
-                    &mut self.tabs,
-                    &self.profiles,
-                    &active_diags,
-                    &mut self.completion_popup,
-                    &mut self.pending_jump_cursor,
-                    &mut self.center_mode,
-                    self.settings.show_line_numbers,
-                    self.settings.editor_font_size,
-                    &palette,
-                )
-            })
-            .inner;
+                if designer_action.switch_to_code {
+                    self.sync_designer_to_code_tab();
+                    self.center_mode = CenterMode::Code;
+                }
+                if designer_action.save_design {
+                    self.save_active_design();
+                }
+                if designer_action.new_form {
+                    self.open_new_form_modal();
+                }
+                if let Some(err) = designer_action.notification_error {
+                    self.last_notification = Some(Notification::warning(err));
+                }
+            }
+            CenterMode::Code => {
+                let active_diags: Vec<Diagnostic> = active_path
+                    .as_deref()
+                    .and_then(|p| self.diagnostics_by_file.get(&normalize_diagnostic_key(p)))
+                    .cloned()
+                    .unwrap_or_default();
 
-        if let Some(id) = editor_action.select_tab {
-            self.tabs.set_active(id);
-        }
-        if let Some(id) = editor_action.close_tab {
-            if let Some(closed) = self.tabs.close_tab(id) {
-                self.highlighter.remove_tab(id);
-                if let Some(path) = closed.path {
-                    self.pending_lsp_changes.remove(&path);
-                    if let Some(profile) = self.profiles.find_for_path(&path).cloned() {
-                        self.lsp_manager.did_close(&profile, path);
+                let editor_action = egui::CentralPanel::default()
+                    .show(ctx, |ui| {
+                        render_editor_panel(
+                            ui,
+                            &mut self.tabs,
+                            &self.profiles,
+                            &active_diags,
+                            &mut self.completion_popup,
+                            &mut self.pending_jump_cursor,
+                            &mut self.center_mode,
+                            self.settings.show_line_numbers,
+                            self.settings.editor_font_size,
+                            &palette,
+                        )
+                    })
+                    .inner;
+
+                if prev_mode == CenterMode::Code && self.center_mode == CenterMode::Designer {
+                    self.sync_code_tab_to_designer();
+                    self.explorer_state.active_tab = LeftPanelTab::Toolbox;
+                }
+
+                if let Some(id) = editor_action.select_tab {
+                    self.tabs.set_active(id);
+                }
+                if let Some(id) = editor_action.close_tab {
+                    if let Some(closed) = self.tabs.close_tab(id) {
+                        self.highlighter.remove_tab(id);
+                        if let Some(path) = closed.path {
+                            self.pending_lsp_changes.remove(&path);
+                            if let Some(profile) = self.profiles.find_for_path(&path).cloned() {
+                                self.lsp_manager.did_close(&profile, path);
+                            }
+                        }
                     }
                 }
-            }
-        }
-        if editor_action.new_untitled {
-            self.open_new_file_modal();
-        }
-        if editor_action.save_active {
-            self.save_active_tab();
-        }
-        if editor_action.undo {
-            if let Some(tab) = self.tabs.active_tab_mut() {
-                if tab.undo() {
-                    let id = tab.id;
-                    self.on_tab_modified(id, None);
+                if editor_action.new_untitled {
+                    self.open_new_file_modal();
                 }
-            }
-        }
-        if editor_action.redo {
-            if let Some(tab) = self.tabs.active_tab_mut() {
-                if tab.redo() {
-                    let id = tab.id;
-                    self.on_tab_modified(id, None);
+                if editor_action.save_active {
+                    self.save_active_tab();
                 }
-            }
-        }
-        if let Some((tab_id, delta)) = editor_action.text_edited {
-            self.on_tab_modified(tab_id, delta);
-        }
-        if let Some(cursor_char_idx) = editor_action.trigger_completion {
-            if let Some(tab) = self.tabs.active_tab() {
-                if let Some(path) = tab.path.clone() {
-                    if let Some(profile) = self.profiles.find_for_path(&path).cloned() {
-                        // Sync latest content immediately so LSP completion sees what was just typed.
-                        let text = tab.buffer.text();
-                        let version = tab.lsp_version;
-                        self.pending_lsp_changes.remove(&path);
-                        self.lsp_manager
-                            .did_change(&profile, path.clone(), text.clone(), version);
+                if editor_action.undo {
+                    if let Some(tab) = self.tabs.active_tab_mut() {
+                        if tab.undo() {
+                            let id = tab.id;
+                            self.on_tab_modified(id, None);
+                        }
+                    }
+                }
+                if editor_action.redo {
+                    if let Some(tab) = self.tabs.active_tab_mut() {
+                        if tab.redo() {
+                            let id = tab.id;
+                            self.on_tab_modified(id, None);
+                        }
+                    }
+                }
+                if let Some((tab_id, delta)) = editor_action.text_edited {
+                    self.on_tab_modified(tab_id, delta);
+                }
+                if let Some(cursor_char_idx) = editor_action.trigger_completion {
+                    if let Some(tab) = self.tabs.active_tab() {
+                        if let Some(path) = tab.path.clone() {
+                            if let Some(profile) = self.profiles.find_for_path(&path).cloned() {
+                                // Sync latest content immediately so LSP completion sees what was just typed.
+                                let text = tab.buffer.text();
+                                let version = tab.lsp_version;
+                                self.pending_lsp_changes.remove(&path);
+                                self.lsp_manager.did_change(
+                                    &profile,
+                                    path.clone(),
+                                    text.clone(),
+                                    version,
+                                );
 
-                        let byte_off = char_index_to_utf8_offset(&text, cursor_char_idx);
-                        let pos = utf8_to_lsp_position(&text, byte_off);
-                        if let Some(req_id) =
-                            self.lsp_manager.request_completion(&profile, path, pos)
-                        {
-                            self.completion_popup.request_id = req_id;
+                                let byte_off = char_index_to_utf8_offset(&text, cursor_char_idx);
+                                let pos = utf8_to_lsp_position(&text, byte_off);
+                                if let Some(req_id) =
+                                    self.lsp_manager.request_completion(&profile, path, pos)
+                                {
+                                    self.completion_popup.request_id = req_id;
+                                }
+                            }
                         }
                     }
                 }
@@ -1101,15 +1304,24 @@ fn spawn_terminal_for_ctx(
 fn apply_extension_chip(input: &mut String, ext: &str) {
     let trimmed = input.trim();
     if trimmed.is_empty() {
-        *input = format!("main{ext}");
+        *input = if ext == ".uidesign.json" {
+            "MainForm.uidesign.json".to_string()
+        } else {
+            format!("main{ext}")
+        };
         return;
     }
     let path = PathBuf::from(trimmed);
-    let stem = path
-        .file_stem()
-        .and_then(|s| s.to_str())
-        .filter(|s| !s.is_empty())
-        .unwrap_or("main");
+    let raw_name = path.file_name().and_then(|s| s.to_str()).unwrap_or("main");
+    let stem = if let Some(s) = raw_name.strip_suffix(".uidesign.json") {
+        s
+    } else {
+        path.file_stem()
+            .and_then(|s| s.to_str())
+            .filter(|s| !s.is_empty())
+            .unwrap_or("main")
+    };
+    let stem = if stem.is_empty() { "main" } else { stem };
     let new_file = format!("{stem}{ext}");
     let updated = match path.parent() {
         Some(parent) if !parent.as_os_str().is_empty() => parent.join(new_file),

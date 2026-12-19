@@ -1,3 +1,4 @@
+pub mod designer;
 pub mod editor;
 pub mod explorer;
 pub mod inspector;

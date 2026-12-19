@@ -1,19 +1,31 @@
+use crate::panels::editor::CenterMode;
 use egui::{Color32, RichText, ScrollArea, Ui};
 use ide_core::{ProfileRegistry, ThemePalette};
+use ide_designer::{default_event_handler_name, DesignerDocument, WidgetKind};
 use ide_editor::EditorTab;
 
+#[derive(Debug, Default)]
+pub struct InspectorPanelState {
+    id_buffer: String,
+    id_buffer_for: Option<String>,
+    id_error: Option<String>,
+    custom_event_key: String,
+    custom_event_handler: String,
+}
+
+#[allow(clippy::too_many_arguments)]
 pub fn render_inspector_panel(
     ui: &mut Ui,
+    state: &mut InspectorPanelState,
+    center_mode: CenterMode,
     active_tab: Option<&EditorTab>,
+    designer_doc: &mut DesignerDocument,
     profiles: &ProfileRegistry,
     palette: &ThemePalette,
 ) {
-    let muted = Color32::from_rgb(
-        palette.text_muted[0],
-        palette.text_muted[1],
-        palette.text_muted[2],
-    );
-    let accent = Color32::from_rgb(palette.accent[0], palette.accent[1], palette.accent[2]);
+    let muted = color32(palette.text_muted);
+    let accent = color32(palette.accent);
+    let err_col = color32(palette.error_color);
 
     ui.label(RichText::new("Properties Inspector").strong());
     ui.separator();
@@ -21,119 +33,538 @@ pub fn render_inspector_panel(
     ScrollArea::vertical()
         .id_salt("inspector_scroll")
         .auto_shrink([false, false])
-        .show(ui, |ui| {
-            if let Some(tab) = active_tab {
-                ui.label(RichText::new("Active Document").strong().small());
-                ui.add_space(4.0);
-
-                egui::Grid::new("doc_properties_grid")
-                    .num_columns(2)
-                    .spacing([12.0, 4.0])
-                    .show(ui, |ui| {
-                        ui.label(RichText::new("Title").small().color(muted));
-                        ui.label(RichText::new(&tab.title).small());
-                        ui.end_row();
-
-                        ui.label(RichText::new("Lines").small().color(muted));
-                        ui.label(RichText::new(tab.line_count().to_string()).small());
-                        ui.end_row();
-
-                        ui.label(RichText::new("Chars").small().color(muted));
-                        ui.label(RichText::new(tab.buffer.len_chars().to_string()).small());
-                        ui.end_row();
-
-                        ui.label(RichText::new("Modified").small().color(muted));
-                        ui.label(RichText::new(if tab.is_dirty() { "Yes" } else { "No" }).small());
-                        ui.end_row();
-                    });
-
-                ui.add_space(10.0);
-                ui.separator();
-                ui.label(RichText::new("Matched Language Profile").strong().small());
-                ui.add_space(4.0);
-
-                if let Some(profile) = tab.path.as_deref().and_then(|p| profiles.find_for_path(p)) {
-                    egui::Grid::new("profile_properties_grid")
-                        .num_columns(2)
-                        .spacing([12.0, 4.0])
-                        .show(ui, |ui| {
-                            ui.label(RichText::new("Language").small().color(muted));
-                            ui.label(RichText::new(&profile.name).small().color(accent));
-                            ui.end_row();
-
-                            ui.label(RichText::new("Extensions").small().color(muted));
-                            ui.label(RichText::new(profile.extensions.join(", ")).small());
-                            ui.end_row();
-
-                            ui.label(RichText::new("LSP").small().color(muted));
-                            ui.label(RichText::new(&profile.lsp_command).small());
-                            ui.end_row();
-
-                            ui.label(RichText::new("Build").small().color(muted));
-                            ui.label(
-                                RichText::new(profile.build_command.as_display_string()).small(),
-                            );
-                            ui.end_row();
-
-                            ui.label(RichText::new("Run").small().color(muted));
-                            ui.label(
-                                RichText::new(profile.run_command.as_display_string()).small(),
-                            );
-                            ui.end_row();
-
-                            ui.label(RichText::new("Designer").small().color(muted));
-                            ui.label(
-                                RichText::new(if profile.supports_designer {
-                                    "Supported"
-                                } else {
-                                    "Disabled"
-                                })
-                                .small(),
-                            );
-                            ui.end_row();
-
-                            ui.label(RichText::new("Codegen").small().color(muted));
-                            ui.label(RichText::new(&profile.codegen_target).small());
-                            ui.end_row();
-                        });
-                } else {
-                    ui.label(
-                        RichText::new("No TOML language profile matched this file extension.")
-                            .small()
-                            .italics()
-                            .color(muted),
-                    );
-                }
-            } else {
-                ui.label(
-                    RichText::new("Select a file or form widget to inspect its properties.")
-                        .small()
-                        .italics()
-                        .color(muted),
-                );
+        .show(ui, |ui| match center_mode {
+            CenterMode::Designer => {
+                render_designer_properties(ui, state, designer_doc, muted, accent, err_col);
             }
+            CenterMode::Code => {
+                render_code_document_properties(ui, active_tab, profiles, muted, accent);
+            }
+        });
+}
 
-            ui.add_space(12.0);
-            ui.separator();
-            ui.label(RichText::new("Loaded Profiles").strong().small());
-            ui.add_space(4.0);
-            if profiles.is_empty() {
-                ui.label(
-                    RichText::new("No profiles loaded from profiles/*.toml")
-                        .small()
-                        .color(muted),
-                );
-            } else {
-                for profile in profiles.profiles() {
-                    ui.label(
-                        RichText::new(format!(
-                            "• {} ({})",
-                            profile.name,
-                            profile.extensions.join(", ")
-                        ))
-                        .small(),
-                    );
+fn render_designer_properties(
+    ui: &mut Ui,
+    state: &mut InspectorPanelState,
+    doc: &mut DesignerDocument,
+    muted: Color32,
+    accent: Color32,
+    err_col: Color32,
+) {
+    let Some(sel_id) = doc.selected_id.clone() else {
+        ui.label(
+            RichText::new("Özelliklerini düzenlemek için tuvalden bir bileşen seçin.")
+                .small()
+                .italics()
+                .color(muted),
+        );
+        return;
+    };
+
+    if state.id_buffer_for.as_deref() != Some(sel_id.as_str()) {
+        state.id_buffer = sel_id.clone();
+        state.id_buffer_for = Some(sel_id.clone());
+        state.id_error = None;
+    }
+
+    let is_root = sel_id == doc.design.root.id;
+    let Some(kind) = doc.find_widget(&sel_id).map(|w| w.kind) else {
+        return;
+    };
+
+    // --- 1. Identity ---
+    ui.label(RichText::new("Identity").strong().small());
+    ui.add_space(4.0);
+    egui::Grid::new("widget_identity_grid")
+        .num_columns(2)
+        .spacing([10.0, 4.0])
+        .show(ui, |ui| {
+            ui.label(RichText::new("Type").small().color(muted));
+            ui.label(RichText::new(kind.display_name()).small().color(accent));
+            ui.end_row();
+
+            ui.label(RichText::new("ID").small().color(muted));
+            ui.horizontal(|ui| {
+                let resp =
+                    ui.add(egui::TextEdit::singleline(&mut state.id_buffer).desired_width(110.0));
+                let apply = ui.small_button("Set").clicked()
+                    || (resp.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)));
+                if apply {
+                    match doc.rename_widget_id(&sel_id, &state.id_buffer) {
+                        Ok(()) => {
+                            state.id_buffer_for = doc.selected_id.clone();
+                            state.id_error = None;
+                        }
+                        Err(err) => {
+                            state.id_error = Some(err.to_string());
+                        }
+                    }
+                }
+            });
+            ui.end_row();
+        });
+
+    if let Some(err) = &state.id_error {
+        ui.label(RichText::new(err).small().color(err_col));
+    }
+
+    // --- 2. Form Settings (when root Window is selected) ---
+    if is_root {
+        ui.add_space(8.0);
+        ui.separator();
+        ui.label(RichText::new("Form Settings").strong().small());
+        ui.add_space(4.0);
+        egui::Grid::new("form_settings_grid")
+            .num_columns(2)
+            .spacing([10.0, 4.0])
+            .show(ui, |ui| {
+                ui.label(RichText::new("Form Name").small().color(muted));
+                if ui
+                    .add(egui::TextEdit::singleline(&mut doc.design.name).desired_width(140.0))
+                    .changed()
+                {
+                    doc.mark_dirty();
+                }
+                ui.end_row();
+
+                ui.label(RichText::new("Grid Size").small().color(muted));
+                if ui
+                    .add(
+                        egui::DragValue::new(&mut doc.design.grid_size)
+                            .range(2.0..=32.0)
+                            .speed(1.0)
+                            .suffix(" px"),
+                    )
+                    .changed()
+                {
+                    doc.mark_dirty();
+                }
+                ui.end_row();
+            });
+    }
+
+    // --- 3. Layout (X, Y, Width, Height + Alignment) ---
+    ui.add_space(8.0);
+    ui.separator();
+    ui.label(RichText::new("Layout").strong().small());
+    ui.add_space(4.0);
+
+    let (min_w, min_h) = kind.min_size();
+    let mut geometry_changed = false;
+    if let Some(widget) = doc.find_widget_mut(&sel_id) {
+        egui::Grid::new("widget_layout_grid")
+            .num_columns(2)
+            .spacing([10.0, 4.0])
+            .show(ui, |ui| {
+                if !is_root {
+                    ui.label(RichText::new("X").small().color(muted));
+                    if ui
+                        .add(
+                            egui::DragValue::new(&mut widget.x)
+                                .range(0.0..=4000.0)
+                                .speed(1.0),
+                        )
+                        .changed()
+                    {
+                        geometry_changed = true;
+                    }
+                    ui.end_row();
+
+                    ui.label(RichText::new("Y").small().color(muted));
+                    if ui
+                        .add(
+                            egui::DragValue::new(&mut widget.y)
+                                .range(0.0..=4000.0)
+                                .speed(1.0),
+                        )
+                        .changed()
+                    {
+                        geometry_changed = true;
+                    }
+                    ui.end_row();
+                }
+
+                ui.label(RichText::new("Width").small().color(muted));
+                if ui
+                    .add(
+                        egui::DragValue::new(&mut widget.width)
+                            .range(min_w..=4000.0)
+                            .speed(1.0),
+                    )
+                    .changed()
+                {
+                    geometry_changed = true;
+                }
+                ui.end_row();
+
+                ui.label(RichText::new("Height").small().color(muted));
+                if ui
+                    .add(
+                        egui::DragValue::new(&mut widget.height)
+                            .range(min_h..=4000.0)
+                            .speed(1.0),
+                    )
+                    .changed()
+                {
+                    geometry_changed = true;
+                }
+                ui.end_row();
+            });
+    }
+    if geometry_changed {
+        doc.mark_dirty();
+    }
+
+    if !is_root {
+        ui.add_space(4.0);
+        ui.horizontal_wrapped(|ui| {
+            if ui.small_button("Center H").clicked() {
+                doc.center_selected_horizontally();
+            }
+            if ui.small_button("Front").clicked() {
+                doc.bring_selected_to_front();
+            }
+            if ui.small_button("Back").clicked() {
+                doc.send_selected_to_back();
+            }
+        });
+    }
+
+    // --- 4. Content & Appearance ---
+    ui.add_space(8.0);
+    ui.separator();
+    ui.label(RichText::new("Appearance & Content").strong().small());
+    ui.add_space(4.0);
+
+    let mut content_changed = false;
+    if let Some(widget) = doc.find_widget_mut(&sel_id) {
+        egui::Grid::new("widget_appearance_grid")
+            .num_columns(2)
+            .spacing([10.0, 4.0])
+            .show(ui, |ui| {
+                ui.label(RichText::new("Text").small().color(muted));
+                if ui
+                    .add(egui::TextEdit::singleline(&mut widget.text).desired_width(140.0))
+                    .changed()
+                {
+                    content_changed = true;
+                }
+                ui.end_row();
+
+                if widget.kind == WidgetKind::TextBox {
+                    ui.label(RichText::new("Placeholder").small().color(muted));
+                    if ui
+                        .add(
+                            egui::TextEdit::singleline(&mut widget.placeholder)
+                                .desired_width(140.0),
+                        )
+                        .changed()
+                    {
+                        content_changed = true;
+                    }
+                    ui.end_row();
+                }
+
+                if widget.kind == WidgetKind::CheckBox {
+                    ui.label(RichText::new("Checked").small().color(muted));
+                    if ui.checkbox(&mut widget.checked, "").changed() {
+                        content_changed = true;
+                    }
+                    ui.end_row();
+                }
+
+                if widget.kind == WidgetKind::ProgressBar {
+                    ui.label(RichText::new("Progress").small().color(muted));
+                    if ui
+                        .add(egui::Slider::new(&mut widget.progress, 0.0..=1.0).show_value(true))
+                        .changed()
+                    {
+                        content_changed = true;
+                    }
+                    ui.end_row();
+                }
+
+                if widget.kind == WidgetKind::ComboBox {
+                    ui.label(RichText::new("Items").small().color(muted));
+                    let mut joined = widget.items.join(", ");
+                    if ui
+                        .add(egui::TextEdit::singleline(&mut joined).desired_width(140.0))
+                        .changed()
+                    {
+                        widget.items = joined
+                            .split(',')
+                            .map(|s| s.trim().to_string())
+                            .filter(|s| !s.is_empty())
+                            .collect();
+                        content_changed = true;
+                    }
+                    ui.end_row();
+                }
+
+                ui.label(RichText::new("Font Size").small().color(muted));
+                if ui
+                    .add(
+                        egui::DragValue::new(&mut widget.style.font_size)
+                            .range(8.0..=48.0)
+                            .speed(0.5),
+                    )
+                    .changed()
+                {
+                    content_changed = true;
+                }
+                ui.end_row();
+
+                ui.label(RichText::new("Enabled").small().color(muted));
+                if ui.checkbox(&mut widget.style.enabled, "").changed() {
+                    content_changed = true;
+                }
+                ui.end_row();
+
+                ui.label(RichText::new("Visible").small().color(muted));
+                if ui.checkbox(&mut widget.style.visible, "").changed() {
+                    content_changed = true;
+                }
+                ui.end_row();
+
+                ui.label(RichText::new("Background").small().color(muted));
+                ui.horizontal(|ui| {
+                    let mut has_bg = widget.style.background.is_some();
+                    if ui.checkbox(&mut has_bg, "").changed() {
+                        widget.style.background = if has_bg { Some([56, 68, 88]) } else { None };
+                        content_changed = true;
+                    }
+                    if let Some(rgb) = widget.style.background.as_mut() {
+                        if ui.color_edit_button_srgb(rgb).changed() {
+                            content_changed = true;
+                        }
+                    }
+                });
+                ui.end_row();
+
+                ui.label(RichText::new("Foreground").small().color(muted));
+                ui.horizontal(|ui| {
+                    let mut has_fg = widget.style.foreground.is_some();
+                    if ui.checkbox(&mut has_fg, "").changed() {
+                        widget.style.foreground = if has_fg { Some([228, 232, 240]) } else { None };
+                        content_changed = true;
+                    }
+                    if let Some(rgb) = widget.style.foreground.as_mut() {
+                        if ui.color_edit_button_srgb(rgb).changed() {
+                            content_changed = true;
+                        }
+                    }
+                });
+                ui.end_row();
+            });
+    }
+    if content_changed {
+        doc.mark_dirty();
+    }
+
+    // --- 5. Events (`events` BTreeMap) ---
+    ui.add_space(8.0);
+    ui.separator();
+    ui.label(RichText::new("Events (Olaylar)").strong().small());
+    ui.add_space(4.0);
+
+    let mut events_changed = false;
+    let supported = kind.supported_events();
+    if let Some(widget) = doc.find_widget_mut(&sel_id) {
+        let mut all_event_keys: Vec<String> = supported.iter().map(|s| (*s).to_string()).collect();
+        for existing_key in widget.events.keys() {
+            if !all_event_keys.contains(existing_key) {
+                all_event_keys.push(existing_key.clone());
+            }
+        }
+
+        for event_name in all_event_keys {
+            ui.horizontal(|ui| {
+                ui.label(RichText::new(&event_name).small().color(muted));
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if ui.small_button("×").on_hover_text("Clear event").clicked() {
+                        widget.events.remove(&event_name);
+                        events_changed = true;
+                    }
+                    if ui
+                        .small_button("Auto")
+                        .on_hover_text("Generate handler name")
+                        .clicked()
+                    {
+                        let auto_name = default_event_handler_name(&widget.id, &event_name);
+                        widget.events.insert(event_name.clone(), auto_name);
+                        events_changed = true;
+                    }
+                });
+            });
+
+            let mut handler_val = widget.events.get(&event_name).cloned().unwrap_or_default();
+            if ui
+                .add(
+                    egui::TextEdit::singleline(&mut handler_val)
+                        .desired_width(f32::INFINITY)
+                        .hint_text("Handler function name..."),
+                )
+                .changed()
+            {
+                if handler_val.trim().is_empty() {
+                    widget.events.remove(&event_name);
+                } else {
+                    widget.events.insert(event_name.clone(), handler_val);
+                }
+                events_changed = true;
+            }
+            ui.add_space(3.0);
+        }
+
+        // Custom event adder
+        ui.add_space(4.0);
+        ui.label(RichText::new("Add Custom Event").small().color(muted));
+        ui.horizontal(|ui| {
+            ui.add(
+                egui::TextEdit::singleline(&mut state.custom_event_key)
+                    .desired_width(86.0)
+                    .hint_text("on_hover"),
+            );
+            ui.add(
+                egui::TextEdit::singleline(&mut state.custom_event_handler)
+                    .desired_width(86.0)
+                    .hint_text("OnHover"),
+            );
+            if ui.small_button("+").clicked() {
+                let k = state.custom_event_key.trim().to_string();
+                let v = state.custom_event_handler.trim().to_string();
+                if !k.is_empty() && !v.is_empty() {
+                    widget.events.insert(k, v);
+                    state.custom_event_key.clear();
+                    state.custom_event_handler.clear();
+                    events_changed = true;
                 }
             }
         });
+    }
+    if events_changed {
+        doc.mark_dirty();
+    }
+}
+
+fn render_code_document_properties(
+    ui: &mut Ui,
+    active_tab: Option<&EditorTab>,
+    profiles: &ProfileRegistry,
+    muted: Color32,
+    accent: Color32,
+) {
+    if let Some(tab) = active_tab {
+        ui.label(RichText::new("Active Document").strong().small());
+        ui.add_space(4.0);
+
+        egui::Grid::new("doc_properties_grid")
+            .num_columns(2)
+            .spacing([12.0, 4.0])
+            .show(ui, |ui| {
+                ui.label(RichText::new("Title").small().color(muted));
+                ui.label(RichText::new(&tab.title).small());
+                ui.end_row();
+
+                ui.label(RichText::new("Lines").small().color(muted));
+                ui.label(RichText::new(tab.line_count().to_string()).small());
+                ui.end_row();
+
+                ui.label(RichText::new("Chars").small().color(muted));
+                ui.label(RichText::new(tab.buffer.len_chars().to_string()).small());
+                ui.end_row();
+
+                ui.label(RichText::new("Modified").small().color(muted));
+                ui.label(RichText::new(if tab.is_dirty() { "Yes" } else { "No" }).small());
+                ui.end_row();
+            });
+
+        ui.add_space(10.0);
+        ui.separator();
+        ui.label(RichText::new("Matched Language Profile").strong().small());
+        ui.add_space(4.0);
+
+        if let Some(profile) = tab.path.as_deref().and_then(|p| profiles.find_for_path(p)) {
+            egui::Grid::new("profile_properties_grid")
+                .num_columns(2)
+                .spacing([12.0, 4.0])
+                .show(ui, |ui| {
+                    ui.label(RichText::new("Language").small().color(muted));
+                    ui.label(RichText::new(&profile.name).small().color(accent));
+                    ui.end_row();
+
+                    ui.label(RichText::new("Extensions").small().color(muted));
+                    ui.label(RichText::new(profile.extensions.join(", ")).small());
+                    ui.end_row();
+
+                    ui.label(RichText::new("LSP").small().color(muted));
+                    ui.label(RichText::new(&profile.lsp_command).small());
+                    ui.end_row();
+
+                    ui.label(RichText::new("Build").small().color(muted));
+                    ui.label(RichText::new(profile.build_command.as_display_string()).small());
+                    ui.end_row();
+
+                    ui.label(RichText::new("Run").small().color(muted));
+                    ui.label(RichText::new(profile.run_command.as_display_string()).small());
+                    ui.end_row();
+
+                    ui.label(RichText::new("Designer").small().color(muted));
+                    ui.label(
+                        RichText::new(if profile.supports_designer {
+                            "Supported"
+                        } else {
+                            "Disabled"
+                        })
+                        .small(),
+                    );
+                    ui.end_row();
+
+                    ui.label(RichText::new("Codegen").small().color(muted));
+                    ui.label(RichText::new(&profile.codegen_target).small());
+                    ui.end_row();
+                });
+        } else {
+            ui.label(
+                RichText::new("No TOML language profile matched this file extension.")
+                    .small()
+                    .italics()
+                    .color(muted),
+            );
+        }
+    } else {
+        ui.label(
+            RichText::new("Select a file or form widget to inspect its properties.")
+                .small()
+                .italics()
+                .color(muted),
+        );
+    }
+
+    ui.add_space(12.0);
+    ui.separator();
+    ui.label(RichText::new("Loaded Profiles").strong().small());
+    ui.add_space(4.0);
+    if profiles.is_empty() {
+        ui.label(
+            RichText::new("No profiles loaded from profiles/*.toml")
+                .small()
+                .color(muted),
+        );
+    } else {
+        for profile in profiles.profiles() {
+            ui.label(
+                RichText::new(format!(
+                    "• {} ({})",
+                    profile.name,
+                    profile.extensions.join(", ")
+                ))
+                .small(),
+            );
+        }
+    }
+}
+
+fn color32(rgb: [u8; 3]) -> Color32 {
+    Color32::from_rgb(rgb[0], rgb[1], rgb[2])
 }

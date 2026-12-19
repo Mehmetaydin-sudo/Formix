@@ -1,5 +1,6 @@
-use egui::{Color32, RichText, ScrollArea, Ui};
+use egui::{Color32, RichText, ScrollArea, Sense, Ui};
 use ide_core::ThemePalette;
+use ide_designer::{DesignerDocument, WidgetKind};
 use ide_fs::FsNode;
 use std::path::{Path, PathBuf};
 
@@ -15,6 +16,9 @@ pub struct ExplorerAction {
     pub refresh_tree: bool,
     pub change_workspace: Option<PathBuf>,
     pub create_file_relative: Option<String>,
+    pub start_toolbox_drag: Option<WidgetKind>,
+    pub quick_add_widget: Option<WidgetKind>,
+    pub select_widget_id: Option<String>,
 }
 
 pub struct ExplorerPanelState {
@@ -40,6 +44,7 @@ pub fn render_left_panel(
     state: &mut ExplorerPanelState,
     tree: Option<&FsNode>,
     active_file: Option<&Path>,
+    designer_doc: &DesignerDocument,
     palette: &ThemePalette,
 ) -> ExplorerAction {
     let mut action = ExplorerAction::default();
@@ -48,6 +53,7 @@ pub fn render_left_panel(
         palette.text_muted[1],
         palette.text_muted[2],
     );
+    let accent = Color32::from_rgb(palette.accent[0], palette.accent[1], palette.accent[2]);
 
     ui.horizontal(|ui| {
         ui.selectable_value(&mut state.active_tab, LeftPanelTab::Explorer, "Explorer");
@@ -94,7 +100,7 @@ pub fn render_left_panel(
                     let resp = ui.add(
                         egui::TextEdit::singleline(&mut state.new_file_input)
                             .desired_width(input_w)
-                            .hint_text("e.g. src/main.c"),
+                            .hint_text("e.g. MainForm.uidesign.json"),
                     );
                     let enter = resp.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
                     if ui.small_button("Create").clicked() || enter {
@@ -127,26 +133,74 @@ pub fn render_left_panel(
         }
         LeftPanelTab::Toolbox => {
             ui.label(RichText::new("Visual Form Toolbox").strong());
-            ui.add_space(4.0);
             ui.label(
-                RichText::new(
-                    "Drag-and-drop widgets into the visual canvas will be enabled in Phase 3 (ide-designer).",
-                )
-                .small()
-                .color(muted),
+                RichText::new("Tuvale sürükleyip bırakın veya '+' ile ekleyin.")
+                    .small()
+                    .color(muted),
             );
             ui.separator();
-            for (kind, desc) in [
-                ("Window", "Top-level form container"),
-                ("Panel", "Nested layout container"),
-                ("Button", "Clickable push button"),
-                ("Label", "Static text display"),
-                ("TextBox", "Editable text field"),
-                ("CheckBox", "Boolean toggle control"),
-            ] {
-                ui.add_enabled(false, egui::Button::new(format!("[{kind}]  {desc}")));
-                ui.add_space(2.0);
-            }
+
+            ScrollArea::vertical()
+                .id_salt("toolbox_controls_scroll")
+                .max_height(250.0)
+                .auto_shrink([false, true])
+                .show(ui, |ui| {
+                    for &kind in WidgetKind::toolbox_items() {
+                        ui.horizontal(|ui| {
+                            let label = format!("[{}]", kind.display_name());
+                            let btn = egui::Button::new(RichText::new(label).color(accent))
+                                .sense(Sense::click_and_drag());
+                            let resp = ui.add(btn).on_hover_text(kind.description());
+
+                            if resp.drag_started() {
+                                action.start_toolbox_drag = Some(kind);
+                            } else if resp.double_clicked() {
+                                action.quick_add_widget = Some(kind);
+                            }
+
+                            ui.label(RichText::new(kind.description()).small().color(muted));
+
+                            ui.with_layout(
+                                egui::Layout::right_to_left(egui::Align::Center),
+                                |ui| {
+                                    if ui
+                                        .small_button("+")
+                                        .on_hover_text(format!("Add {}", kind.display_name()))
+                                        .clicked()
+                                    {
+                                        action.quick_add_widget = Some(kind);
+                                    }
+                                },
+                            );
+                        });
+                        ui.add_space(2.0);
+                    }
+                });
+
+            ui.add_space(6.0);
+            ui.separator();
+            ui.label(RichText::new("Document Outline").strong().small());
+            ui.add_space(2.0);
+
+            ScrollArea::vertical()
+                .id_salt("designer_outline_scroll")
+                .auto_shrink([false, false])
+                .show(ui, |ui| {
+                    let selected_id = designer_doc.selected_id.as_deref();
+                    for entry in designer_doc.outline_entries() {
+                        let indent = "  ".repeat(entry.depth);
+                        let prefix = if entry.depth == 0 { "" } else { "└ " };
+                        let row_label = format!(
+                            "{indent}{prefix}{}  [{}]",
+                            entry.id,
+                            entry.kind.display_name()
+                        );
+                        let is_selected = selected_id == Some(entry.id.as_str());
+                        if ui.selectable_label(is_selected, row_label).clicked() {
+                            action.select_widget_id = Some(entry.id);
+                        }
+                    }
+                });
         }
     }
 

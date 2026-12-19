@@ -1593,6 +1593,7 @@ dependencies = [
  "eframe",
  "egui",
  "ide-core",
+ "ide-designer",
  "ide-editor",
  "ide-fs",
  "ide-lsp",

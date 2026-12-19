@@ -94,18 +94,33 @@ impl BackgroundWorker {
                         }
                     }
                 }
-                WorkerCommand::CreateFile { path } => match create_file(&path) {
-                    Ok(()) => {
-                        let _ = tx.send(WorkerEvent::FileCreated { path });
+                WorkerCommand::CreateFile { path } => {
+                    let create_res = if is_uidesign_file(&path) && !path.exists() {
+                        let form_name = path
+                            .file_name()
+                            .and_then(|n| n.to_str())
+                            .map(|n| n.trim_end_matches(".uidesign.json"))
+                            .filter(|s| !s.is_empty())
+                            .unwrap_or("MainForm");
+                        let starter = ide_designer::FormDesign::new_empty(form_name)
+                            .to_json_pretty()
+                            .unwrap_or_else(|_| "{}".to_string());
+                        write_string_to_file(&path, &starter)
+                    } else {
+                        create_file(&path)
+                    };
+                    match create_res {
+                        Ok(()) => {
+                            let _ = tx.send(WorkerEvent::FileCreated { path });
+                        }
+                        Err(err) => {
+                            warn!("Failed to create {:?}: {}", path, err);
+                            let _ = tx.send(WorkerEvent::Notification(Notification::error(
+                                format!("Could not create '{}': {err}", path.display()),
+                            )));
+                        }
                     }
-                    Err(err) => {
-                        warn!("Failed to create {:?}: {}", path, err);
-                        let _ = tx.send(WorkerEvent::Notification(Notification::error(format!(
-                            "Could not create '{}': {err}",
-                            path.display()
-                        ))));
-                    }
-                },
+                }
             }
             ctx.request_repaint();
         });
@@ -238,4 +253,10 @@ impl HighlightWorker {
     pub fn remove_tab(&self, tab_id: TabId) {
         let _ = self.cmd_tx.send(HighlightCommand::RemoveTab { tab_id });
     }
+}
+
+pub fn is_uidesign_file(path: &std::path::Path) -> bool {
+    path.file_name()
+        .and_then(|n| n.to_str())
+        .is_some_and(|name| name.to_ascii_lowercase().ends_with(".uidesign.json"))
 }
