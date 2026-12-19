@@ -104,9 +104,30 @@ fn resolve_profiles_dir(workspace_root: &Path) -> PathBuf {
 
     #[cfg(target_os = "linux")]
     {
-        let system_profiles = PathBuf::from("/usr/share/formix/profiles");
-        if system_profiles.is_dir() {
-            return system_profiles;
+        if let Some(xdg_data) = std::env::var_os("XDG_DATA_HOME").filter(|v| !v.is_empty()) {
+            let candidate = PathBuf::from(xdg_data).join("formix").join("profiles");
+            if candidate.is_dir() {
+                return candidate;
+            }
+        }
+        if let Some(home) = std::env::var_os("HOME").filter(|v| !v.is_empty()) {
+            let candidate = PathBuf::from(home)
+                .join(".local")
+                .join("share")
+                .join("formix")
+                .join("profiles");
+            if candidate.is_dir() {
+                return candidate;
+            }
+        }
+        for system_dir in [
+            "/usr/local/share/formix/profiles",
+            "/usr/share/formix/profiles",
+        ] {
+            let candidate = PathBuf::from(system_dir);
+            if candidate.is_dir() {
+                return candidate;
+            }
         }
     }
 

@@ -110,8 +110,17 @@ cargo build --release --locked
 ```
 Launch directly with `Formix.bat` or `target\release\formix.exe` (no console window in release mode). For development with logs enabled, run `cargo run`.
 
-### Arch Linux (Wayland / X11)
-Install the prebuilt binary package (`formix-bin`) or build from source (`formix`) using [`packaging/arch/`](packaging/arch/README.md):
+### Arch Linux & Linux (Wayland / X11)
+**One-line install** (no root or Rust toolchain required, verifies `SHA256SUMS.txt` automatically):
+```bash
+curl -fsSL https://raw.githubusercontent.com/Mehmetaydin-sudo/Formix/main/scripts/install-linux.sh | bash
+```
+To uninstall later:
+```bash
+curl -fsSL https://raw.githubusercontent.com/Mehmetaydin-sudo/Formix/main/scripts/uninstall-linux.sh | bash
+```
+
+Or build an Arch package (`formix-bin` / `formix`) using [`packaging/arch/`](packaging/arch/README.md):
 ```bash
 # Fast prebuilt binary package (no Rust toolchain needed)
 cd packaging/arch
