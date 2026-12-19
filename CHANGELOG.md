@@ -1,0 +1,53 @@
+# Changelog
+
+All notable changes to **Formix** are documented in this file.
+
+The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
+and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+
+## [1.0.0-rc.1] - 2026-12-19
+
+### Added
+- Automated `SHA256SUMS.txt` generation and release asset publishing in `.github/workflows/release.yml` for Windows (`.zip`) and Linux (`.tar.gz`) builds.
+- Arch Linux AUR maintenance helper (`packaging/arch/update-aur.sh`) that fetches `SHA256SUMS.txt` from GitHub Releases and updates `PKGBUILD-bin` and `.SRCINFO-bin`.
+- Open-source repository standards: `CHANGELOG.md`, `CONTRIBUTING.md`, and GitHub issue templates (`bug_report.md`, `feature_request.md`).
+- Resilient config/state loading (`load_from_path_or_default`) with automated tests verifying graceful recovery from empty or corrupted `settings.toml` / `state.toml` files.
+- Verified end-to-end 3-template QA across C# Avalonia (`dotnet build`), C++ GTK4 (`clang++ -std=c++20`), and Python PySide6 (`python -m py_compile`).
+
+### Changed
+- Moved all phase specifications (`PHASE_2.md`–`PHASE_8.md`) into `docs/phases/` for a clean repository root.
+- Synchronized workspace and Arch packaging metadata to `1.0.0-rc.1` (`1.0.0rc1`).
+
+## [0.4.0-beta] - 2026-12-19
+
+### Added
+- **Two-Pane Split View (`Ctrl+\`):** Primary/Secondary editor panes with a draggable splitter, focus indicator bar, and simultaneous side-by-side Visual Designer + Code editing.
+- **Enhanced Tab Bar UX:** Middle-click close, dirty indicator (`•`), right-click context menu (*Close*, *Close Others*, *Close All*, *Split Right*, *Copy Path*), `Ctrl+Tab` tab cycling, and unsaved-changes confirmation modal on `Ctrl+W`.
+- **Welcome Screen & Recent Workspaces (`state.toml`):** Modern empty-state start page with quick-action cards, deduplicated recent workspace history (up to 10 entries with auto-pruning), and persistent panel layout widths/heights.
+- **Breadcrumbs & Toast Notifications:** Clickable workspace-relative file breadcrumbs and bottom-right color-coded auto-dismissing toast notifications (`Info`, `Success`, `Warning`, `Error`).
+
+### Fixed
+- Replaced unsupported egui Unicode glyphs with cross-platform labels and crisp vector icons across Git, Designer, Explorer, Status Bar, and Terminal panels.
+- Added MIT `LICENSE` file and verified zero `.unwrap()` / blocking I/O calls in `ide-ui`.
+
+## [0.3.0-alpha] - 2026-12-19
+
+### Added
+- **Built-in Async Git Client (`ide-git`):** Asynchronous `git` CLI wrapper (`status --porcelain=v2 --branch`, `diff`, `stage`/`unstage`/`stage_all`/`discard`, `commit`, `push`, `pull`, `list_branches`, `checkout`, `init`), left-panel Source Control tab, read-only colored Diff viewer, and status-bar branch indicator.
+- **Persistent Settings Panel (`Ctrl+,`):** Saved to `~/.config/formix/settings.toml` / `%APPDATA%\formix\settings.toml` with `Dark`, `Light`, and `HighContrast` themes, font sizes, UI scale, tab width, line numbers, word wrap, auto-save, and designer defaults.
+- **Python (PySide6 / Qt6) Support:** `tree-sitter-python` syntax highlighting, `profiles/python.toml` (`pyright-langserver`), `PythonPySide6Generator` (`main_form_ui.py` + protected `main_form.py`), New Project Wizard template, and `python` ↔ `python3` runner fallback.
+- **Arch Linux AUR Packaging:** Source (`PKGBUILD`) and prebuilt binary (`PKGBUILD-bin`) packages with `.SRCINFO` templates and `packaging/arch/README.md`.
+
+## [0.2.0-alpha] - 2026-12-19
+
+### Added
+- **Responsive Visual Designer v2:** `StackPanel`, `Grid`, `Slider`, `ListBox`, `ComboBox.selected_index`, `LayoutProps` (`anchor`, `dock`, `grid_row`, `grid_col`, `margin`), multi-select (`Shift+Click` & marquee), group drag, `Ctrl+C`/`Ctrl+V`, alignment toolbar, and live color picker.
+- **Command Palette & Instant Search:** `Ctrl+Shift+P` Command Palette, `Ctrl+P` Quick Open (background indexed), and `Ctrl+Shift+F` Regex/case-sensitive workspace search.
+- **Integrated DAP Debugger (`ide-dap`):** Universal async stdio DAP client (`lldb-dap`, `netcoredbg`), clickable red breakpoint gutter, paused-line highlight, Debug toolbar (`Ctrl+F5`, `F5`, `F10`, `F11`, `Shift+F11`, `Shift+F5`), and Debug panel (Locals & Call Stack).
+
+## [0.1.0-alpha] - 2026-12-19
+
+### Added
+- Modular Rust Cargo workspace (`ide-core`, `ide-fs`, `ide-editor`, `ide-lsp`, `ide-runner`, `ide-designer`, `ide-codegen`, `ide-ui`).
+- Data-driven `profiles/*.toml` for C, C++, and C# with incremental `tree-sitter` syntax highlighting and universal async JSON-RPC 2.0 LSP (`clangd`, `csharp-ls`).
+- Drag-and-drop Visual Form Designer with `.uidesign.json` IR, C# Avalonia & C++ GTK4 code generators (with strict user-file protection), double-click event binding, New Project Wizard, embedded `portable-pty` terminal, console-less Windows release binary, and GitHub Actions release CI.

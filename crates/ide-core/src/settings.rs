@@ -285,14 +285,18 @@ impl AppSettings {
             .map_err(|err| format!("Ayar dosyası yazılamadı ({}): {err}", path.display()))
     }
 
+    pub fn load_from_path_or_default(path: &Path) -> Self {
+        if !path.is_file() {
+            return Self::default();
+        }
+        Self::load_from_path(path).unwrap_or_default()
+    }
+
     pub fn load_or_default() -> Self {
         let Some(path) = Self::default_config_path() else {
             return Self::default();
         };
-        if !path.is_file() {
-            return Self::default();
-        }
-        Self::load_from_path(&path).unwrap_or_default()
+        Self::load_from_path_or_default(&path)
     }
 
     pub fn save(&self) -> Result<PathBuf, String> {
@@ -354,5 +358,41 @@ mod tests {
         if let Some(parent) = path.parent() {
             let _ = fs::remove_dir_all(parent);
         }
+    }
+
+    #[test]
+    fn recovers_gracefully_from_empty_or_corrupt_settings_file() {
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0);
+        let dir = std::env::temp_dir().join(format!("formix_settings_edge_{nanos}"));
+        let _ = fs::create_dir_all(&dir);
+
+        // Missing file -> defaults
+        let missing = dir.join("does_not_exist.toml");
+        assert_eq!(
+            AppSettings::load_from_path_or_default(&missing),
+            AppSettings::default()
+        );
+
+        // Empty file -> defaults
+        let empty = dir.join("empty.toml");
+        fs::write(&empty, "").expect("write empty");
+        assert_eq!(
+            AppSettings::load_from_path_or_default(&empty),
+            AppSettings::default()
+        );
+
+        // Corrupt TOML -> Err on strict load, Default on resilient load
+        let corrupt = dir.join("corrupt.toml");
+        fs::write(&corrupt, "theme = [[[not_valid_toml").expect("write corrupt");
+        assert!(AppSettings::load_from_path(&corrupt).is_err());
+        assert_eq!(
+            AppSettings::load_from_path_or_default(&corrupt),
+            AppSettings::default()
+        );
+
+        let _ = fs::remove_dir_all(&dir);
     }
 }

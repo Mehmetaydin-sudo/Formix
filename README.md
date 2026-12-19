@@ -1,6 +1,7 @@
 # Formix
 
 [![Release](https://github.com/Mehmetaydin-sudo/Formix/actions/workflows/release.yml/badge.svg)](https://github.com/Mehmetaydin-sudo/Formix/actions/workflows/release.yml)
+[![Version](https://img.shields.io/badge/Version-v1.0.0--rc.1-brightgreen.svg)](CHANGELOG.md)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 [![Rust](https://img.shields.io/badge/Built%20with-Rust-orange.svg)](https://www.rust-lang.org/)
 
@@ -12,15 +13,14 @@ Built for **Windows 11** and **Arch Linux (Wayland-first with automatic X11 supp
 
 ## Screenshots & Demo
 
-> *Visual previews coming soon under `docs/assets/`.*
+> *Visual previews & recordings live under [`docs/assets/`](docs/assets/).*
 
-<!-- Replace placeholders below once screenshots/GIFs are recorded -->
+<!-- Uncomment once assets are committed under docs/assets/ -->
 <!-- ![Formix Demo](docs/assets/demo.gif) -->
-<!-- ![Formix Designer & Code Editor](docs/assets/screenshot-designer.png) -->
 
-| Visual Form Designer v2 | Code Editor, Live LSP, Git & DAP |
-| :---: | :---: |
-| `docs/assets/screenshot-designer.png` | `docs/assets/screenshot-editor.png` |
+| Interactive Demo | Split View (Designer + Live Code) | Welcome & Recent Workspaces |
+| :---: | :---: | :---: |
+| `docs/assets/demo.gif` | `docs/assets/split-view.png` | `docs/assets/welcome.png` |
 
 ---
 
@@ -88,6 +88,7 @@ Formix/
 - [x] **Phase 6:** Responsive Designer v2 (`StackPanel`, `Grid`, `Slider`, `ListBox`, `LayoutProps`, multi-select/marquee, alignment toolbar, color picker), Command Palette (`Ctrl+Shift+P`), Quick Open (`Ctrl+P`), Workspace Search (`Ctrl+Shift+F`), and integrated DAP Debugger (`ide-dap`).
 - [x] **Phase 7:** Built-in Async Git Client (`ide-git`) with colored Diff viewer, persistent `Ctrl+,` Settings Panel (`Dark`/`Light`/`HighContrast`), **Python (`tree-sitter-python` + PySide6)** profile/codegen/template, and Arch Linux AUR **`formix` & `formix-bin`** packaging.
 - [x] **Phase 8 (`v0.4.0-beta`):** Two-pane **Split View (`Ctrl+\`)**, enhanced Tab Bar (middle-click, right-click menu, `Ctrl+Tab`, dirty-close confirmation `Ctrl+W`), **Welcome Screen** with **Recent Workspaces** & persistent panel layout (`state.toml`), clickable **Breadcrumbs**, and **Toast Notifications**.
+- [x] **`v1.0.0-rc.1` (Release Candidate):** Automated `SHA256SUMS.txt` release checksums, AUR `update-aur.sh` helper, 3-template E2E QA (C# Avalonia, C++ GTK4, Python PySide6), resilient config/state recovery, `CHANGELOG.md`, `CONTRIBUTING.md`, and GitHub issue templates.
 
 ---
 
@@ -128,6 +129,12 @@ makepkg -si
 5. Press **`F5`** to run your desktop application!
 
 ---
+
+## Documentation & Contributing
+
+* **Release History:** See [`CHANGELOG.md`](CHANGELOG.md) for detailed release notes across all versions (`v0.1.0-alpha` → `v1.0.0-rc.1`).
+* **Contributing Guide:** See [`CONTRIBUTING.md`](CONTRIBUTING.md) for local setup, code standards, adding new `profiles/*.toml` languages, and implementing new `CodeGenerator` targets.
+* **Arch Linux / AUR:** See [`packaging/arch/README.md`](packaging/arch/README.md) and [`packaging/arch/update-aur.sh`](packaging/arch/update-aur.sh).
 
 ## License
 

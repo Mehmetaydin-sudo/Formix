@@ -161,3 +161,23 @@ impl ToastManager {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn caps_visible_toasts_and_prunes_expired_entries() {
+        let mut mgr = ToastManager::new();
+        for i in 0..8 {
+            mgr.info(format!("msg {i}"));
+        }
+        assert_eq!(mgr.items.len(), MAX_VISIBLE_TOASTS);
+        assert_eq!(mgr.items[0].message, "msg 3");
+
+        // Force first entry to be expired and ensure prune removes it cleanly.
+        mgr.items[0].duration = Duration::ZERO;
+        mgr.prune_expired();
+        assert_eq!(mgr.items.len(), MAX_VISIBLE_TOASTS - 1);
+    }
+}

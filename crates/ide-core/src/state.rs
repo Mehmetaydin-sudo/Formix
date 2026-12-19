@@ -141,16 +141,20 @@ impl AppState {
             .map_err(|err| format!("Durum dosyası yazılamadı ({}): {err}", path.display()))
     }
 
+    pub fn load_from_path_or_default(path: &Path) -> Self {
+        if !path.is_file() {
+            return Self::default();
+        }
+        let mut st = Self::load_from_path(path).unwrap_or_default();
+        st.prune_missing();
+        st
+    }
+
     pub fn load_or_default() -> Self {
         let Some(path) = Self::default_state_path() else {
             return Self::default();
         };
-        if !path.is_file() {
-            return Self::default();
-        }
-        let mut st = Self::load_from_path(&path).unwrap_or_default();
-        st.prune_missing();
-        st
+        Self::load_from_path_or_default(&path)
     }
 
     pub fn save(&self) -> Result<PathBuf, String> {
@@ -229,6 +233,40 @@ mod tests {
         pruned.prune_missing();
         assert_eq!(pruned.recent_workspaces, vec![dir.clone()]);
         assert_eq!(pruned.last_workspace, Some(dir.clone()));
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn recovers_gracefully_from_empty_or_corrupt_state_file() {
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0);
+        let dir = std::env::temp_dir().join(format!("formix_state_edge_{nanos}"));
+        let _ = fs::create_dir_all(&dir);
+
+        let missing = dir.join("missing_state.toml");
+        assert_eq!(
+            AppState::load_from_path_or_default(&missing),
+            AppState::default()
+        );
+
+        let empty = dir.join("empty_state.toml");
+        fs::write(&empty, "   \n").expect("write empty state");
+        assert_eq!(
+            AppState::load_from_path_or_default(&empty),
+            AppState::default()
+        );
+
+        let corrupt = dir.join("corrupt_state.toml");
+        fs::write(&corrupt, "recent_workspaces = 99999\n[layout\nbroken")
+            .expect("write corrupt state");
+        assert!(AppState::load_from_path(&corrupt).is_err());
+        assert_eq!(
+            AppState::load_from_path_or_default(&corrupt),
+            AppState::default()
+        );
 
         let _ = fs::remove_dir_all(&dir);
     }

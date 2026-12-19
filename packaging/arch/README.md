@@ -21,7 +21,12 @@ makepkg -p PKGBUILD-bin -si
 
 ## Publishing to the AUR
 
-Before pushing to AUR (`ssh://aur@aur.archlinux.org/formix.git` or `formix-bin.git`), replace `sha256sums=('SKIP')` with the real SHA-256 digest of the published GitHub Release tarball and regenerate `.SRCINFO`:
+After the GitHub Release publishes `SHA256SUMS.txt`, you can automatically sync `PKGBUILD-bin` and `.SRCINFO-bin` with:
+```bash
+./packaging/arch/update-aur.sh v1.0.0-rc.1
+```
+
+Or manually replace `sha256sums=('SKIP')` with `updpkgsums` and regenerate `.SRCINFO`:
 
 ### 1. For `formix` (source package)
 ```bash
