@@ -2,39 +2,129 @@ use crate::error::DesignerError;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
+/// Logical category grouping controls in the Visual Form Toolbox.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum ToolboxCategory {
+    Layout,
+    Actions,
+    Inputs,
+    Display,
+}
+
+impl ToolboxCategory {
+    pub const ALL: [Self; 4] = [Self::Layout, Self::Actions, Self::Inputs, Self::Display];
+
+    pub const fn display_name(self) -> &'static str {
+        match self {
+            Self::Layout => "Layout & Containers",
+            Self::Actions => "Buttons & Actions",
+            Self::Inputs => "Inputs & Selection",
+            Self::Display => "Display & Data",
+        }
+    }
+}
+
 /// Built-in cross-framework UI control kinds represented in `.uidesign.json`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum WidgetKind {
     Window,
+    // Layout & Containers
     Panel,
     StackPanel,
     Grid,
+    GroupBox,
+    ScrollViewer,
+    TabControl,
+    // Buttons & Actions
     Button,
-    Label,
+    ToggleButton,
+    LinkButton,
+    // Inputs & Selection
     TextBox,
+    TextArea,
+    PasswordBox,
+    NumericUpDown,
     CheckBox,
+    RadioButton,
+    ToggleSwitch,
     ComboBox,
+    DatePicker,
+    // Display & Data
+    Label,
+    Image,
+    Separator,
     Slider,
     ProgressBar,
     ListBox,
+    TreeView,
+    StatusBar,
 }
 
 impl WidgetKind {
     /// Controls offered in the left Toolbox panel (excluding top-level `Window`).
     pub const fn toolbox_items() -> &'static [Self] {
         &[
+            // Layout & Containers
             Self::Panel,
             Self::StackPanel,
             Self::Grid,
+            Self::GroupBox,
+            Self::ScrollViewer,
+            Self::TabControl,
+            // Buttons & Actions
             Self::Button,
-            Self::Label,
+            Self::ToggleButton,
+            Self::LinkButton,
+            // Inputs & Selection
             Self::TextBox,
+            Self::TextArea,
+            Self::PasswordBox,
+            Self::NumericUpDown,
             Self::CheckBox,
+            Self::RadioButton,
+            Self::ToggleSwitch,
             Self::ComboBox,
+            Self::DatePicker,
+            // Display & Data
+            Self::Label,
+            Self::Image,
+            Self::Separator,
             Self::Slider,
             Self::ProgressBar,
             Self::ListBox,
+            Self::TreeView,
+            Self::StatusBar,
         ]
+    }
+
+    pub const fn category(self) -> ToolboxCategory {
+        match self {
+            Self::Window
+            | Self::Panel
+            | Self::StackPanel
+            | Self::Grid
+            | Self::GroupBox
+            | Self::ScrollViewer
+            | Self::TabControl => ToolboxCategory::Layout,
+            Self::Button | Self::ToggleButton | Self::LinkButton => ToolboxCategory::Actions,
+            Self::TextBox
+            | Self::TextArea
+            | Self::PasswordBox
+            | Self::NumericUpDown
+            | Self::CheckBox
+            | Self::RadioButton
+            | Self::ToggleSwitch
+            | Self::ComboBox
+            | Self::DatePicker => ToolboxCategory::Inputs,
+            Self::Label
+            | Self::Image
+            | Self::Separator
+            | Self::Slider
+            | Self::ProgressBar
+            | Self::ListBox
+            | Self::TreeView
+            | Self::StatusBar => ToolboxCategory::Display,
+        }
     }
 
     pub const fn display_name(self) -> &'static str {
@@ -43,14 +133,29 @@ impl WidgetKind {
             Self::Panel => "Panel",
             Self::StackPanel => "StackPanel",
             Self::Grid => "Grid",
+            Self::GroupBox => "GroupBox",
+            Self::ScrollViewer => "ScrollViewer",
+            Self::TabControl => "TabControl",
             Self::Button => "Button",
-            Self::Label => "Label",
+            Self::ToggleButton => "ToggleButton",
+            Self::LinkButton => "LinkButton",
             Self::TextBox => "TextBox",
+            Self::TextArea => "TextArea",
+            Self::PasswordBox => "PasswordBox",
+            Self::NumericUpDown => "NumericUpDown",
             Self::CheckBox => "CheckBox",
+            Self::RadioButton => "RadioButton",
+            Self::ToggleSwitch => "ToggleSwitch",
             Self::ComboBox => "ComboBox",
+            Self::DatePicker => "DatePicker",
+            Self::Label => "Label",
+            Self::Image => "Image",
+            Self::Separator => "Separator",
             Self::Slider => "Slider",
             Self::ProgressBar => "ProgressBar",
             Self::ListBox => "ListBox",
+            Self::TreeView => "TreeView",
+            Self::StatusBar => "StatusBar",
         }
     }
 
@@ -60,21 +165,42 @@ impl WidgetKind {
             Self::Panel => "Absolute-positioned container",
             Self::StackPanel => "Flexible horizontal/vertical stack",
             Self::Grid => "Responsive row/column grid layout",
+            Self::GroupBox => "Titled bordered container frame",
+            Self::ScrollViewer => "Scrollable viewport container",
+            Self::TabControl => "Multi-tabbed page container",
             Self::Button => "Clickable push button",
-            Self::Label => "Static text label",
+            Self::ToggleButton => "Checkable toggle push button",
+            Self::LinkButton => "Clickable hyperlink action",
             Self::TextBox => "Single-line text input",
+            Self::TextArea => "Multi-line text editor",
+            Self::PasswordBox => "Masked password input",
+            Self::NumericUpDown => "Numeric spinner stepper input",
             Self::CheckBox => "Boolean toggle checkbox",
+            Self::RadioButton => "Mutually-exclusive radio option",
+            Self::ToggleSwitch => "Modern ON/OFF toggle switch",
             Self::ComboBox => "Dropdown selection list",
+            Self::DatePicker => "Calendar date selector",
+            Self::Label => "Static text label",
+            Self::Image => "Image / picture box",
+            Self::Separator => "Horizontal visual divider",
             Self::Slider => "Numeric range slider",
             Self::ProgressBar => "Horizontal progress indicator",
             Self::ListBox => "Scrollable item list",
+            Self::TreeView => "Hierarchical tree node list",
+            Self::StatusBar => "Status message strip",
         }
     }
 
     pub const fn is_container(self) -> bool {
         matches!(
             self,
-            Self::Window | Self::Panel | Self::StackPanel | Self::Grid
+            Self::Window
+                | Self::Panel
+                | Self::StackPanel
+                | Self::Grid
+                | Self::GroupBox
+                | Self::ScrollViewer
+                | Self::TabControl
         )
     }
 
@@ -84,14 +210,29 @@ impl WidgetKind {
             Self::Panel => "panel",
             Self::StackPanel => "stack",
             Self::Grid => "grid",
+            Self::GroupBox => "grp",
+            Self::ScrollViewer => "scroll",
+            Self::TabControl => "tabs",
             Self::Button => "btn",
-            Self::Label => "lbl",
+            Self::ToggleButton => "tbtn",
+            Self::LinkButton => "lnk",
             Self::TextBox => "txt",
+            Self::TextArea => "txta",
+            Self::PasswordBox => "pwd",
+            Self::NumericUpDown => "num",
             Self::CheckBox => "chk",
+            Self::RadioButton => "rad",
+            Self::ToggleSwitch => "tgl",
             Self::ComboBox => "cmb",
+            Self::DatePicker => "dtp",
+            Self::Label => "lbl",
+            Self::Image => "img",
+            Self::Separator => "sep",
             Self::Slider => "sld",
             Self::ProgressBar => "prg",
             Self::ListBox => "lst",
+            Self::TreeView => "tree",
+            Self::StatusBar => "sts",
         }
     }
 
@@ -101,29 +242,55 @@ impl WidgetKind {
             Self::Panel => (240.0, 160.0),
             Self::StackPanel => (260.0, 180.0),
             Self::Grid => (320.0, 200.0),
+            Self::GroupBox => (260.0, 160.0),
+            Self::ScrollViewer => (260.0, 170.0),
+            Self::TabControl => (300.0, 190.0),
             Self::Button => (120.0, 34.0),
-            Self::Label => (120.0, 24.0),
+            Self::ToggleButton => (124.0, 34.0),
+            Self::LinkButton => (130.0, 26.0),
             Self::TextBox => (180.0, 30.0),
+            Self::TextArea => (220.0, 96.0),
+            Self::PasswordBox => (180.0, 30.0),
+            Self::NumericUpDown => (120.0, 30.0),
             Self::CheckBox => (140.0, 26.0),
+            Self::RadioButton => (140.0, 26.0),
+            Self::ToggleSwitch => (150.0, 28.0),
             Self::ComboBox => (160.0, 30.0),
+            Self::DatePicker => (160.0, 30.0),
+            Self::Label => (120.0, 24.0),
+            Self::Image => (160.0, 120.0),
+            Self::Separator => (220.0, 12.0),
             Self::Slider => (180.0, 28.0),
             Self::ProgressBar => (180.0, 22.0),
             Self::ListBox => (180.0, 110.0),
+            Self::TreeView => (200.0, 130.0),
+            Self::StatusBar => (360.0, 26.0),
         }
     }
 
     pub const fn min_size(self) -> (f32, f32) {
         match self {
             Self::Window => (240.0, 160.0),
-            Self::Panel | Self::StackPanel | Self::Grid => (80.0, 60.0),
-            Self::Button => (40.0, 22.0),
+            Self::Panel
+            | Self::StackPanel
+            | Self::Grid
+            | Self::GroupBox
+            | Self::ScrollViewer
+            | Self::TabControl => (80.0, 60.0),
+            Self::Button | Self::ToggleButton => (40.0, 22.0),
+            Self::LinkButton => (40.0, 18.0),
             Self::Label => (24.0, 18.0),
-            Self::TextBox => (48.0, 22.0),
-            Self::CheckBox => (40.0, 20.0),
+            Self::TextBox | Self::PasswordBox | Self::DatePicker => (48.0, 22.0),
+            Self::TextArea => (80.0, 44.0),
+            Self::NumericUpDown => (64.0, 22.0),
+            Self::CheckBox | Self::RadioButton | Self::ToggleSwitch => (40.0, 20.0),
             Self::ComboBox => (56.0, 22.0),
+            Self::Image => (40.0, 40.0),
+            Self::Separator => (24.0, 6.0),
             Self::Slider => (60.0, 20.0),
             Self::ProgressBar => (48.0, 14.0),
-            Self::ListBox => (80.0, 48.0),
+            Self::ListBox | Self::TreeView => (80.0, 48.0),
+            Self::StatusBar => (80.0, 20.0),
         }
     }
 
@@ -133,14 +300,29 @@ impl WidgetKind {
             Self::Panel => "Panel",
             Self::StackPanel => "StackPanel",
             Self::Grid => "Grid",
+            Self::GroupBox => "GroupBox",
+            Self::ScrollViewer => "ScrollViewer",
+            Self::TabControl => "TabControl",
             Self::Button => "Button",
-            Self::Label => "Label",
+            Self::ToggleButton => "Toggle",
+            Self::LinkButton => "Open Link",
             Self::TextBox => "",
+            Self::TextArea => "",
+            Self::PasswordBox => "",
+            Self::NumericUpDown => "",
             Self::CheckBox => "CheckBox",
+            Self::RadioButton => "Radio Option",
+            Self::ToggleSwitch => "Enable Option",
             Self::ComboBox => "Option 1",
+            Self::DatePicker => "2026-01-01",
+            Self::Label => "Label",
+            Self::Image => "image.png",
+            Self::Separator => "",
             Self::Slider => "",
             Self::ProgressBar => "",
             Self::ListBox => "",
+            Self::TreeView => "",
+            Self::StatusBar => "Ready",
         }
     }
 
@@ -148,15 +330,23 @@ impl WidgetKind {
     pub const fn supported_events(self) -> &'static [&'static str] {
         match self {
             Self::Window => &["on_load", "on_close"],
-            Self::Panel | Self::StackPanel | Self::Grid => &["on_click"],
-            Self::Button => &["on_click"],
-            Self::Label => &["on_click"],
-            Self::TextBox => &["on_text_changed", "on_submit"],
-            Self::CheckBox => &["on_checked_changed"],
-            Self::ComboBox => &["on_selection_changed"],
+            Self::Panel
+            | Self::StackPanel
+            | Self::Grid
+            | Self::GroupBox
+            | Self::ScrollViewer => &["on_click"],
+            Self::TabControl => &["on_selection_changed"],
+            Self::Button | Self::LinkButton => &["on_click"],
+            Self::ToggleButton => &["on_checked_changed", "on_click"],
+            Self::Label | Self::Image => &["on_click"],
+            Self::TextBox | Self::PasswordBox => &["on_text_changed", "on_submit"],
+            Self::TextArea => &["on_text_changed"],
+            Self::NumericUpDown => &["on_value_changed"],
+            Self::CheckBox | Self::RadioButton | Self::ToggleSwitch => &["on_checked_changed"],
+            Self::ComboBox | Self::ListBox | Self::TreeView => &["on_selection_changed"],
+            Self::DatePicker => &["on_date_changed"],
             Self::Slider => &["on_value_changed"],
-            Self::ProgressBar => &[],
-            Self::ListBox => &["on_selection_changed"],
+            Self::ProgressBar | Self::Separator | Self::StatusBar => &[],
         }
     }
 }
@@ -408,10 +598,12 @@ fn is_false(v: &bool) -> bool {
 impl WidgetNode {
     pub fn new(id: impl Into<String>, kind: WidgetKind, x: f32, y: f32) -> Self {
         let (width, height) = kind.default_size();
-        let placeholder = if kind == WidgetKind::TextBox {
-            "Enter text...".to_string()
-        } else {
-            String::new()
+        let placeholder = match kind {
+            WidgetKind::TextBox => "Enter text...".to_string(),
+            WidgetKind::TextArea => "Enter multi-line text...".to_string(),
+            WidgetKind::PasswordBox => "Enter password...".to_string(),
+            WidgetKind::LinkButton => "https://example.com".to_string(),
+            _ => String::new(),
         };
         let items = match kind {
             WidgetKind::ComboBox => vec![
@@ -424,7 +616,22 @@ impl WidgetNode {
                 "Item 2".to_string(),
                 "Item 3".to_string(),
             ],
+            WidgetKind::TabControl => vec![
+                "Tab 1".to_string(),
+                "Tab 2".to_string(),
+                "Tab 3".to_string(),
+            ],
+            WidgetKind::TreeView => vec![
+                "Root Node".to_string(),
+                "  Child A".to_string(),
+                "  Child B".to_string(),
+                "Second Node".to_string(),
+            ],
             _ => Vec::new(),
+        };
+        let value = match kind {
+            WidgetKind::NumericUpDown => 10.0,
+            _ => default_value(),
         };
 
         Self {
@@ -442,7 +649,7 @@ impl WidgetNode {
             selected_index: 0,
             min_value: 0.0,
             max_value: default_max_value(),
-            value: default_value(),
+            value,
             layout_props: LayoutProps::default(),
             style: WidgetStyle::default(),
             events: BTreeMap::new(),

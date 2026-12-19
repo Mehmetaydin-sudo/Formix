@@ -9,8 +9,8 @@ pub use document::{
 pub use error::DesignerError;
 pub use schema::{
     default_event_handler_name, is_valid_widget_id, snap_to_grid, AnchorFlags, DockMode,
-    FormDesign, GridProps, LayoutProps, Orientation, StackPanelProps, UiNode, WidgetKind,
-    WidgetNode, WidgetStyle,
+    FormDesign, GridProps, LayoutProps, Orientation, StackPanelProps, ToolboxCategory, UiNode,
+    WidgetKind, WidgetNode, WidgetStyle,
 };
 
 #[cfg(test)]
@@ -220,5 +220,53 @@ mod tests {
         assert!(guides
             .iter()
             .any(|g| matches!(g, SnapGuide::Vertical(gx) if (*gx - b1_x).abs() < 0.01)));
+    }
+
+    #[test]
+    fn expanded_toolbox_controls_round_trip_and_nest_inside_new_containers() {
+        let items = WidgetKind::toolbox_items();
+        assert!(items.len() >= 24);
+
+        let mut form = FormDesign::new_empty("AllToolsForm");
+        for (idx, &kind) in items.iter().enumerate() {
+            assert!(!kind.display_name().is_empty());
+            assert!(!kind.description().is_empty());
+            let (w, h) = kind.default_size();
+            let (mw, mh) = kind.min_size();
+            assert!(w >= mw && h >= mh);
+            assert!(ToolboxCategory::ALL.contains(&kind.category()));
+
+            let id = format!("{}_{}", kind.id_prefix(), idx + 1);
+            assert!(is_valid_widget_id(&id));
+            form.root.children.push(WidgetNode::new(id, kind, 16.0, 16.0));
+        }
+
+        let json = form.to_json_pretty().expect("serialize all tools");
+        let parsed = FormDesign::from_json(&json).expect("deserialize all tools");
+        assert_eq!(form, parsed);
+
+        // Verify new containers (GroupBox, ScrollViewer, TabControl) nest children with insets.
+        let mut doc = DesignerDocument::new_empty("ContainerTest");
+        doc.design.snap_to_grid = false;
+
+        let grp_id = doc.add_widget_at(WidgetKind::GroupBox, 160.0, 110.0);
+        let grp_rect = doc.find_widget_canvas_rect(&grp_id).expect("grp rect");
+        let child_in_grp =
+            doc.add_widget_at(WidgetKind::RadioButton, grp_rect.center_x(), grp_rect.center_y());
+        assert_eq!(doc.find_widget(&grp_id).expect("grp").children.len(), 1);
+        let child_rect = doc
+            .find_widget_canvas_rect(&child_in_grp)
+            .expect("child rect");
+        assert!(child_rect.y >= grp_rect.y + 18.0);
+
+        let tab_id = doc.add_widget_at(WidgetKind::TabControl, 460.0, 130.0);
+        let tab_rect = doc.find_widget_canvas_rect(&tab_id).expect("tab rect");
+        let child_in_tab =
+            doc.add_widget_at(WidgetKind::ToggleSwitch, tab_rect.center_x(), tab_rect.center_y());
+        assert_eq!(doc.find_widget(&tab_id).expect("tab").children.len(), 1);
+        let tab_child_rect = doc
+            .find_widget_canvas_rect(&child_in_tab)
+            .expect("tab child rect");
+        assert!(tab_child_rect.y >= tab_rect.y + 26.0);
     }
 }

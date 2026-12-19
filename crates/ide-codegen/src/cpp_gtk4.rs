@@ -55,20 +55,33 @@ fn gtk_signal_binding(
     event_name: &str,
 ) -> Option<(&'static str, GtkCallbackKind)> {
     match (kind, event_name) {
-        (WidgetKind::Button, "on_click") => Some(("clicked", GtkCallbackKind::WidgetEvent)),
-        (WidgetKind::TextBox, "on_text_changed") => Some(("changed", GtkCallbackKind::WidgetEvent)),
-        (WidgetKind::TextBox, "on_submit") => Some(("activate", GtkCallbackKind::WidgetEvent)),
-        (WidgetKind::CheckBox, "on_checked_changed") => {
-            Some(("toggled", GtkCallbackKind::WidgetEvent))
+        (WidgetKind::Button | WidgetKind::ToggleButton | WidgetKind::LinkButton, "on_click") => {
+            Some(("clicked", GtkCallbackKind::WidgetEvent))
+        }
+        (WidgetKind::TextBox | WidgetKind::PasswordBox, "on_text_changed") => {
+            Some(("changed", GtkCallbackKind::WidgetEvent))
+        }
+        (WidgetKind::TextBox | WidgetKind::PasswordBox, "on_submit") => {
+            Some(("activate", GtkCallbackKind::WidgetEvent))
+        }
+        (
+            WidgetKind::CheckBox | WidgetKind::RadioButton | WidgetKind::ToggleButton,
+            "on_checked_changed",
+        ) => Some(("toggled", GtkCallbackKind::WidgetEvent)),
+        (WidgetKind::ToggleSwitch, "on_checked_changed") => {
+            Some(("notify::active", GtkCallbackKind::PropertyNotify))
         }
         (WidgetKind::ComboBox, "on_selection_changed") => {
             Some(("notify::selected", GtkCallbackKind::PropertyNotify))
         }
-        (WidgetKind::Slider, "on_value_changed") => {
+        (WidgetKind::Slider | WidgetKind::NumericUpDown, "on_value_changed") => {
             Some(("value-changed", GtkCallbackKind::WidgetEvent))
         }
-        (WidgetKind::ListBox, "on_selection_changed") => {
+        (WidgetKind::ListBox | WidgetKind::TreeView, "on_selection_changed") => {
             Some(("row-selected", GtkCallbackKind::ListRowSelected))
+        }
+        (WidgetKind::DatePicker, "on_date_changed") => {
+            Some(("day-selected", GtkCallbackKind::WidgetEvent))
         }
         (WidgetKind::Window, "on_load") => Some(("show", GtkCallbackKind::WidgetEvent)),
         (WidgetKind::Window, "on_close") => Some(("destroy", GtkCallbackKind::WidgetEvent)),
@@ -178,6 +191,8 @@ fn emit_widget_init_gtk(
     let field = sanitize_ident(&widget.id, "widget");
     let text_esc = escape_string_literal(&widget.text);
 
+    let mut child_parent_var = field.clone();
+
     match widget.kind {
         WidgetKind::Panel => {
             let _ = writeln!(out, "        {field} = gtk_fixed_new();");
@@ -208,13 +223,82 @@ fn emit_widget_init_gtk(
                 gp.col_spacing
             );
         }
+        WidgetKind::GroupBox => {
+            let inner = format!("{field}_content");
+            let _ = writeln!(out, "        {field} = gtk_frame_new(\"{text_esc}\");");
+            let _ = writeln!(out, "        GtkWidget* {inner} = gtk_fixed_new();");
+            let _ = writeln!(
+                out,
+                "        gtk_frame_set_child(GTK_FRAME({field}), {inner});"
+            );
+            child_parent_var = inner;
+        }
+        WidgetKind::ScrollViewer => {
+            let inner = format!("{field}_content");
+            let _ = writeln!(out, "        {field} = gtk_scrolled_window_new();");
+            let _ = writeln!(out, "        GtkWidget* {inner} = gtk_fixed_new();");
+            let _ = writeln!(
+                out,
+                "        gtk_scrolled_window_set_child(GTK_SCROLLED_WINDOW({field}), {inner});"
+            );
+            child_parent_var = inner;
+        }
+        WidgetKind::TabControl => {
+            let inner = format!("{field}_content");
+            let _ = writeln!(out, "        {field} = gtk_notebook_new();");
+            let _ = writeln!(out, "        GtkWidget* {inner} = gtk_fixed_new();");
+            let tab_titles: Vec<String> = if widget.items.is_empty() {
+                vec!["Tab 1".to_string()]
+            } else {
+                widget.items.clone()
+            };
+            let active_idx = widget.selected_index.min(tab_titles.len() - 1);
+            for (idx, title) in tab_titles.iter().enumerate() {
+                let esc = escape_string_literal(title);
+                if idx == active_idx {
+                    let _ = writeln!(
+                        out,
+                        "        gtk_notebook_append_page(GTK_NOTEBOOK({field}), {inner}, gtk_label_new(\"{esc}\"));"
+                    );
+                } else {
+                    let _ = writeln!(
+                        out,
+                        "        gtk_notebook_append_page(GTK_NOTEBOOK({field}), gtk_fixed_new(), gtk_label_new(\"{esc}\"));"
+                    );
+                }
+            }
+            child_parent_var = inner;
+        }
         WidgetKind::Button => {
             let _ = writeln!(
                 out,
                 "        {field} = gtk_button_new_with_label(\"{text_esc}\");"
             );
         }
-        WidgetKind::Label => {
+        WidgetKind::ToggleButton => {
+            let _ = writeln!(
+                out,
+                "        {field} = gtk_toggle_button_new_with_label(\"{text_esc}\");"
+            );
+            if widget.checked {
+                let _ = writeln!(
+                    out,
+                    "        gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON({field}), TRUE);"
+                );
+            }
+        }
+        WidgetKind::LinkButton => {
+            let uri = if widget.placeholder.is_empty() {
+                "https://example.com".to_string()
+            } else {
+                escape_string_literal(&widget.placeholder)
+            };
+            let _ = writeln!(
+                out,
+                "        {field} = gtk_link_button_new_with_label(\"{uri}\", \"{text_esc}\");"
+            );
+        }
+        WidgetKind::Label | WidgetKind::StatusBar => {
             let _ = writeln!(out, "        {field} = gtk_label_new(\"{text_esc}\");");
         }
         WidgetKind::TextBox => {
@@ -233,7 +317,47 @@ fn emit_widget_init_gtk(
                 );
             }
         }
-        WidgetKind::CheckBox => {
+        WidgetKind::TextArea => {
+            let _ = writeln!(out, "        {field} = gtk_text_view_new();");
+            let _ = writeln!(
+                out,
+                "        gtk_text_view_set_wrap_mode(GTK_TEXT_VIEW({field}), GTK_WRAP_WORD_CHAR);"
+            );
+            if !widget.text.is_empty() {
+                let _ = writeln!(
+                    out,
+                    "        gtk_text_buffer_set_text(gtk_text_view_get_buffer(GTK_TEXT_VIEW({field})), \"{text_esc}\", -1);"
+                );
+            }
+        }
+        WidgetKind::PasswordBox => {
+            let _ = writeln!(out, "        {field} = gtk_password_entry_new();");
+            let _ = writeln!(
+                out,
+                "        gtk_password_entry_set_show_peek_icon(GTK_PASSWORD_ENTRY({field}), TRUE);"
+            );
+            if !widget.text.is_empty() {
+                let _ = writeln!(
+                    out,
+                    "        gtk_editable_set_text(GTK_EDITABLE({field}), \"{text_esc}\");"
+                );
+            }
+        }
+        WidgetKind::NumericUpDown => {
+            let max_v = widget.max_value.max(widget.min_value + 1.0);
+            let val = widget.value.clamp(widget.min_value, max_v);
+            let _ = writeln!(
+                out,
+                "        {field} = gtk_spin_button_new_with_range({:.1}, {:.1}, 1.0);",
+                widget.min_value, max_v
+            );
+            let _ = writeln!(
+                out,
+                "        gtk_spin_button_set_value(GTK_SPIN_BUTTON({field}), {:.1});",
+                val
+            );
+        }
+        WidgetKind::CheckBox | WidgetKind::RadioButton => {
             let _ = writeln!(
                 out,
                 "        {field} = gtk_check_button_new_with_label(\"{text_esc}\");"
@@ -242,6 +366,15 @@ fn emit_widget_init_gtk(
                 let _ = writeln!(
                     out,
                     "        gtk_check_button_set_active(GTK_CHECK_BUTTON({field}), TRUE);"
+                );
+            }
+        }
+        WidgetKind::ToggleSwitch => {
+            let _ = writeln!(out, "        {field} = gtk_switch_new();");
+            if widget.checked {
+                let _ = writeln!(
+                    out,
+                    "        gtk_switch_set_active(GTK_SWITCH({field}), TRUE);"
                 );
             }
         }
@@ -271,6 +404,25 @@ fn emit_widget_init_gtk(
                 "        gtk_drop_down_set_selected(GTK_DROP_DOWN({field}), {safe_idx});"
             );
         }
+        WidgetKind::DatePicker => {
+            let _ = writeln!(out, "        {field} = gtk_calendar_new();");
+        }
+        WidgetKind::Image => {
+            if widget.text.is_empty() {
+                let _ = writeln!(out, "        {field} = gtk_picture_new();");
+            } else {
+                let _ = writeln!(
+                    out,
+                    "        {field} = gtk_picture_new_for_filename(\"{text_esc}\");"
+                );
+            }
+        }
+        WidgetKind::Separator => {
+            let _ = writeln!(
+                out,
+                "        {field} = gtk_separator_new(GTK_ORIENTATION_HORIZONTAL);"
+            );
+        }
         WidgetKind::Slider => {
             let max_v = widget.max_value.max(widget.min_value + 1.0);
             let val = widget.value.clamp(widget.min_value, max_v);
@@ -293,7 +445,7 @@ fn emit_widget_init_gtk(
                 widget.normalized_value_ratio()
             );
         }
-        WidgetKind::ListBox => {
+        WidgetKind::ListBox | WidgetKind::TreeView => {
             let _ = writeln!(out, "        {field} = gtk_list_box_new();");
             for item in &widget.items {
                 let _ = writeln!(
@@ -352,7 +504,7 @@ fn emit_widget_init_gtk(
     }
 
     for nested in &widget.children {
-        emit_widget_init_gtk(out, nested, &field, widget.kind);
+        emit_widget_init_gtk(out, nested, &child_parent_var, widget.kind);
     }
     let _ = writeln!(out);
 }

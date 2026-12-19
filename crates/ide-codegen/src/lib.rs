@@ -587,4 +587,115 @@ void g_object_unref(void*);
         );
         let _ = fs::remove_dir_all(&dir);
     }
+
+    #[test]
+    fn generates_code_for_all_expanded_toolbox_widgets_across_all_targets() {
+        let mut form = FormDesign::new_empty("RichForm");
+
+        let mut grp = WidgetNode::new("grp_account", WidgetKind::GroupBox, 16.0, 16.0);
+        grp.text = "Account".to_string();
+        let mut pwd = WidgetNode::new("pwd_secret", WidgetKind::PasswordBox, 12.0, 12.0);
+        pwd.events
+            .insert("on_text_changed".to_string(), "OnSecretChanged".to_string());
+        let mut num = WidgetNode::new("num_age", WidgetKind::NumericUpDown, 12.0, 52.0);
+        num.value = 25.0;
+        num.events
+            .insert("on_value_changed".to_string(), "OnAgeChanged".to_string());
+        grp.children.push(pwd);
+        grp.children.push(num);
+
+        let mut tabs = WidgetNode::new("tabs_main", WidgetKind::TabControl, 300.0, 16.0);
+        tabs.items = vec!["General".into(), "Advanced".into()];
+        let mut tgl = WidgetNode::new("tgl_dark", WidgetKind::ToggleSwitch, 16.0, 16.0);
+        tgl.checked = true;
+        tgl.events
+            .insert("on_checked_changed".to_string(), "OnDarkToggled".to_string());
+        let mut tbtn = WidgetNode::new("tbtn_pin", WidgetKind::ToggleButton, 16.0, 56.0);
+        tbtn.checked = true;
+        tabs.children.push(tgl);
+        tabs.children.push(tbtn);
+
+        let mut scroll = WidgetNode::new("scroll_notes", WidgetKind::ScrollViewer, 16.0, 200.0);
+        scroll
+            .children
+            .push(WidgetNode::new("txta_notes", WidgetKind::TextArea, 8.0, 8.0));
+
+        form.root.children.push(grp);
+        form.root.children.push(tabs);
+        form.root.children.push(scroll);
+        form.root
+            .children
+            .push(WidgetNode::new("lnk_docs", WidgetKind::LinkButton, 300.0, 220.0));
+        form.root
+            .children
+            .push(WidgetNode::new("rad_opt", WidgetKind::RadioButton, 300.0, 256.0));
+        form.root
+            .children
+            .push(WidgetNode::new("dtp_due", WidgetKind::DatePicker, 300.0, 290.0));
+        form.root
+            .children
+            .push(WidgetNode::new("img_logo", WidgetKind::Image, 480.0, 220.0));
+        form.root
+            .children
+            .push(WidgetNode::new("sep_div", WidgetKind::Separator, 16.0, 380.0));
+        form.root
+            .children
+            .push(WidgetNode::new("tree_nav", WidgetKind::TreeView, 480.0, 350.0));
+        form.root
+            .children
+            .push(WidgetNode::new("sts_bar", WidgetKind::StatusBar, 0.0, 394.0));
+
+        let reg = CodegenRegistry::with_builtin_generators();
+
+        // C# Avalonia
+        let cs = reg
+            .generate("csharp_avalonia", &form, "RichForm")
+            .expect("cs codegen");
+        let cs_code = &cs.designer_file.content;
+        assert!(cs_code.contains("using Avalonia.Controls.Primitives;"));
+        assert!(cs_code.contains("private Border grp_account = null!;"));
+        assert!(cs_code.contains("grp_account.Child = grp_account_content;"));
+        assert!(cs_code.contains("PasswordChar = '•',"));
+        assert!(cs_code.contains("private NumericUpDown num_age = null!;"));
+        assert!(cs_code.contains("private TabControl tabs_main = null!;"));
+        assert!(cs_code.contains("private ToggleSwitch tgl_dark = null!;"));
+        assert!(cs_code.contains("private ToggleButton tbtn_pin = null!;"));
+        assert!(cs_code.contains("private HyperlinkButton lnk_docs = null!;"));
+        assert!(cs_code.contains("private CalendarDatePicker dtp_due = null!;"));
+        assert!(cs_code.contains("private TreeView tree_nav = null!;"));
+        assert!(cs_code.contains("private Separator sep_div = null!;"));
+
+        // C++ GTK4
+        let cpp = reg
+            .generate("cpp_gtk4", &form, "RichForm")
+            .expect("cpp codegen");
+        let cpp_code = &cpp.designer_file.content;
+        assert!(cpp_code.contains("gtk_frame_new(\"Account\")"));
+        assert!(cpp_code.contains("gtk_password_entry_new()"));
+        assert!(cpp_code.contains("gtk_spin_button_new_with_range"));
+        assert!(cpp_code.contains("gtk_notebook_new()"));
+        assert!(cpp_code.contains("gtk_switch_new()"));
+        assert!(cpp_code.contains("gtk_toggle_button_new_with_label"));
+        assert!(cpp_code.contains("gtk_scrolled_window_new()"));
+        assert!(cpp_code.contains("gtk_text_view_new()"));
+        assert!(cpp_code.contains("gtk_link_button_new_with_label"));
+        assert!(cpp_code.contains("gtk_calendar_new()"));
+        assert!(cpp_code.contains("gtk_separator_new(GTK_ORIENTATION_HORIZONTAL)"));
+
+        // Python PySide6
+        let py = reg
+            .generate("python_pyside6", &form, "RichForm")
+            .expect("py codegen");
+        let py_code = &py.designer_file.content;
+        assert!(py_code.contains("QGroupBox(\"Account\""));
+        assert!(py_code.contains("QLineEdit.EchoMode.Password"));
+        assert!(py_code.contains("QSpinBox("));
+        assert!(py_code.contains("QTabWidget("));
+        assert!(py_code.contains("QScrollArea("));
+        assert!(py_code.contains("QPlainTextEdit("));
+        assert!(py_code.contains("QRadioButton("));
+        assert!(py_code.contains("QDateEdit("));
+        assert!(py_code.contains("QTreeWidget("));
+        assert!(py_code.contains("QStatusBar("));
+    }
 }

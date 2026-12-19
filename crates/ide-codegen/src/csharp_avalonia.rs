@@ -46,14 +46,27 @@ fn avalonia_control_type(kind: WidgetKind) -> &'static str {
         WidgetKind::Panel => "Canvas",
         WidgetKind::StackPanel => "StackPanel",
         WidgetKind::Grid => "Grid",
+        WidgetKind::GroupBox => "Border",
+        WidgetKind::ScrollViewer => "ScrollViewer",
+        WidgetKind::TabControl => "TabControl",
         WidgetKind::Button => "Button",
+        WidgetKind::ToggleButton => "ToggleButton",
+        WidgetKind::LinkButton => "HyperlinkButton",
         WidgetKind::Label => "TextBlock",
-        WidgetKind::TextBox => "TextBox",
+        WidgetKind::TextBox | WidgetKind::TextArea | WidgetKind::PasswordBox => "TextBox",
+        WidgetKind::NumericUpDown => "NumericUpDown",
         WidgetKind::CheckBox => "CheckBox",
+        WidgetKind::RadioButton => "RadioButton",
+        WidgetKind::ToggleSwitch => "ToggleSwitch",
         WidgetKind::ComboBox => "ComboBox",
+        WidgetKind::DatePicker => "CalendarDatePicker",
+        WidgetKind::Image => "Image",
+        WidgetKind::Separator => "Separator",
         WidgetKind::Slider => "Slider",
         WidgetKind::ProgressBar => "ProgressBar",
         WidgetKind::ListBox => "ListBox",
+        WidgetKind::TreeView => "TreeView",
+        WidgetKind::StatusBar => "TextBlock",
     }
 }
 
@@ -62,23 +75,50 @@ fn avalonia_event_binding(
     event_name: &str,
 ) -> Option<(&'static str, &'static str)> {
     match (kind, event_name) {
-        (WidgetKind::Button, "on_click") => Some(("Click", "RoutedEventArgs")),
+        (WidgetKind::Button | WidgetKind::ToggleButton | WidgetKind::LinkButton, "on_click") => {
+            Some(("Click", "RoutedEventArgs"))
+        }
         (
-            WidgetKind::Panel | WidgetKind::StackPanel | WidgetKind::Grid | WidgetKind::Label,
+            WidgetKind::Panel
+            | WidgetKind::StackPanel
+            | WidgetKind::Grid
+            | WidgetKind::GroupBox
+            | WidgetKind::ScrollViewer
+            | WidgetKind::Label
+            | WidgetKind::Image,
             "on_click",
         ) => Some(("PointerPressed", "Avalonia.Input.PointerPressedEventArgs")),
-        (WidgetKind::TextBox, "on_text_changed") => Some(("TextChanged", "TextChangedEventArgs")),
-        (WidgetKind::TextBox, "on_submit") => Some(("KeyDown", "Avalonia.Input.KeyEventArgs")),
-        (WidgetKind::CheckBox, "on_checked_changed") => {
-            Some(("IsCheckedChanged", "RoutedEventArgs"))
+        (
+            WidgetKind::TextBox | WidgetKind::TextArea | WidgetKind::PasswordBox,
+            "on_text_changed",
+        ) => Some(("TextChanged", "TextChangedEventArgs")),
+        (WidgetKind::TextBox | WidgetKind::PasswordBox, "on_submit") => {
+            Some(("KeyDown", "Avalonia.Input.KeyEventArgs"))
         }
-        (WidgetKind::ComboBox | WidgetKind::ListBox, "on_selection_changed") => {
-            Some(("SelectionChanged", "SelectionChangedEventArgs"))
-        }
+        (
+            WidgetKind::CheckBox
+            | WidgetKind::RadioButton
+            | WidgetKind::ToggleSwitch
+            | WidgetKind::ToggleButton,
+            "on_checked_changed",
+        ) => Some(("IsCheckedChanged", "RoutedEventArgs")),
+        (
+            WidgetKind::ComboBox
+            | WidgetKind::ListBox
+            | WidgetKind::TabControl
+            | WidgetKind::TreeView,
+            "on_selection_changed",
+        ) => Some(("SelectionChanged", "SelectionChangedEventArgs")),
         (WidgetKind::Slider, "on_value_changed") => Some((
             "ValueChanged",
             "Avalonia.Controls.Primitives.RangeBaseValueChangedEventArgs",
         )),
+        (WidgetKind::NumericUpDown, "on_value_changed") => {
+            Some(("ValueChanged", "NumericUpDownValueChangedEventArgs"))
+        }
+        (WidgetKind::DatePicker, "on_date_changed") => {
+            Some(("SelectedDateChanged", "SelectionChangedEventArgs"))
+        }
         (WidgetKind::Window, "on_load") => Some(("Opened", "EventArgs")),
         (WidgetKind::Window, "on_close") => Some(("Closed", "EventArgs")),
         _ => None,
@@ -94,6 +134,7 @@ fn render_designer_cs(doc: &UiDocument, class_name: &str) -> String {
     let _ = writeln!(out, "using System;");
     let _ = writeln!(out, "using Avalonia;");
     let _ = writeln!(out, "using Avalonia.Controls;");
+    let _ = writeln!(out, "using Avalonia.Controls.Primitives;");
     let _ = writeln!(out, "using Avalonia.Interactivity;");
     let _ = writeln!(out, "using Avalonia.Media;");
     let _ = writeln!(out);
@@ -205,6 +246,15 @@ fn emit_widget_init_cs(
                 escape_string_literal(&cols_spec)
             );
         }
+        WidgetKind::GroupBox => {
+            let _ = writeln!(out, "            BorderThickness = new Thickness(1),");
+            let _ = writeln!(
+                out,
+                "            BorderBrush = new SolidColorBrush(Color.FromRgb(96, 106, 126)),"
+            );
+            let _ = writeln!(out, "            CornerRadius = new CornerRadius(4),");
+        }
+        WidgetKind::ScrollViewer | WidgetKind::TabControl | WidgetKind::Image | WidgetKind::Separator => {}
         WidgetKind::Button => {
             let _ = writeln!(
                 out,
@@ -213,7 +263,31 @@ fn emit_widget_init_cs(
             );
             let _ = writeln!(out, "            FontSize = {:.1},", widget.style.font_size);
         }
-        WidgetKind::Label => {
+        WidgetKind::ToggleButton => {
+            let _ = writeln!(
+                out,
+                "            Content = \"{}\",",
+                escape_string_literal(&widget.text)
+            );
+            let _ = writeln!(out, "            IsChecked = {},", widget.checked);
+            let _ = writeln!(out, "            FontSize = {:.1},", widget.style.font_size);
+        }
+        WidgetKind::LinkButton => {
+            let _ = writeln!(
+                out,
+                "            Content = \"{}\",",
+                escape_string_literal(&widget.text)
+            );
+            if !widget.placeholder.is_empty() {
+                let _ = writeln!(
+                    out,
+                    "            NavigateUri = new Uri(\"{}\"),",
+                    escape_string_literal(&widget.placeholder)
+                );
+            }
+            let _ = writeln!(out, "            FontSize = {:.1},", widget.style.font_size);
+        }
+        WidgetKind::Label | WidgetKind::StatusBar => {
             let _ = writeln!(
                 out,
                 "            Text = \"{}\",",
@@ -238,7 +312,52 @@ fn emit_widget_init_cs(
             }
             let _ = writeln!(out, "            FontSize = {:.1},", widget.style.font_size);
         }
-        WidgetKind::CheckBox => {
+        WidgetKind::TextArea => {
+            let _ = writeln!(out, "            AcceptsReturn = true,");
+            let _ = writeln!(out, "            TextWrapping = TextWrapping.Wrap,");
+            if !widget.text.is_empty() {
+                let _ = writeln!(
+                    out,
+                    "            Text = \"{}\",",
+                    escape_string_literal(&widget.text)
+                );
+            }
+            if !widget.placeholder.is_empty() {
+                let _ = writeln!(
+                    out,
+                    "            Watermark = \"{}\",",
+                    escape_string_literal(&widget.placeholder)
+                );
+            }
+            let _ = writeln!(out, "            FontSize = {:.1},", widget.style.font_size);
+        }
+        WidgetKind::PasswordBox => {
+            let _ = writeln!(out, "            PasswordChar = '•',");
+            if !widget.text.is_empty() {
+                let _ = writeln!(
+                    out,
+                    "            Text = \"{}\",",
+                    escape_string_literal(&widget.text)
+                );
+            }
+            if !widget.placeholder.is_empty() {
+                let _ = writeln!(
+                    out,
+                    "            Watermark = \"{}\",",
+                    escape_string_literal(&widget.placeholder)
+                );
+            }
+            let _ = writeln!(out, "            FontSize = {:.1},", widget.style.font_size);
+        }
+        WidgetKind::NumericUpDown => {
+            let max_v = widget.max_value.max(widget.min_value + 1.0);
+            let val = widget.value.clamp(widget.min_value, max_v);
+            let _ = writeln!(out, "            Minimum = (decimal){:.1},", widget.min_value);
+            let _ = writeln!(out, "            Maximum = (decimal){:.1},", max_v);
+            let _ = writeln!(out, "            Value = (decimal){:.1},", val);
+            let _ = writeln!(out, "            FontSize = {:.1},", widget.style.font_size);
+        }
+        WidgetKind::CheckBox | WidgetKind::RadioButton | WidgetKind::ToggleSwitch => {
             let _ = writeln!(
                 out,
                 "            Content = \"{}\",",
@@ -248,6 +367,16 @@ fn emit_widget_init_cs(
             let _ = writeln!(out, "            FontSize = {:.1},", widget.style.font_size);
         }
         WidgetKind::ComboBox => {
+            let _ = writeln!(out, "            FontSize = {:.1},", widget.style.font_size);
+        }
+        WidgetKind::DatePicker => {
+            if !widget.text.is_empty() {
+                let _ = writeln!(
+                    out,
+                    "            Watermark = \"{}\",",
+                    escape_string_literal(&widget.text)
+                );
+            }
             let _ = writeln!(out, "            FontSize = {:.1},", widget.style.font_size);
         }
         WidgetKind::Slider => {
@@ -264,22 +393,31 @@ fn emit_widget_init_cs(
             let _ = writeln!(out, "            Maximum = {:.1},", max_v);
             let _ = writeln!(out, "            Value = {:.1},", val);
         }
-        WidgetKind::ListBox => {
+        WidgetKind::ListBox | WidgetKind::TreeView => {
             let _ = writeln!(out, "            FontSize = {:.1},", widget.style.font_size);
         }
         WidgetKind::Panel | WidgetKind::Window => {}
     }
 
     if let Some([r, g, b]) = widget.style.background {
-        let _ = writeln!(
-            out,
-            "            Background = new SolidColorBrush(Color.FromRgb({r}, {g}, {b})),"
-        );
+        if !matches!(widget.kind, WidgetKind::Image) {
+            let _ = writeln!(
+                out,
+                "            Background = new SolidColorBrush(Color.FromRgb({r}, {g}, {b})),"
+            );
+        }
     }
     if let Some([r, g, b]) = widget.style.foreground {
         if !matches!(
             widget.kind,
-            WidgetKind::Panel | WidgetKind::StackPanel | WidgetKind::Grid | WidgetKind::Window
+            WidgetKind::Panel
+                | WidgetKind::StackPanel
+                | WidgetKind::Grid
+                | WidgetKind::GroupBox
+                | WidgetKind::ScrollViewer
+                | WidgetKind::Image
+                | WidgetKind::Separator
+                | WidgetKind::Window
         ) {
             let _ = writeln!(
                 out,
@@ -290,7 +428,10 @@ fn emit_widget_init_cs(
 
     let _ = writeln!(out, "        }};");
 
-    if matches!(widget.kind, WidgetKind::ComboBox | WidgetKind::ListBox) && !widget.items.is_empty()
+    if matches!(
+        widget.kind,
+        WidgetKind::ComboBox | WidgetKind::ListBox | WidgetKind::TreeView
+    ) && !widget.items.is_empty()
     {
         let quoted: Vec<String> = widget
             .items
@@ -310,6 +451,48 @@ fn emit_widget_init_cs(
             );
         }
     }
+
+    let child_parent_var = match widget.kind {
+        WidgetKind::GroupBox => {
+            let inner = format!("{field}_content");
+            let _ = writeln!(out, "        var {inner} = new Canvas();");
+            let _ = writeln!(out, "        {field}.Child = {inner};");
+            inner
+        }
+        WidgetKind::ScrollViewer => {
+            let inner = format!("{field}_content");
+            let _ = writeln!(out, "        var {inner} = new Canvas();");
+            let _ = writeln!(out, "        {field}.Content = {inner};");
+            inner
+        }
+        WidgetKind::TabControl => {
+            let inner = format!("{field}_content");
+            let _ = writeln!(out, "        var {inner} = new Canvas();");
+            let tab_titles: Vec<String> = if widget.items.is_empty() {
+                vec!["Tab 1".to_string()]
+            } else {
+                widget.items.clone()
+            };
+            let active_idx = widget.selected_index.min(tab_titles.len() - 1);
+            for (idx, title) in tab_titles.iter().enumerate() {
+                let esc = escape_string_literal(title);
+                if idx == active_idx {
+                    let _ = writeln!(
+                        out,
+                        "        {field}.Items.Add(new TabItem {{ Header = \"{esc}\", Content = {inner} }});"
+                    );
+                } else {
+                    let _ = writeln!(
+                        out,
+                        "        {field}.Items.Add(new TabItem {{ Header = \"{esc}\" }});"
+                    );
+                }
+            }
+            let _ = writeln!(out, "        {field}.SelectedIndex = {active_idx};");
+            inner
+        }
+        _ => field.clone(),
+    };
 
     match parent_kind {
         WidgetKind::Grid => {
@@ -339,7 +522,7 @@ fn emit_widget_init_cs(
     }
 
     for nested in &widget.children {
-        emit_widget_init_cs(out, nested, &field, widget.kind);
+        emit_widget_init_cs(out, nested, &child_parent_var, widget.kind);
     }
 
     let _ = writeln!(out, "        {parent_var}.Children.Add({field});");

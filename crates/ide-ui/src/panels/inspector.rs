@@ -21,7 +21,7 @@ pub fn render_inspector_panel(
     state: &mut InspectorPanelState,
     center_mode: CenterMode,
     active_tab: Option<&EditorTab>,
-    designer_doc: &mut DesignerDocument,
+    designer_doc: Option<&mut DesignerDocument>,
     profiles: &ProfileRegistry,
     lang: UiLanguage,
     palette: &ThemePalette,
@@ -38,7 +38,19 @@ pub fn render_inspector_panel(
         .auto_shrink([false, false])
         .show(ui, |ui| match center_mode {
             CenterMode::Designer => {
-                render_designer_properties(ui, state, designer_doc, lang, muted, accent, err_col);
+                if let Some(doc) = designer_doc {
+                    render_designer_properties(ui, state, doc, lang, muted, accent, err_col);
+                } else {
+                    ui.label(
+                        RichText::new(lang.t(
+                            "No form open. Open or create a .uidesign.json file to edit properties.",
+                            "Açık form yok. Özellikleri düzenlemek için bir .uidesign.json dosyası açın veya oluşturun.",
+                        ))
+                        .small()
+                        .italics()
+                        .color(muted),
+                    );
+                }
             }
             CenterMode::Code => {
                 render_code_document_properties(ui, active_tab, profiles, lang, muted, accent);
@@ -289,12 +301,19 @@ fn render_designer_properties(
                 }
                 ui.end_row();
 
-                if widget.kind == WidgetKind::TextBox {
-                    ui.label(
-                        RichText::new(lang.t("Placeholder", "Yer Tutucu"))
-                            .small()
-                            .color(muted),
-                    );
+                if matches!(
+                    widget.kind,
+                    WidgetKind::TextBox
+                        | WidgetKind::TextArea
+                        | WidgetKind::PasswordBox
+                        | WidgetKind::LinkButton
+                ) {
+                    let ph_label = if widget.kind == WidgetKind::LinkButton {
+                        lang.t("Target URL", "Hedef URL")
+                    } else {
+                        lang.t("Placeholder", "Yer Tutucu")
+                    };
+                    ui.label(RichText::new(ph_label).small().color(muted));
                     if ui
                         .add(
                             egui::TextEdit::singleline(&mut widget.placeholder)
@@ -307,7 +326,13 @@ fn render_designer_properties(
                     ui.end_row();
                 }
 
-                if widget.kind == WidgetKind::CheckBox {
+                if matches!(
+                    widget.kind,
+                    WidgetKind::CheckBox
+                        | WidgetKind::RadioButton
+                        | WidgetKind::ToggleSwitch
+                        | WidgetKind::ToggleButton
+                ) {
                     ui.label(
                         RichText::new(lang.t("Checked", "İşaretli"))
                             .small()
@@ -319,7 +344,10 @@ fn render_designer_properties(
                     ui.end_row();
                 }
 
-                if widget.kind == WidgetKind::ProgressBar || widget.kind == WidgetKind::Slider {
+                if matches!(
+                    widget.kind,
+                    WidgetKind::ProgressBar | WidgetKind::Slider | WidgetKind::NumericUpDown
+                ) {
                     ui.label(
                         RichText::new(lang.t("Min / Max", "Min / Maks"))
                             .small()
@@ -354,12 +382,19 @@ fn render_designer_properties(
                     ui.end_row();
                 }
 
-                if matches!(widget.kind, WidgetKind::ComboBox | WidgetKind::ListBox) {
-                    ui.label(
-                        RichText::new(lang.t("Items", "Öğeler"))
-                            .small()
-                            .color(muted),
-                    );
+                if matches!(
+                    widget.kind,
+                    WidgetKind::ComboBox
+                        | WidgetKind::ListBox
+                        | WidgetKind::TabControl
+                        | WidgetKind::TreeView
+                ) {
+                    let items_label = if widget.kind == WidgetKind::TabControl {
+                        lang.t("Tabs", "Sekmeler")
+                    } else {
+                        lang.t("Items", "Öğeler")
+                    };
+                    ui.label(RichText::new(items_label).small().color(muted));
                     let mut joined = widget.items.join(", ");
                     if ui
                         .add(egui::TextEdit::singleline(&mut joined).desired_width(140.0))

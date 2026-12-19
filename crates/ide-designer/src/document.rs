@@ -216,14 +216,33 @@ fn layout_children_into(
                 layout_children_into(child, rect, out);
             }
         }
-        WidgetKind::Window | WidgetKind::Panel => {
-            let mut rem = parent_rect;
+        WidgetKind::Window
+        | WidgetKind::Panel
+        | WidgetKind::GroupBox
+        | WidgetKind::ScrollViewer
+        | WidgetKind::TabControl => {
+            let content_rect = match parent.kind {
+                WidgetKind::GroupBox => CanvasRect {
+                    x: parent_rect.x,
+                    y: parent_rect.y + 18.0,
+                    width: parent_rect.width,
+                    height: (parent_rect.height - 18.0).max(16.0),
+                },
+                WidgetKind::TabControl => CanvasRect {
+                    x: parent_rect.x,
+                    y: parent_rect.y + 26.0,
+                    width: parent_rect.width,
+                    height: (parent_rect.height - 26.0).max(16.0),
+                },
+                _ => parent_rect,
+            };
+            let mut rem = content_rect;
             for child in &parent.children {
                 let m = child.layout_props.margin;
                 let rect = match child.layout_props.dock {
                     DockMode::None => CanvasRect {
-                        x: parent_rect.x + child.x,
-                        y: parent_rect.y + child.y,
+                        x: content_rect.x + child.x,
+                        y: content_rect.y + child.y,
                         width: child.width,
                         height: child.height,
                     },
@@ -625,8 +644,15 @@ impl DesignerDocument {
                     )
                 });
 
+        let top_inset = match container_kind {
+            WidgetKind::GroupBox => 18.0,
+            WidgetKind::TabControl => 26.0,
+            _ => 0.0,
+        };
+        let usable_h = (container_rect.height - top_inset).max(16.0);
+
         let mut local_x = (canvas_x - container_rect.x - def_w * 0.5).max(0.0);
-        let mut local_y = (canvas_y - container_rect.y - def_h * 0.5).max(0.0);
+        let mut local_y = (canvas_y - (container_rect.y + top_inset) - def_h * 0.5).max(0.0);
 
         if self.design.snap_to_grid {
             local_x = snap_to_grid(local_x, self.design.grid_size);
@@ -634,7 +660,7 @@ impl DesignerDocument {
         }
 
         local_x = local_x.clamp(0.0, (container_rect.width - def_w).max(0.0));
-        local_y = local_y.clamp(0.0, (container_rect.height - def_h).max(0.0));
+        local_y = local_y.clamp(0.0, (usable_h - def_h).max(0.0));
 
         let mut node = WidgetNode::new(id.clone(), kind, local_x, local_y);
 

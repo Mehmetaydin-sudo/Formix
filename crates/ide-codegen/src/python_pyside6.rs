@@ -66,16 +66,26 @@ fn render_designer_py(doc: &UiDocument, class_name: &str) -> String {
     let _ = writeln!(out, "from PySide6.QtWidgets import (");
     let _ = writeln!(out, "    QCheckBox,");
     let _ = writeln!(out, "    QComboBox,");
+    let _ = writeln!(out, "    QDateEdit,");
     let _ = writeln!(out, "    QFrame,");
     let _ = writeln!(out, "    QGridLayout,");
+    let _ = writeln!(out, "    QGroupBox,");
     let _ = writeln!(out, "    QHBoxLayout,");
     let _ = writeln!(out, "    QLabel,");
     let _ = writeln!(out, "    QLineEdit,");
     let _ = writeln!(out, "    QListWidget,");
     let _ = writeln!(out, "    QMainWindow,");
+    let _ = writeln!(out, "    QPlainTextEdit,");
     let _ = writeln!(out, "    QProgressBar,");
     let _ = writeln!(out, "    QPushButton,");
+    let _ = writeln!(out, "    QRadioButton,");
+    let _ = writeln!(out, "    QScrollArea,");
     let _ = writeln!(out, "    QSlider,");
+    let _ = writeln!(out, "    QSpinBox,");
+    let _ = writeln!(out, "    QStatusBar,");
+    let _ = writeln!(out, "    QTabWidget,");
+    let _ = writeln!(out, "    QTreeWidget,");
+    let _ = writeln!(out, "    QTreeWidgetItem,");
     let _ = writeln!(out, "    QVBoxLayout,");
     let _ = writeln!(out, "    QWidget,");
     let _ = writeln!(out, ")");
@@ -125,6 +135,7 @@ fn emit_widget_py(
 
     let _ = writeln!(out);
     let mut own_layout_var: Option<String> = None;
+    let mut child_parent_expr = self_var.clone();
 
     match widget.kind {
         WidgetKind::Panel => {
@@ -161,11 +172,63 @@ fn emit_widget_py(
             let _ = writeln!(out, "        {layout_var}.setVerticalSpacing({v_sp})");
             own_layout_var = Some(layout_var);
         }
+        WidgetKind::GroupBox => {
+            let _ = writeln!(
+                out,
+                "        {self_var} = QGroupBox(\"{text}\", {parent_expr})"
+            );
+        }
+        WidgetKind::ScrollViewer => {
+            let inner = format!("self.{field}_content");
+            let _ = writeln!(out, "        {self_var} = QScrollArea({parent_expr})");
+            let _ = writeln!(out, "        {self_var}.setWidgetResizable(True)");
+            let _ = writeln!(out, "        {inner} = QWidget()");
+            let _ = writeln!(out, "        {self_var}.setWidget({inner})");
+            child_parent_expr = inner;
+        }
+        WidgetKind::TabControl => {
+            let inner = format!("self.{field}_page");
+            let _ = writeln!(out, "        {self_var} = QTabWidget({parent_expr})");
+            let _ = writeln!(out, "        {inner} = QWidget()");
+            let tab_titles: Vec<String> = if widget.items.is_empty() {
+                vec!["Tab 1".to_string()]
+            } else {
+                widget.items.clone()
+            };
+            let active_idx = widget.selected_index.min(tab_titles.len() - 1);
+            for (idx, title) in tab_titles.iter().enumerate() {
+                let esc = escape_string_literal(title);
+                if idx == active_idx {
+                    let _ = writeln!(out, "        {self_var}.addTab({inner}, \"{esc}\")");
+                } else {
+                    let _ = writeln!(out, "        {self_var}.addTab(QWidget(), \"{esc}\")");
+                }
+            }
+            let _ = writeln!(out, "        {self_var}.setCurrentIndex({active_idx})");
+            child_parent_expr = inner;
+        }
         WidgetKind::Button => {
             let _ = writeln!(
                 out,
                 "        {self_var} = QPushButton(\"{text}\", {parent_expr})"
             );
+        }
+        WidgetKind::ToggleButton => {
+            let _ = writeln!(
+                out,
+                "        {self_var} = QPushButton(\"{text}\", {parent_expr})"
+            );
+            let _ = writeln!(out, "        {self_var}.setCheckable(True)");
+            if widget.checked {
+                let _ = writeln!(out, "        {self_var}.setChecked(True)");
+            }
+        }
+        WidgetKind::LinkButton => {
+            let _ = writeln!(
+                out,
+                "        {self_var} = QPushButton(\"{text}\", {parent_expr})"
+            );
+            let _ = writeln!(out, "        {self_var}.setFlat(True)");
         }
         WidgetKind::Label => {
             let _ = writeln!(
@@ -183,10 +246,51 @@ fn emit_widget_py(
                 let _ = writeln!(out, "        {self_var}.setPlaceholderText(\"{ph}\")");
             }
         }
-        WidgetKind::CheckBox => {
+        WidgetKind::TextArea => {
+            let _ = writeln!(out, "        {self_var} = QPlainTextEdit({parent_expr})");
+            if !widget.text.is_empty() {
+                let _ = writeln!(out, "        {self_var}.setPlainText(\"{text}\")");
+            }
+            if !widget.placeholder.is_empty() {
+                let ph = escape_string_literal(&widget.placeholder);
+                let _ = writeln!(out, "        {self_var}.setPlaceholderText(\"{ph}\")");
+            }
+        }
+        WidgetKind::PasswordBox => {
+            let _ = writeln!(out, "        {self_var} = QLineEdit({parent_expr})");
+            let _ = writeln!(
+                out,
+                "        {self_var}.setEchoMode(QLineEdit.EchoMode.Password)"
+            );
+            if !widget.text.is_empty() {
+                let _ = writeln!(out, "        {self_var}.setText(\"{text}\")");
+            }
+            if !widget.placeholder.is_empty() {
+                let ph = escape_string_literal(&widget.placeholder);
+                let _ = writeln!(out, "        {self_var}.setPlaceholderText(\"{ph}\")");
+            }
+        }
+        WidgetKind::NumericUpDown => {
+            let min_i = widget.min_value.round() as i32;
+            let max_i = widget.max_value.round().max(widget.min_value + 1.0) as i32;
+            let val_i = widget.value.round().clamp(min_i as f32, max_i as f32) as i32;
+            let _ = writeln!(out, "        {self_var} = QSpinBox({parent_expr})");
+            let _ = writeln!(out, "        {self_var}.setRange({min_i}, {max_i})");
+            let _ = writeln!(out, "        {self_var}.setValue({val_i})");
+        }
+        WidgetKind::CheckBox | WidgetKind::ToggleSwitch => {
             let _ = writeln!(
                 out,
                 "        {self_var} = QCheckBox(\"{text}\", {parent_expr})"
+            );
+            if widget.checked {
+                let _ = writeln!(out, "        {self_var}.setChecked(True)");
+            }
+        }
+        WidgetKind::RadioButton => {
+            let _ = writeln!(
+                out,
+                "        {self_var} = QRadioButton(\"{text}\", {parent_expr})"
             );
             if widget.checked {
                 let _ = writeln!(out, "        {self_var}.setChecked(True)");
@@ -209,6 +313,26 @@ fn emit_widget_py(
                     );
                 }
             }
+        }
+        WidgetKind::DatePicker => {
+            let _ = writeln!(out, "        {self_var} = QDateEdit({parent_expr})");
+            let _ = writeln!(out, "        {self_var}.setCalendarPopup(True)");
+        }
+        WidgetKind::Image => {
+            let _ = writeln!(
+                out,
+                "        {self_var} = QLabel(\"{text}\", {parent_expr})"
+            );
+            let _ = writeln!(out, "        {self_var}.setFrameShape(QFrame.Shape.Box)");
+            let _ = writeln!(out, "        {self_var}.setScaledContents(True)");
+        }
+        WidgetKind::Separator => {
+            let _ = writeln!(out, "        {self_var} = QFrame({parent_expr})");
+            let _ = writeln!(out, "        {self_var}.setFrameShape(QFrame.Shape.HLine)");
+            let _ = writeln!(
+                out,
+                "        {self_var}.setFrameShadow(QFrame.Shadow.Sunken)"
+            );
         }
         WidgetKind::Slider => {
             let _ = writeln!(
@@ -238,6 +362,23 @@ fn emit_widget_py(
                     .map(|it| format!("\"{}\"", escape_string_literal(it)))
                     .collect();
                 let _ = writeln!(out, "        {self_var}.addItems([{}])", items.join(", "));
+            }
+        }
+        WidgetKind::TreeView => {
+            let _ = writeln!(out, "        {self_var} = QTreeWidget({parent_expr})");
+            let _ = writeln!(out, "        {self_var}.setHeaderHidden(True)");
+            for item in &widget.items {
+                let esc = escape_string_literal(item);
+                let _ = writeln!(
+                    out,
+                    "        {self_var}.addTopLevelItem(QTreeWidgetItem([\"{esc}\"]))"
+                );
+            }
+        }
+        WidgetKind::StatusBar => {
+            let _ = writeln!(out, "        {self_var} = QStatusBar({parent_expr})");
+            if !widget.text.is_empty() {
+                let _ = writeln!(out, "        {self_var}.showMessage(\"{text}\")");
             }
         }
         WidgetKind::Window => return,
@@ -288,12 +429,29 @@ fn emit_widget_py(
     for (event_key, handler_raw) in &widget.events {
         let handler = sanitize_ident(handler_raw, "on_event");
         let signal = match (widget.kind, event_key.as_str()) {
-            (WidgetKind::Button, "on_click") => Some("clicked"),
-            (WidgetKind::CheckBox, "on_checked_changed" | "on_click") => Some("toggled"),
-            (WidgetKind::TextBox, "on_text_changed") => Some("textChanged"),
+            (WidgetKind::Button | WidgetKind::ToggleButton | WidgetKind::LinkButton, "on_click") => {
+                Some("clicked")
+            }
+            (
+                WidgetKind::CheckBox
+                | WidgetKind::RadioButton
+                | WidgetKind::ToggleSwitch
+                | WidgetKind::ToggleButton,
+                "on_checked_changed" | "on_click",
+            ) => Some("toggled"),
+            (WidgetKind::TextBox | WidgetKind::PasswordBox, "on_text_changed") => {
+                Some("textChanged")
+            }
+            (WidgetKind::TextBox | WidgetKind::PasswordBox, "on_submit") => Some("returnPressed"),
+            (WidgetKind::TextArea, "on_text_changed") => Some("textChanged"),
             (WidgetKind::ComboBox, "on_selection_changed") => Some("currentIndexChanged"),
-            (WidgetKind::Slider, "on_value_changed") => Some("valueChanged"),
+            (WidgetKind::TabControl, "on_selection_changed") => Some("currentChanged"),
+            (WidgetKind::Slider | WidgetKind::NumericUpDown, "on_value_changed") => {
+                Some("valueChanged")
+            }
+            (WidgetKind::DatePicker, "on_date_changed") => Some("dateChanged"),
             (WidgetKind::ListBox, "on_selection_changed") => Some("currentRowChanged"),
+            (WidgetKind::TreeView, "on_selection_changed") => Some("itemSelectionChanged"),
             _ => None,
         };
         if let Some(sig) = signal {
@@ -309,7 +467,7 @@ fn emit_widget_py(
         emit_widget_py(
             out,
             child,
-            &self_var,
+            &child_parent_expr,
             widget.kind,
             own_layout_var.as_deref(),
         );

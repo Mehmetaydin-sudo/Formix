@@ -1,7 +1,7 @@
 use crate::panels::git::{render_git_panel, GitPanelAction, GitPanelState};
 use egui::{Color32, RichText, ScrollArea, Sense, Ui};
 use ide_core::{ThemePalette, UiLanguage};
-use ide_designer::{DesignerDocument, WidgetKind};
+use ide_designer::{DesignerDocument, ToolboxCategory, WidgetKind};
 use ide_fs::{FsNode, SearchMatch, SearchOptions};
 use std::path::{Path, PathBuf};
 
@@ -19,6 +19,7 @@ pub struct ExplorerAction {
     pub refresh_tree: bool,
     pub change_workspace: Option<PathBuf>,
     pub create_file_relative: Option<String>,
+    pub create_new_form: bool,
     pub start_toolbox_drag: Option<WidgetKind>,
     pub quick_add_widget: Option<WidgetKind>,
     pub select_widget_id: Option<String>,
@@ -33,6 +34,7 @@ pub struct ExplorerPanelState {
     pub workspace_focus: bool,
     pub new_file_input: String,
     pub show_new_file_row: bool,
+    pub toolbox_filter: String,
     pub search_query: String,
     pub search_case_sensitive: bool,
     pub search_use_regex: bool,
@@ -50,6 +52,7 @@ impl ExplorerPanelState {
             workspace_focus: false,
             new_file_input: String::new(),
             show_new_file_row: false,
+            toolbox_filter: String::new(),
             search_query: String::new(),
             search_case_sensitive: false,
             search_use_regex: false,
@@ -68,7 +71,7 @@ pub fn render_left_panel(
     git_state: &mut GitPanelState,
     tree: Option<&FsNode>,
     active_file: Option<&Path>,
-    designer_doc: &DesignerDocument,
+    designer_doc: Option<&DesignerDocument>,
     lang: UiLanguage,
     palette: &ThemePalette,
 ) -> ExplorerAction {
@@ -294,58 +297,195 @@ pub fn render_left_panel(
                 });
         }
         LeftPanelTab::Toolbox => {
-            ui.label(
-                RichText::new(lang.t("Visual Form Toolbox", "Görsel Form Araç Kutusu")).strong(),
-            );
-            ui.label(
-                RichText::new(lang.t(
-                    "Drag onto canvas or click '+' to add.",
-                    "Tuvale sürükleyip bırakın veya '+' ile ekleyin.",
-                ))
-                .small()
-                .color(muted),
-            );
+            let total_tools = WidgetKind::toolbox_items().len();
+            let has_open_form = designer_doc.is_some();
+
+            ui.horizontal(|ui| {
+                ui.label(
+                    RichText::new(format!(
+                        "{} ({total_tools})",
+                        lang.t("Visual Form Toolbox", "Görsel Form Araç Kutusu")
+                    ))
+                    .strong(),
+                );
+            });
+
+            if has_open_form {
+                ui.label(
+                    RichText::new(lang.t(
+                        "Drag onto canvas or click '+' to add.",
+                        "Tuvale sürükleyip bırakın veya '+' ile ekleyin.",
+                    ))
+                    .small()
+                    .color(muted),
+                );
+            } else {
+                let warn_col = Color32::from_rgb(
+                    palette.warning_color[0],
+                    palette.warning_color[1],
+                    palette.warning_color[2],
+                );
+                egui::Frame::NONE
+                    .fill(Color32::from_rgba_unmultiplied(
+                        palette.warning_color[0],
+                        palette.warning_color[1],
+                        palette.warning_color[2],
+                        24,
+                    ))
+                    .stroke(egui::Stroke::new(
+                        1.0_f32,
+                        Color32::from_rgba_unmultiplied(
+                            palette.warning_color[0],
+                            palette.warning_color[1],
+                            palette.warning_color[2],
+                            110,
+                        ),
+                    ))
+                    .corner_radius(egui::CornerRadius::same(4))
+                    .inner_margin(egui::Margin::same(6))
+                    .show(ui, |ui| {
+                        ui.label(
+                            RichText::new(lang.t(
+                                "Open or create a .uidesign.json form before adding tools.",
+                                "Araç eklemek için önce bir .uidesign.json formu açın veya oluşturun.",
+                            ))
+                            .small()
+                            .color(warn_col),
+                        );
+                        ui.add_space(4.0);
+                        if ui
+                            .small_button(lang.t("+ New Form", "+ Yeni Form"))
+                            .clicked()
+                        {
+                            action.create_new_form = true;
+                        }
+                    });
+            }
+
+            ui.add_space(4.0);
+            ui.horizontal(|ui| {
+                let clear_reserve = if state.toolbox_filter.is_empty() {
+                    8.0
+                } else {
+                    32.0
+                };
+                let filter_w = (ui.available_width() - clear_reserve).max(80.0);
+                ui.add(
+                    egui::TextEdit::singleline(&mut state.toolbox_filter)
+                        .desired_width(filter_w)
+                        .hint_text(lang.t("Filter tools...", "Araç filtrele...")),
+                );
+                if !state.toolbox_filter.is_empty()
+                    && ui
+                        .small_button("×")
+                        .on_hover_text(lang.t("Clear filter", "Filtreyi temizle"))
+                        .clicked()
+                {
+                    state.toolbox_filter.clear();
+                }
+            });
             ui.separator();
+
+            let query = state.toolbox_filter.trim().to_ascii_lowercase();
+            let toolbox_h = (ui.available_height() * 0.64).clamp(180.0, 520.0);
 
             ScrollArea::vertical()
                 .id_salt("toolbox_controls_scroll")
-                .max_height(250.0)
+                .max_height(toolbox_h)
                 .auto_shrink([false, true])
                 .show(ui, |ui| {
-                    for &kind in WidgetKind::toolbox_items() {
-                        ui.horizontal(|ui| {
-                            let label = format!("[{}]", kind.display_name());
-                            let btn = egui::Button::new(RichText::new(label).color(accent))
-                                .sense(Sense::click_and_drag());
-                            let desc = widget_description(kind, lang);
-                            let resp = ui.add(btn).on_hover_text(desc);
+                    let mut any_matched = false;
+                    for category in ToolboxCategory::ALL {
+                        let matching: Vec<WidgetKind> = WidgetKind::toolbox_items()
+                            .iter()
+                            .copied()
+                            .filter(|k| k.category() == category)
+                            .filter(|&k| {
+                                if query.is_empty() {
+                                    true
+                                } else {
+                                    let name_l = k.display_name().to_ascii_lowercase();
+                                    let desc_l =
+                                        widget_description(k, lang).to_ascii_lowercase();
+                                    let en_desc_l = k.description().to_ascii_lowercase();
+                                    name_l.contains(&query)
+                                        || desc_l.contains(&query)
+                                        || en_desc_l.contains(&query)
+                                }
+                            })
+                            .collect();
 
-                            if resp.drag_started() {
-                                action.start_toolbox_drag = Some(kind);
-                            } else if resp.double_clicked() {
-                                action.quick_add_widget = Some(kind);
-                            }
+                        if matching.is_empty() {
+                            continue;
+                        }
+                        any_matched = true;
 
-                            ui.label(RichText::new(desc).small().color(muted));
+                        let cat_title = format!(
+                            "{} ({})",
+                            category_label(category, lang),
+                            matching.len()
+                        );
+                        let header_id = ui.make_persistent_id(("toolbox_cat", category));
+                        egui::CollapsingHeader::new(
+                            RichText::new(cat_title).strong().small().color(muted),
+                        )
+                        .id_salt(header_id)
+                        .default_open(true)
+                        .show(ui, |ui| {
+                            ui.add_enabled_ui(has_open_form, |ui| {
+                                for kind in matching {
+                                    ui.horizontal(|ui| {
+                                        let label = format!("[{}]", kind.display_name());
+                                        let btn =
+                                            egui::Button::new(RichText::new(label).color(accent))
+                                                .sense(Sense::click_and_drag());
+                                        let desc = widget_description(kind, lang);
+                                        let resp = ui.add(btn).on_hover_text(desc);
 
-                            ui.with_layout(
-                                egui::Layout::right_to_left(egui::Align::Center),
-                                |ui| {
-                                    if ui
-                                        .small_button("+")
-                                        .on_hover_text(format!(
-                                            "{} {}",
-                                            lang.t("Add", "Ekle:"),
-                                            kind.display_name()
-                                        ))
-                                        .clicked()
-                                    {
-                                        action.quick_add_widget = Some(kind);
-                                    }
-                                },
-                            );
+                                        if has_open_form {
+                                            if resp.drag_started() {
+                                                action.start_toolbox_drag = Some(kind);
+                                            } else if resp.double_clicked() {
+                                                action.quick_add_widget = Some(kind);
+                                            }
+                                        }
+
+                                        ui.label(RichText::new(desc).small().color(muted));
+
+                                        ui.with_layout(
+                                            egui::Layout::right_to_left(egui::Align::Center),
+                                            |ui| {
+                                                if ui
+                                                    .small_button("+")
+                                                    .on_hover_text(format!(
+                                                        "{} {}",
+                                                        lang.t("Add", "Ekle:"),
+                                                        kind.display_name()
+                                                    ))
+                                                    .clicked()
+                                                    && has_open_form
+                                                {
+                                                    action.quick_add_widget = Some(kind);
+                                                }
+                                            },
+                                        );
+                                    });
+                                    ui.add_space(2.0);
+                                }
+                            });
                         });
-                        ui.add_space(2.0);
+                    }
+
+                    if !any_matched {
+                        ui.label(
+                            RichText::new(lang.t(
+                                "No matching tools found.",
+                                "Eşleşen araç bulunamadı.",
+                            ))
+                            .small()
+                            .italics()
+                            .color(muted),
+                        );
                     }
                 });
 
@@ -362,19 +502,28 @@ pub fn render_left_panel(
                 .id_salt("designer_outline_scroll")
                 .auto_shrink([false, false])
                 .show(ui, |ui| {
-                    let selected_id = designer_doc.selected_id.as_deref();
-                    for entry in designer_doc.outline_entries() {
-                        let indent = "  ".repeat(entry.depth);
-                        let prefix = if entry.depth == 0 { "" } else { "- " };
-                        let row_label = format!(
-                            "{indent}{prefix}{}  [{}]",
-                            entry.id,
-                            entry.kind.display_name()
-                        );
-                        let is_selected = selected_id == Some(entry.id.as_str());
-                        if ui.selectable_label(is_selected, row_label).clicked() {
-                            action.select_widget_id = Some(entry.id);
+                    if let Some(doc) = designer_doc {
+                        let selected_id = doc.selected_id.as_deref();
+                        for entry in doc.outline_entries() {
+                            let indent = "  ".repeat(entry.depth);
+                            let prefix = if entry.depth == 0 { "" } else { "- " };
+                            let row_label = format!(
+                                "{indent}{prefix}{}  [{}]",
+                                entry.id,
+                                entry.kind.display_name()
+                            );
+                            let is_selected = selected_id == Some(entry.id.as_str());
+                            if ui.selectable_label(is_selected, row_label).clicked() {
+                                action.select_widget_id = Some(entry.id);
+                            }
                         }
+                    } else {
+                        ui.label(
+                            RichText::new(lang.t("No form open.", "Açık form yok."))
+                                .small()
+                                .italics()
+                                .color(muted),
+                        );
                     }
                 });
         }
@@ -426,6 +575,15 @@ fn render_tree_node(
     }
 }
 
+fn category_label(category: ToolboxCategory, lang: UiLanguage) -> &'static str {
+    match category {
+        ToolboxCategory::Layout => lang.t("Layout & Containers", "Yerleşim ve Kapsayıcılar"),
+        ToolboxCategory::Actions => lang.t("Buttons & Actions", "Butonlar ve Eylemler"),
+        ToolboxCategory::Inputs => lang.t("Inputs & Selection", "Girdi ve Seçim"),
+        ToolboxCategory::Display => lang.t("Display & Data", "Görüntüleme ve Veri"),
+    }
+}
+
 fn widget_description(kind: WidgetKind, lang: UiLanguage) -> &'static str {
     match kind {
         WidgetKind::Window => lang.t("Top-level form window", "Üst düzey form penceresi"),
@@ -438,13 +596,32 @@ fn widget_description(kind: WidgetKind, lang: UiLanguage) -> &'static str {
             "Responsive row/column grid layout",
             "Esnek satır/sütun ızgara düzeni",
         ),
+        WidgetKind::GroupBox => lang.t("Titled bordered frame", "Başlıklı çerçeve kapsayıcı"),
+        WidgetKind::ScrollViewer => {
+            lang.t("Scrollable viewport container", "Kaydırılabilir kapsayıcı")
+        }
+        WidgetKind::TabControl => lang.t("Multi-tabbed container", "Sekmeli sayfa kapsayıcı"),
         WidgetKind::Button => lang.t("Clickable push button", "Tıklanabilir buton"),
-        WidgetKind::Label => lang.t("Static text label", "Sabit metin etiketi"),
+        WidgetKind::ToggleButton => {
+            lang.t("Checkable toggle button", "Açılıp kapanabilir buton")
+        }
+        WidgetKind::LinkButton => lang.t("Clickable hyperlink", "Tıklanabilir bağlantı"),
         WidgetKind::TextBox => lang.t("Single-line text input", "Tek satırlı metin kutusu"),
+        WidgetKind::TextArea => lang.t("Multi-line text editor", "Çok satırlı metin alanı"),
+        WidgetKind::PasswordBox => lang.t("Masked password input", "Gizli parola girişi"),
+        WidgetKind::NumericUpDown => lang.t("Numeric stepper input", "Sayısal değer kutusu"),
         WidgetKind::CheckBox => lang.t("Boolean toggle checkbox", "Onay kutusu"),
+        WidgetKind::RadioButton => lang.t("Radio selection option", "Radyo seçim düğmesi"),
+        WidgetKind::ToggleSwitch => lang.t("ON/OFF toggle switch", "Açık/Kapalı anahtar"),
         WidgetKind::ComboBox => lang.t("Dropdown selection list", "Açılır seçim listesi"),
+        WidgetKind::DatePicker => lang.t("Calendar date selector", "Takvim tarih seçici"),
+        WidgetKind::Label => lang.t("Static text label", "Sabit metin etiketi"),
+        WidgetKind::Image => lang.t("Image / picture box", "Görsel / resim kutusu"),
+        WidgetKind::Separator => lang.t("Horizontal visual divider", "Yatay ayırıcı çizgi"),
         WidgetKind::Slider => lang.t("Numeric range slider", "Sayısal aralık kaydırıcısı"),
         WidgetKind::ProgressBar => lang.t("Horizontal progress indicator", "Yatay ilerleme çubuğu"),
         WidgetKind::ListBox => lang.t("Scrollable item list", "Kaydırılabilir öğe listesi"),
+        WidgetKind::TreeView => lang.t("Hierarchical tree view", "Hiyerarşik ağaç görünümü"),
+        WidgetKind::StatusBar => lang.t("Status message strip", "Durum çubuğu"),
     }
 }

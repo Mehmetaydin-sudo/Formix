@@ -1,4 +1,6 @@
-use crate::panels::designer::{render_designer_panel, DesignerCanvasState};
+use crate::panels::designer::{
+    render_designer_panel, render_empty_designer_panel, DesignerCanvasState,
+};
 use crate::panels::editor::{render_editor_panel, CenterMode, CompletionPopupState, EditorAction};
 use crate::panels::explorer::{render_left_panel, ExplorerPanelState, LeftPanelTab};
 use crate::panels::git::{render_diff_view, GitAvailability, GitPanelAction, GitPanelState};
@@ -87,7 +89,7 @@ pub struct FormixApp {
     split_panes: SplitPaneManager,
     pending_close_dirty: Option<(PaneId, TabId)>,
     center_mode: CenterMode,
-    designer_doc: DesignerDocument,
+    designer_doc: Option<DesignerDocument>,
     designer_canvas: DesignerCanvasState,
     inspector_state: InspectorPanelState,
     explorer_state: ExplorerPanelState,
@@ -240,9 +242,6 @@ impl FormixApp {
             auto_generate_on_save: settings.designer_auto_codegen_on_save,
             ..DesignerCanvasState::default()
         };
-        let mut designer_doc = DesignerDocument::new_empty("MainForm");
-        designer_doc.design.grid_size = settings.designer_grid_size;
-        designer_doc.design.snap_to_grid = settings.designer_snap_to_grid;
 
         Self {
             workspace_root,
@@ -284,7 +283,7 @@ impl FormixApp {
             split_panes: SplitPaneManager::new(),
             pending_close_dirty: None,
             center_mode: CenterMode::Code,
-            designer_doc,
+            designer_doc: None,
             designer_canvas,
             inspector_state: InspectorPanelState::default(),
             explorer_state,
@@ -346,7 +345,7 @@ impl FormixApp {
                         self.split_panes.set_active_in_pane(PaneId::Primary, tab_id);
                         match DesignerDocument::from_json(&content, Some(path.clone())) {
                             Ok(doc) => {
-                                self.designer_doc = doc;
+                                self.designer_doc = Some(doc);
                                 self.center_mode = CenterMode::Designer;
                                 self.explorer_state.active_tab = LeftPanelTab::Toolbox;
                             }
@@ -408,8 +407,10 @@ impl FormixApp {
                 }
                 WorkerEvent::FileSaved { path } => {
                     self.tabs.mark_saved_by_path(&path);
-                    if self.designer_doc.file_path.as_deref() == Some(path.as_path()) {
-                        self.designer_doc.mark_saved();
+                    if let Some(doc) = &mut self.designer_doc {
+                        if doc.file_path.as_deref() == Some(path.as_path()) {
+                            doc.mark_saved();
+                        }
                     }
                     if let Some(profile) = self.profiles.find_for_path(&path).cloned() {
                         if let Some(tab_id) = self.tabs.find_by_path(&path) {
@@ -927,6 +928,18 @@ impl FormixApp {
         if let Some(closed) = self.tabs.close_tab(id) {
             self.highlighter.remove_tab(id);
             if let Some(path) = closed.path {
+                if self
+                    .designer_doc
+                    .as_ref()
+                    .and_then(|d| d.file_path.as_deref())
+                    == Some(path.as_path())
+                {
+                    self.designer_doc = None;
+                    self.designer_canvas.dragging_toolbox_kind = None;
+                    if self.center_mode == CenterMode::Designer {
+                        self.center_mode = CenterMode::Code;
+                    }
+                }
                 self.pending_lsp_changes.remove(&path);
                 self.pending_auto_saves.remove(&path);
                 if let Some(profile) = self.profiles.find_for_path(&path).cloned() {
@@ -1033,15 +1046,19 @@ impl FormixApp {
     }
 
     fn render_designer_in_ui(&mut self, ui: &mut egui::Ui, palette: &ThemePalette) {
-        let designer_action = render_designer_panel(
-            ui,
-            &mut self.designer_doc,
-            &mut self.designer_canvas,
-            &self.profiles,
-            self.settings.theme,
-            self.settings.language,
-            palette,
-        );
+        let designer_action = if let Some(doc) = &mut self.designer_doc {
+            render_designer_panel(
+                ui,
+                doc,
+                &mut self.designer_canvas,
+                &self.profiles,
+                self.settings.theme,
+                self.settings.language,
+                palette,
+            )
+        } else {
+            render_empty_designer_panel(ui, self.settings.language, palette)
+        };
 
         if designer_action.switch_to_code {
             self.sync_designer_to_code_tab();
@@ -1057,12 +1074,14 @@ impl FormixApp {
             self.trigger_codegen(false);
         }
         if designer_action.generate_and_open_stub {
-            if let Some(path) = self.designer_doc.file_path.clone() {
-                if let Ok(json) = self.designer_doc.to_json_pretty() {
-                    self.worker.dispatch(WorkerCommand::SaveFile {
-                        path,
-                        content: json,
-                    });
+            if let Some(doc) = &self.designer_doc {
+                if let Some(path) = doc.file_path.clone() {
+                    if let Ok(json) = doc.to_json_pretty() {
+                        self.worker.dispatch(WorkerCommand::SaveFile {
+                            path,
+                            content: json,
+                        });
+                    }
                 }
             }
             self.trigger_codegen(true);
@@ -1266,8 +1285,10 @@ impl FormixApp {
         self.update_worker.set_language(self.settings.language);
         apply_theme(ctx, self.settings.theme);
         ctx.set_zoom_factor(self.settings.ui_scale);
-        self.designer_doc.design.grid_size = self.settings.designer_grid_size;
-        self.designer_doc.design.snap_to_grid = self.settings.designer_snap_to_grid;
+        if let Some(doc) = &mut self.designer_doc {
+            doc.design.grid_size = self.settings.designer_grid_size;
+            doc.design.snap_to_grid = self.settings.designer_snap_to_grid;
+        }
         self.designer_canvas.auto_generate_on_save = self.settings.designer_auto_codegen_on_save;
         if let Err(err) = self.settings.save() {
             warn!("Failed to persist settings: {}", err);
@@ -1368,8 +1389,11 @@ impl FormixApp {
     }
 
     fn save_active_design(&mut self) {
-        let Some(path) = self.designer_doc.file_path.clone() else {
-            let default_name = format!("{}.uidesign.json", self.designer_doc.design.name);
+        let Some(doc) = &self.designer_doc else {
+            return;
+        };
+        let Some(path) = doc.file_path.clone() else {
+            let default_name = format!("{}.uidesign.json", doc.design.name);
             self.new_file_modal_open = true;
             self.new_file_modal_input = default_name;
             self.new_file_modal_focus = true;
@@ -1377,7 +1401,7 @@ impl FormixApp {
             return;
         };
 
-        match self.designer_doc.to_json_pretty() {
+        match doc.to_json_pretty() {
             Ok(json) => {
                 if let Some(tab_id) = self.tabs.find_by_path(&path) {
                     if let Some(tab) = self.tabs.tab_mut(tab_id) {
@@ -1406,8 +1430,20 @@ impl FormixApp {
     }
 
     fn trigger_codegen(&mut self, open_user_stub: bool) {
-        let output_dir = self
-            .designer_doc
+        let Some(doc) = &self.designer_doc else {
+            let msg = self
+                .lang()
+                .t(
+                    "Open or create a .uidesign.json form before generating code.",
+                    "Kod üretmeden önce bir .uidesign.json formu açın veya oluşturun.",
+                )
+                .to_string();
+            self.toasts.warning(msg.clone());
+            self.last_notification = Some(Notification::warning(msg));
+            return;
+        };
+
+        let output_dir = doc
             .file_path
             .as_deref()
             .and_then(Path::parent)
@@ -1415,31 +1451,33 @@ impl FormixApp {
             .map(Path::to_path_buf)
             .unwrap_or_else(|| self.workspace_root.clone());
 
-        let form_name = if self.designer_doc.design.name.trim().is_empty() {
+        let form_name = if doc.design.name.trim().is_empty() {
             "MainForm".to_string()
         } else {
-            self.designer_doc.design.name.clone()
+            doc.design.name.clone()
         };
 
         self.worker.dispatch(WorkerCommand::GenerateCode {
             target_id: self.designer_canvas.selected_codegen_target.clone(),
             form_name,
-            design: Box::new(self.designer_doc.design.clone()),
+            design: Box::new(doc.design.clone()),
             output_dir,
             open_user_stub,
         });
     }
 
     fn sync_designer_to_code_tab(&mut self) {
-        if let Some(path) = self.designer_doc.file_path.clone() {
-            if let Ok(json) = self.designer_doc.to_json_pretty() {
-                if let Some(tab_id) = self.tabs.find_by_path(&path) {
-                    if let Some(tab) = self.tabs.tab_mut(tab_id) {
-                        tab.edit_cache = json;
-                        tab.commit_cache_to_buffer();
+        if let Some(doc) = &self.designer_doc {
+            if let Some(path) = doc.file_path.clone() {
+                if let Ok(json) = doc.to_json_pretty() {
+                    if let Some(tab_id) = self.tabs.find_by_path(&path) {
+                        if let Some(tab) = self.tabs.tab_mut(tab_id) {
+                            tab.edit_cache = json;
+                            tab.commit_cache_to_buffer();
+                        }
+                        self.split_panes.set_active_in_pane(PaneId::Primary, tab_id);
+                        self.tabs.set_active(tab_id);
                     }
-                    self.split_panes.set_active_in_pane(PaneId::Primary, tab_id);
-                    self.tabs.set_active(tab_id);
                 }
             }
         }
@@ -1451,7 +1489,7 @@ impl FormixApp {
                 if is_uidesign_file(path) {
                     let raw = tab.buffer.text();
                     if let Ok(doc) = DesignerDocument::from_json(&raw, Some(path.to_path_buf())) {
-                        self.designer_doc = doc;
+                        self.designer_doc = Some(doc);
                     }
                 }
             }
@@ -1477,33 +1515,37 @@ impl FormixApp {
     fn trigger_build(&mut self, also_run: bool) {
         let lang = self.lang();
         // Auto-save active Designer form (and regenerate designer code) before building/running.
-        if self.center_mode == CenterMode::Designer && self.designer_doc.is_dirty() {
-            if let Some(path) = self.designer_doc.file_path.clone() {
-                if let Ok(json) = self.designer_doc.to_json_pretty() {
-                    if let Err(err) = ide_fs::write_string_to_file(&path, &json) {
-                        self.last_notification = Some(Notification::error(format!(
-                            "{}: {err}",
-                            lang.t(
-                                "Could not save form before build",
-                                "Derleme öncesi form kaydedilemedi"
-                            )
-                        )));
-                        return;
+        if self.center_mode == CenterMode::Designer {
+            if let Some(doc) = &mut self.designer_doc {
+                if doc.is_dirty() {
+                    if let Some(path) = doc.file_path.clone() {
+                        if let Ok(json) = doc.to_json_pretty() {
+                            if let Err(err) = ide_fs::write_string_to_file(&path, &json) {
+                                self.last_notification = Some(Notification::error(format!(
+                                    "{}: {err}",
+                                    lang.t(
+                                        "Could not save form before build",
+                                        "Derleme öncesi form kaydedilemedi"
+                                    )
+                                )));
+                                return;
+                            }
+                            doc.mark_saved();
+                        }
+                        let output_dir = path
+                            .parent()
+                            .filter(|p| !p.as_os_str().is_empty())
+                            .map(Path::to_path_buf)
+                            .unwrap_or_else(|| self.workspace_root.clone());
+                        let reg = ide_codegen::CodegenRegistry::with_builtin_generators();
+                        if let Ok(files) = reg.generate(
+                            &self.designer_canvas.selected_codegen_target,
+                            &doc.design,
+                            &doc.design.name,
+                        ) {
+                            let _ = ide_codegen::write_generated_files(&output_dir, &files);
+                        }
                     }
-                    self.designer_doc.mark_saved();
-                }
-                let output_dir = path
-                    .parent()
-                    .filter(|p| !p.as_os_str().is_empty())
-                    .map(Path::to_path_buf)
-                    .unwrap_or_else(|| self.workspace_root.clone());
-                let reg = ide_codegen::CodegenRegistry::with_builtin_generators();
-                if let Ok(files) = reg.generate(
-                    &self.designer_canvas.selected_codegen_target,
-                    &self.designer_doc.design,
-                    &self.designer_doc.design.name,
-                ) {
-                    let _ = ide_codegen::write_generated_files(&output_dir, &files);
                 }
             }
         }
@@ -1726,6 +1768,9 @@ impl FormixApp {
         self.explorer_state.search_error = None;
         self.explorer_state.search_running = false;
         self.file_tree = None;
+        self.designer_doc = None;
+        self.designer_canvas.dragging_toolbox_kind = None;
+        self.center_mode = CenterMode::Code;
         self.indexed_files.clear();
         self.diagnostics_by_file.clear();
         self.lsp_statuses.clear();
@@ -1859,7 +1904,9 @@ impl FormixApp {
         if undo {
             match self.center_mode {
                 CenterMode::Designer => {
-                    self.designer_doc.undo();
+                    if let Some(doc) = &mut self.designer_doc {
+                        doc.undo();
+                    }
                 }
                 CenterMode::Code => {
                     if let Some(tab) = self.tabs.active_tab_mut() {
@@ -1874,7 +1921,9 @@ impl FormixApp {
         if redo {
             match self.center_mode {
                 CenterMode::Designer => {
-                    self.designer_doc.redo();
+                    if let Some(doc) = &mut self.designer_doc {
+                        doc.redo();
+                    }
                 }
                 CenterMode::Code => {
                     if let Some(tab) = self.tabs.active_tab_mut() {
@@ -2210,7 +2259,9 @@ impl FormixApp {
                 let full_path = self.workspace_root.join(rel);
                 if self.save_design_on_create {
                     self.save_design_on_create = false;
-                    self.designer_doc.file_path = Some(full_path.clone());
+                    if let Some(doc) = &mut self.designer_doc {
+                        doc.file_path = Some(full_path.clone());
+                    }
                     self.save_active_design();
                     self.worker.dispatch(WorkerCommand::ScanWorkspace {
                         root: self.workspace_root.clone(),
@@ -2711,7 +2762,7 @@ impl eframe::App for FormixApp {
                     &mut self.git_state,
                     self.file_tree.as_ref(),
                     active_path.as_deref(),
-                    &self.designer_doc,
+                    self.designer_doc.as_ref(),
                     lang,
                     &palette,
                 )
@@ -2743,17 +2794,26 @@ impl eframe::App for FormixApp {
                 self.worker.dispatch(WorkerCommand::OpenFile { path });
             }
         }
+        if explorer_action.create_new_form {
+            self.open_new_form_modal();
+        }
         if let Some(kind) = explorer_action.start_toolbox_drag {
-            self.center_mode = CenterMode::Designer;
-            self.designer_canvas.dragging_toolbox_kind = Some(kind);
+            if self.designer_doc.is_some() {
+                self.center_mode = CenterMode::Designer;
+                self.designer_canvas.dragging_toolbox_kind = Some(kind);
+            }
         }
         if let Some(kind) = explorer_action.quick_add_widget {
-            self.center_mode = CenterMode::Designer;
-            self.designer_doc.quick_add_widget(kind);
+            if let Some(doc) = &mut self.designer_doc {
+                self.center_mode = CenterMode::Designer;
+                doc.quick_add_widget(kind);
+            }
         }
         if let Some(widget_id) = explorer_action.select_widget_id {
-            self.center_mode = CenterMode::Designer;
-            self.designer_doc.select(Some(widget_id));
+            if let Some(doc) = &mut self.designer_doc {
+                self.center_mode = CenterMode::Designer;
+                doc.select(Some(widget_id));
+            }
         }
         if let Some((query, options)) = explorer_action.run_search {
             self.worker.dispatch(WorkerCommand::SearchWorkspace {
@@ -2805,7 +2865,7 @@ impl eframe::App for FormixApp {
                         &mut self.inspector_state,
                         self.center_mode,
                         self.tabs.active_tab(),
-                        &mut self.designer_doc,
+                        self.designer_doc.as_mut(),
                         &self.profiles,
                         lang,
                         &palette,
