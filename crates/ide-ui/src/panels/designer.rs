@@ -158,7 +158,19 @@ pub fn render_designer_panel(
             }
         }
 
-        ui.separator();
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            let mut is_designer = true;
+            ui.selectable_value(&mut is_designer, true, "Designer");
+            if ui.selectable_label(false, "Code").clicked() {
+                action.switch_to_code = true;
+            }
+        });
+    });
+
+    // Second responsive toolbar row: alignment, grid, zoom, JSON preview, and codegen controls.
+    ui.horizontal_wrapped(|ui| {
+        let sel_count = doc.selected_non_root_ids().len();
+        let has_child_selected = sel_count > 0;
 
         // Alignment toolbar
         if ui
@@ -276,14 +288,6 @@ pub fn render_designer_panel(
         }
         ui.checkbox(&mut state.auto_generate_on_save, "Otomatik Üret")
             .on_hover_text("Kaydederken Otomatik Üret (Auto-Generate on Save)");
-
-        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            let mut is_designer = true;
-            ui.selectable_value(&mut is_designer, true, "Designer");
-            if ui.selectable_label(false, "Code").clicked() {
-                action.switch_to_code = true;
-            }
-        });
     });
 
     ui.separator();
