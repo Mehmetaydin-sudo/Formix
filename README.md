@@ -13,14 +13,13 @@ Built for **Windows 11** and **Arch Linux (Wayland-first with automatic X11 supp
 
 ## Screenshots & Demo
 
-> *Visual previews & recordings live under [`docs/assets/`](docs/assets/).*
+![Formix Demo](docs/assets/demo.gif)
 
-<!-- Uncomment once assets are committed under docs/assets/ -->
-<!-- ![Formix Demo](docs/assets/demo.gif) -->
+> *Full 1080p60 recording: [`docs/assets/demo.mp4`](docs/assets/demo.mp4)*
 
-| Interactive Demo | Split View (Designer + Live Code) | Welcome & Recent Workspaces |
-| :---: | :---: | :---: |
-| `docs/assets/demo.gif` | `docs/assets/split-view.png` | `docs/assets/welcome.png` |
+| Split View (Designer + Live Code) | Welcome & Recent Workspaces |
+| :---: | :---: |
+| ![Split View](docs/assets/split-view.png) | ![Welcome Screen](docs/assets/welcome.png) |
 
 ---
 
