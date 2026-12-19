@@ -126,4 +126,4 @@ makepkg -si
 
 ## License
 
-Licensed under the [MIT License](Cargo.toml).
+Licensed under the [MIT License](LICENSE).
