@@ -191,7 +191,9 @@ pub fn render_bottom_panel(
 
     match state.active_tab {
         BottomPanelTab::Terminal => {
-            let output_height = (ui.available_height() - 32.0).max(60.0);
+            // Reserve height for frame margins (12px) + spacing (4px) + command input row (26px) + slack
+            // so the ScrollArea never causes the resizable bottom panel to grow frame-by-frame.
+            let scroll_height = (ui.available_height() - 52.0).max(40.0);
 
             egui::Frame::NONE
                 .fill(term_bg)
@@ -199,7 +201,8 @@ pub fn render_bottom_panel(
                 .show(ui, |ui| {
                     ScrollArea::both()
                         .id_salt("terminal_output_scroll")
-                        .max_height(output_height)
+                        .min_scrolled_height(scroll_height)
+                        .max_height(scroll_height)
                         .auto_shrink([false, false])
                         .stick_to_bottom(true)
                         .show(ui, |ui| {
@@ -273,12 +276,15 @@ pub fn render_bottom_panel(
             });
         }
         BottomPanelTab::Output => {
+            let scroll_height = (ui.available_height() - 20.0).max(40.0);
             egui::Frame::NONE
                 .fill(term_bg)
                 .inner_margin(egui::Margin::same(6))
                 .show(ui, |ui| {
                     ScrollArea::both()
                         .id_salt("build_output_scroll")
+                        .min_scrolled_height(scroll_height)
+                        .max_height(scroll_height)
                         .auto_shrink([false, false])
                         .stick_to_bottom(true)
                         .show(ui, |ui| {
@@ -314,8 +320,10 @@ pub fn render_bottom_panel(
                 });
         }
         BottomPanelTab::Problems => {
+            let scroll_height = (ui.available_height() - 8.0).max(40.0);
             ScrollArea::vertical()
                 .id_salt("problems_list_scroll")
+                .max_height(scroll_height)
                 .auto_shrink([false, false])
                 .show(ui, |ui| {
                     if diagnostics.is_empty() {

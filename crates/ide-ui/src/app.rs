@@ -49,6 +49,9 @@ pub struct FormixApp {
     center_mode: CenterMode,
     explorer_state: ExplorerPanelState,
     terminal_state: TerminalPanelState,
+    new_file_modal_open: bool,
+    new_file_modal_input: String,
+    new_file_modal_focus: bool,
     terminal_session: Option<TerminalSession>,
     terminal_buffer: TerminalBuffer,
     terminal_running: bool,
@@ -161,6 +164,9 @@ impl FormixApp {
             center_mode: CenterMode::Code,
             explorer_state,
             terminal_state: TerminalPanelState::default(),
+            new_file_modal_open: false,
+            new_file_modal_input: String::new(),
+            new_file_modal_focus: false,
             terminal_session,
             terminal_buffer,
             terminal_running,
@@ -581,8 +587,7 @@ impl FormixApp {
             self.save_active_tab();
         }
         if new_tab {
-            self.tabs.new_untitled();
-            self.center_mode = CenterMode::Code;
+            self.open_new_file_modal();
         }
         if undo {
             if let Some(tab) = self.tabs.active_tab_mut() {
@@ -608,6 +613,98 @@ impl FormixApp {
         }
         if stop_key {
             self.stop_running_process();
+        }
+    }
+
+    fn open_new_file_modal(&mut self) {
+        self.new_file_modal_open = true;
+        self.new_file_modal_input.clear();
+        self.new_file_modal_focus = true;
+    }
+
+    fn render_new_file_modal(&mut self, ctx: &egui::Context) {
+        if !self.new_file_modal_open {
+            return;
+        }
+
+        if ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
+            self.new_file_modal_open = false;
+            return;
+        }
+
+        let mut should_create = false;
+        let mut should_close = false;
+
+        egui::Window::new("Yeni Dosya Oluştur")
+            .collapsible(false)
+            .resizable(false)
+            .anchor(egui::Align2::CENTER_CENTER, egui::vec2(0.0, -40.0))
+            .fixed_size(egui::vec2(380.0, 130.0))
+            .show(ctx, |ui| {
+                ui.label(format!("Konum: {}", self.workspace_root.display()));
+                ui.add_space(4.0);
+
+                let resp = ui.add(
+                    egui::TextEdit::singleline(&mut self.new_file_modal_input)
+                        .desired_width(f32::INFINITY)
+                        .hint_text("ör. hello.c, src/main.cpp, Program.cs"),
+                );
+
+                if self.new_file_modal_focus {
+                    resp.request_focus();
+                    self.new_file_modal_focus = false;
+                }
+
+                if ui.input(|i| i.key_pressed(egui::Key::Enter)) {
+                    should_create = true;
+                }
+
+                ui.add_space(6.0);
+                // Data-driven quick extension chips from loaded TOML profiles.
+                let quick_exts: Vec<String> = self
+                    .profiles
+                    .profiles()
+                    .iter()
+                    .filter_map(|p| p.extensions.first().cloned())
+                    .collect();
+
+                if !quick_exts.is_empty() {
+                    ui.horizontal_wrapped(|ui| {
+                        ui.label(egui::RichText::new("Hızlı uzantı:").small());
+                        for ext in quick_exts {
+                            if ui.small_button(&ext).clicked() {
+                                apply_extension_chip(&mut self.new_file_modal_input, &ext);
+                                resp.request_focus();
+                            }
+                        }
+                    });
+                }
+
+                ui.add_space(8.0);
+                ui.horizontal(|ui| {
+                    let valid = !self.new_file_modal_input.trim().is_empty();
+                    if ui
+                        .add_enabled(valid, egui::Button::new("Oluştur (Enter)"))
+                        .clicked()
+                    {
+                        should_create = true;
+                    }
+                    if ui.button("İptal (Esc)").clicked() {
+                        should_close = true;
+                    }
+                });
+            });
+
+        if should_create {
+            let rel = self.new_file_modal_input.trim().to_string();
+            if !rel.is_empty() {
+                let full_path = self.workspace_root.join(rel);
+                self.worker
+                    .dispatch(WorkerCommand::CreateFile { path: full_path });
+                self.new_file_modal_open = false;
+            }
+        } else if should_close {
+            self.new_file_modal_open = false;
         }
     }
 
@@ -662,7 +759,11 @@ impl eframe::App for FormixApp {
         egui::TopBottomPanel::top("formix_menu_bar").show(ctx, |ui| {
             egui::menu::bar(ui, |ui| {
                 ui.menu_button("File", |ui| {
-                    if ui.button("New Untitled (Ctrl+N)").clicked() {
+                    if ui.button("New File... (Ctrl+N)").clicked() {
+                        self.open_new_file_modal();
+                        ui.close_menu();
+                    }
+                    if ui.button("New Scratch Tab").clicked() {
                         self.tabs.new_untitled();
                         self.center_mode = CenterMode::Code;
                         ui.close_menu();
@@ -730,7 +831,7 @@ impl eframe::App for FormixApp {
                 if ui
                     .add_enabled(
                         has_active_file && !is_running,
-                        egui::Button::new("🔨 Derle (F7)").small(),
+                        egui::Button::new("Derle (F7)").small(),
                     )
                     .clicked()
                 {
@@ -746,7 +847,7 @@ impl eframe::App for FormixApp {
                     self.trigger_build(true);
                 }
                 if ui
-                    .add_enabled(is_running, egui::Button::new("⏹ Durdur (Shift+F5)").small())
+                    .add_enabled(is_running, egui::Button::new("■ Durdur (Shift+F5)").small())
                     .clicked()
                 {
                     self.stop_running_process();
@@ -773,10 +874,12 @@ impl eframe::App for FormixApp {
         // Bottom panel (Terminal / Output / Problems)
         if self.settings.show_bottom_terminal {
             let all_diags = self.all_diagnostics_flat();
+            let max_bottom_h = (ctx.screen_rect().height() * 0.5).max(160.0);
             let term_action = egui::TopBottomPanel::bottom("formix_terminal_panel")
                 .resizable(true)
-                .default_height(220.0)
-                .min_height(130.0)
+                .default_height(210.0)
+                .min_height(120.0)
+                .max_height(max_bottom_h)
                 .show(ctx, |ui| {
                     render_bottom_panel(
                         ui,
@@ -828,10 +931,12 @@ impl eframe::App for FormixApp {
 
         // Left Explorer / Toolbox panel
         let active_path = self.tabs.active_tab().and_then(|t| t.path.clone());
+        let max_side_w = (ctx.screen_rect().width() * 0.35).max(240.0);
         let explorer_action = egui::SidePanel::left("formix_left_panel")
             .resizable(true)
             .default_width(250.0)
             .min_width(180.0)
+            .max_width(max_side_w)
             .show(ctx, |ui| {
                 render_left_panel(
                     ui,
@@ -871,6 +976,7 @@ impl eframe::App for FormixApp {
                 .resizable(true)
                 .default_width(260.0)
                 .min_width(200.0)
+                .max_width(max_side_w)
                 .show(ctx, |ui| {
                     render_inspector_panel(ui, self.tabs.active_tab(), &self.profiles, &palette);
                 });
@@ -915,8 +1021,7 @@ impl eframe::App for FormixApp {
             }
         }
         if editor_action.new_untitled {
-            self.tabs.new_untitled();
-            self.center_mode = CenterMode::Code;
+            self.open_new_file_modal();
         }
         if editor_action.save_active {
             self.save_active_tab();
@@ -963,6 +1068,8 @@ impl eframe::App for FormixApp {
             }
         }
 
+        self.render_new_file_modal(ctx);
+
         // Periodic gentle repaint to flush debounced LSP edits and file watcher events.
         ctx.request_repaint_after(Duration::from_millis(120));
     }
@@ -991,9 +1098,29 @@ fn spawn_terminal_for_ctx(
     }
 }
 
+fn apply_extension_chip(input: &mut String, ext: &str) {
+    let trimmed = input.trim();
+    if trimmed.is_empty() {
+        *input = format!("main{ext}");
+        return;
+    }
+    let path = PathBuf::from(trimmed);
+    let stem = path
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .filter(|s| !s.is_empty())
+        .unwrap_or("main");
+    let new_file = format!("{stem}{ext}");
+    let updated = match path.parent() {
+        Some(parent) if !parent.as_os_str().is_empty() => parent.join(new_file),
+        _ => PathBuf::from(new_file),
+    };
+    *input = updated.to_string_lossy().into_owned();
+}
+
 fn apply_theme(ctx: &egui::Context, mode: ThemeMode) {
     match mode {
-        ThemeMode::Dark => ctx.set_visuals(egui::Visuals::dark()),
-        ThemeMode::Light => ctx.set_visuals(egui::Visuals::light()),
+        ThemeMode::Dark => ctx.set_theme(egui::ThemePreference::Dark),
+        ThemeMode::Light => ctx.set_theme(egui::ThemePreference::Light),
     }
 }

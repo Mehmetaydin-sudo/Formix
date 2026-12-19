@@ -1,3 +1,8 @@
+#![cfg_attr(
+    all(target_os = "windows", not(debug_assertions)),
+    windows_subsystem = "windows"
+)]
+
 mod app;
 mod panels;
 mod worker;
@@ -15,7 +20,7 @@ fn main() -> Result<()> {
     let workspace_root = std::env::args_os()
         .nth(1)
         .map(PathBuf::from)
-        .unwrap_or_else(|| std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")));
+        .unwrap_or_else(resolve_default_workspace_root);
 
     let profiles_dir = resolve_profiles_dir(&workspace_root);
 
@@ -59,19 +64,44 @@ fn init_tracing() {
     let _ = tracing_subscriber::fmt().with_env_filter(filter).try_init();
 }
 
-/// Locates `profiles/` relative to the workspace root, current directory, or executable directory.
-fn resolve_profiles_dir(workspace_root: &Path) -> PathBuf {
-    let candidates = [
-        Some(workspace_root.join("profiles")),
-        std::env::current_dir().ok().map(|d| d.join("profiles")),
-        std::env::current_exe()
-            .ok()
-            .and_then(|exe| exe.parent().map(|p| p.join("profiles"))),
-    ];
+/// If launched directly from `target/debug` or `target/release` (e.g. double-clicking `formix.exe`),
+/// resolves the project root two directories up when `Cargo.toml` and `profiles/` exist there.
+fn resolve_default_workspace_root() -> PathBuf {
+    let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
+    if !cwd.join("profiles").is_dir() {
+        if let Some(grandparent) = cwd.parent().and_then(Path::parent) {
+            if grandparent.join("profiles").is_dir() && grandparent.join("Cargo.toml").is_file() {
+                return grandparent.to_path_buf();
+            }
+        }
+    }
+    cwd
+}
 
-    for candidate in candidates.into_iter().flatten() {
-        if candidate.is_dir() {
-            return candidate;
+/// Locates `profiles/` by checking the workspace root, current directory, executable directory,
+/// and their parent ancestors (e.g. `target/debug/formix.exe` -> `../../profiles`).
+fn resolve_profiles_dir(workspace_root: &Path) -> PathBuf {
+    let mut bases = vec![workspace_root.to_path_buf()];
+    if let Ok(cwd) = std::env::current_dir() {
+        bases.push(cwd);
+    }
+    if let Ok(exe) = std::env::current_exe() {
+        if let Some(exe_dir) = exe.parent() {
+            bases.push(exe_dir.to_path_buf());
+        }
+    }
+
+    for base in bases {
+        let mut cur: Option<&Path> = Some(base.as_path());
+        for _ in 0..4 {
+            let Some(dir) = cur else {
+                break;
+            };
+            let candidate = dir.join("profiles");
+            if candidate.is_dir() {
+                return candidate;
+            }
+            cur = dir.parent();
         }
     }
 

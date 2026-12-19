@@ -111,7 +111,7 @@ pub fn render_editor_panel(
 
                     if ui
                         .small_button("+")
-                        .on_hover_text("New Untitled (Ctrl+N)")
+                        .on_hover_text("New File (Ctrl+N)")
                         .clicked()
                     {
                         action.new_untitled = true;
@@ -491,7 +491,7 @@ pub fn render_editor_panel(
                     .color(muted),
                 );
                 ui.add_space(12.0);
-                if ui.button("New Untitled File (Ctrl+N)").clicked() {
+                if ui.button("New File (Ctrl+N)").clicked() {
                     action.new_untitled = true;
                 }
             });

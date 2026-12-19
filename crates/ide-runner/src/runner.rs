@@ -219,28 +219,39 @@ async fn execute_single_command(
 ) -> StepOutcome {
     let start = Instant::now();
 
-    let mut cmd = Command::new(&resolved.program);
-    cmd.args(&resolved.args)
-        .current_dir(cwd)
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .kill_on_drop(true);
-
-    #[cfg(target_os = "windows")]
-    {
-        cmd.creation_flags(0x0800_0000);
-    }
-
-    let mut child = match cmd.spawn() {
+    let mut child = match spawn_command_process(&resolved.program, &resolved.args, cwd) {
         Ok(c) => c,
-        Err(err) => {
-            let msg = if err.kind() == std::io::ErrorKind::NotFound {
-                format!("'{}' not found in PATH ({label})", resolved.program)
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
+            if let Some(fallback) = fallback_compiler(&resolved.program) {
+                let _ = event_tx.send(RunnerEvent::OutputLine {
+                    stream: OutputStreamKind::System,
+                    line: format!(
+                        "'{}' PATH içinde bulunamadı; '{}' ile devam ediliyor...",
+                        resolved.program, fallback
+                    ),
+                });
+                (repaint_cb)();
+                match spawn_command_process(fallback, &resolved.args, cwd) {
+                    Ok(c) => c,
+                    Err(fb_err) => {
+                        return StepOutcome::SpawnFailed(format!(
+                            "'{}' ve '{}' PATH içinde bulunamadı ({label}): {fb_err}",
+                            resolved.program, fallback
+                        ));
+                    }
+                }
             } else {
-                format!("failed to start '{}': {err}", resolved.program)
-            };
-            return StepOutcome::SpawnFailed(msg);
+                return StepOutcome::SpawnFailed(format!(
+                    "'{}' not found in PATH ({label})",
+                    resolved.program
+                ));
+            }
+        }
+        Err(err) => {
+            return StepOutcome::SpawnFailed(format!(
+                "failed to start '{}': {err}",
+                resolved.program
+            ));
         }
     };
 
@@ -303,4 +314,35 @@ async fn execute_single_command(
     }
 
     outcome
+}
+
+fn spawn_command_process(
+    program: &str,
+    args: &[String],
+    cwd: &Path,
+) -> std::io::Result<tokio::process::Child> {
+    let mut cmd = Command::new(program);
+    cmd.args(args)
+        .current_dir(cwd)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .kill_on_drop(true);
+
+    #[cfg(target_os = "windows")]
+    {
+        cmd.creation_flags(0x0800_0000);
+    }
+
+    cmd.spawn()
+}
+
+fn fallback_compiler(program: &str) -> Option<&'static str> {
+    if program.eq_ignore_ascii_case("gcc") {
+        Some("clang")
+    } else if program.eq_ignore_ascii_case("g++") {
+        Some("clang++")
+    } else {
+        None
+    }
 }

@@ -70,9 +70,12 @@ pub fn render_left_panel(
             });
 
             ui.horizontal(|ui| {
+                // Leave generous room for TextEdit padding + spacing + "Open" button so the
+                // resizable left panel never grows horizontally frame-by-frame.
+                let input_w = (ui.available_width() - 72.0).max(60.0);
                 let response = ui.add(
                     egui::TextEdit::singleline(&mut state.workspace_input)
-                        .desired_width(ui.available_width() - 48.0)
+                        .desired_width(input_w)
                         .hint_text("Workspace folder path..."),
                 );
                 let submit = response.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
@@ -87,9 +90,10 @@ pub fn render_left_panel(
             if state.show_new_file_row {
                 ui.add_space(4.0);
                 ui.horizontal(|ui| {
+                    let input_w = (ui.available_width() - 80.0).max(60.0);
                     let resp = ui.add(
                         egui::TextEdit::singleline(&mut state.new_file_input)
-                            .desired_width(ui.available_width() - 56.0)
+                            .desired_width(input_w)
                             .hint_text("e.g. src/main.c"),
                     );
                     let enter = resp.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
@@ -159,7 +163,8 @@ fn render_tree_node(
 ) {
     if node.is_dir() {
         let id = ui.make_persistent_id(&node.path);
-        egui::CollapsingHeader::new(format!("📁 {}", node.name))
+        let accent = Color32::from_rgb(palette.accent[0], palette.accent[1], palette.accent[2]);
+        egui::CollapsingHeader::new(RichText::new(format!("{}/", node.name)).color(accent))
             .id_salt(id)
             .default_open(default_open)
             .show(ui, |ui| {
@@ -178,8 +183,7 @@ fn render_tree_node(
             });
     } else {
         let is_selected = active_file == Some(node.path.as_path());
-        let label = format!("📄 {}", node.name);
-        let response = ui.selectable_label(is_selected, label);
+        let response = ui.selectable_label(is_selected, &node.name);
         if response.clicked() {
             action.open_file = Some(node.path.clone());
         }

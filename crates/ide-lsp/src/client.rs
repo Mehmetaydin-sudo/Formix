@@ -391,16 +391,22 @@ async fn run_lsp_server_task(
                     .unwrap_or("workspace")
             }],
             "capabilities": {
+                "workspace": {
+                    "workspaceFolders": true,
+                    "configuration": true
+                },
                 "textDocument": {
                     "synchronization": {
+                        "dynamicRegistration": false,
                         "didSave": true,
                         "willSave": false,
                         "willSaveWaitUntil": false
                     },
                     "publishDiagnostics": {
-                        "relatedInformation": false
+                        "relatedInformation": true
                     },
                     "completion": {
+                        "dynamicRegistration": false,
                         "completionItem": {
                             "snippetSupport": false
                         }
@@ -430,8 +436,22 @@ async fn run_lsp_server_task(
                     break;
                 };
 
-                // Handle JSON-RPC response (`id` present, `method` absent).
-                if let Some(id_val) = msg.get("id").and_then(Value::as_i64) {
+                let msg_id = msg.get("id");
+                let msg_method = msg.get("method").and_then(Value::as_str);
+
+                // 1. Handle server-to-client requests (`id` AND `method` both present).
+                // Servers like `csharp-ls` and `clangd` expect replies to capability/config requests.
+                if let (Some(id_json), Some(method)) = (msg_id, msg_method) {
+                    let reply = build_server_request_reply(id_json, method, msg.get("params"));
+                    if write_message(&mut stdin, &reply).await.is_err() {
+                        emit_status(LspStatus::Stopped);
+                        break;
+                    }
+                    continue;
+                }
+
+                // 2. Handle JSON-RPC response (`id` present, `method` absent).
+                if let Some(id_val) = msg_id.and_then(Value::as_i64) {
                     if !initialized && id_val == init_id {
                         let initialized_notif = json!({
                             "jsonrpc": "2.0",
@@ -469,8 +489,8 @@ async fn run_lsp_server_task(
                     continue;
                 }
 
-                // Handle server notification (`method` present).
-                if let Some(method) = msg.get("method").and_then(Value::as_str) {
+                // 3. Handle server notification (`method` present, `id` absent).
+                if let Some(method) = msg_method {
                     if method == "textDocument/publishDiagnostics" {
                         if let Some((file, diagnostics)) = parse_publish_diagnostics(&msg) {
                             let _ = event_tx.send(LspEvent::Diagnostics { file, diagnostics });
@@ -714,5 +734,184 @@ pub fn normalize_diagnostic_key(path: &Path) -> String {
     #[cfg(not(target_os = "windows"))]
     {
         raw
+    }
+}
+
+/// Builds a JSON-RPC 2.0 response for server-to-client requests so servers such as
+/// `clangd` and `csharp-ls` never block waiting on capability or configuration replies.
+fn build_server_request_reply(id: &Value, method: &str, params: Option<&Value>) -> Value {
+    let result = match method {
+        "workspace/configuration" => {
+            let count = params
+                .and_then(|p| p.get("items"))
+                .and_then(Value::as_array)
+                .map_or(0, Vec::len);
+            Value::Array(vec![Value::Null; count])
+        }
+        _ => Value::Null,
+    };
+
+    json!({
+        "jsonrpc": "2.0",
+        "id": id,
+        "result": result
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn builds_replies_for_server_to_client_requests() {
+        let cfg_reply = build_server_request_reply(
+            &json!(7),
+            "workspace/configuration",
+            Some(&json!({ "items": [{ "section": "csharp" }, { "section": "dotnet" }] })),
+        );
+        assert_eq!(cfg_reply["id"], json!(7));
+        assert_eq!(cfg_reply["result"], json!([null, null]));
+
+        let cap_reply =
+            build_server_request_reply(&json!("req-1"), "client/registerCapability", None);
+        assert_eq!(cap_reply["id"], json!("req-1"));
+        assert_eq!(cap_reply["result"], Value::Null);
+    }
+
+    #[test]
+    fn live_clangd_reports_ready_and_diagnostics_when_installed() {
+        let clangd_ok = std::process::Command::new("clangd")
+            .arg("--version")
+            .output()
+            .is_ok_and(|o| o.status.success());
+        if !clangd_ok {
+            return;
+        }
+
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0);
+        let dir = std::env::temp_dir().join(format!("formix_live_clangd_{nanos}"));
+        let _ = std::fs::create_dir_all(&dir);
+        let file = dir.join("broken.c");
+        let code = "int main(void) {\n    return undeclared_symbol;\n}\n";
+        std::fs::write(&file, code).expect("write broken.c");
+
+        let profile = ide_core::LanguageProfile {
+            name: "C".to_string(),
+            extensions: vec![".c".to_string()],
+            treesitter_grammar: Some("c".to_string()),
+            lsp_command: "clangd".to_string(),
+            lsp_args: vec![],
+            build_command: ide_core::CommandSpec::Shell("gcc {file}".to_string()),
+            run_command: ide_core::CommandSpec::Shell("{output}".to_string()),
+            supports_designer: false,
+            codegen_target: "none".to_string(),
+        };
+
+        let rt = Arc::new(
+            tokio::runtime::Builder::new_multi_thread()
+                .enable_all()
+                .build()
+                .expect("tokio rt"),
+        );
+        let (tx, rx) = crossbeam_channel::unbounded();
+        let mut mgr = LspManager::new(rt, dir.clone(), tx, Arc::new(|| {}));
+        mgr.did_open(&profile, file.clone(), code.to_string(), 1);
+
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        let mut saw_ready = false;
+        let mut saw_diag = false;
+
+        while std::time::Instant::now() < deadline && !(saw_ready && saw_diag) {
+            if let Ok(ev) = rx.recv_timeout(std::time::Duration::from_millis(200)) {
+                match ev {
+                    LspEvent::StatusChanged {
+                        status: LspStatus::Ready(_),
+                        ..
+                    } => saw_ready = true,
+                    LspEvent::Diagnostics { diagnostics, .. } if !diagnostics.is_empty() => {
+                        saw_diag = true;
+                    }
+                    _ => {}
+                }
+            }
+        }
+
+        mgr.shutdown_all();
+        let _ = std::fs::remove_dir_all(&dir);
+
+        assert!(saw_ready, "expected clangd to reach LspStatus::Ready");
+        assert!(
+            saw_diag,
+            "expected clangd to publish diagnostics for undeclared_symbol"
+        );
+    }
+
+    #[test]
+    fn live_csharp_ls_completes_initialize_handshake_when_installed() {
+        let cs_ok = std::process::Command::new("csharp-ls")
+            .arg("--version")
+            .output()
+            .is_ok_and(|o| o.status.success());
+        if !cs_ok {
+            return;
+        }
+
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0);
+        let dir = std::env::temp_dir().join(format!("formix_live_csharpls_{nanos}"));
+        let _ = std::fs::create_dir_all(&dir);
+        let file = dir.join("Program.cs");
+        let code =
+            "using System;\nclass Program { static void Main() { Console.WriteLine(\"hi\"); } }\n";
+        std::fs::write(&file, code).expect("write Program.cs");
+
+        let profile = ide_core::LanguageProfile {
+            name: "C#".to_string(),
+            extensions: vec![".cs".to_string()],
+            treesitter_grammar: Some("csharp".to_string()),
+            lsp_command: "csharp-ls".to_string(),
+            lsp_args: vec![],
+            build_command: ide_core::CommandSpec::Shell("dotnet build".to_string()),
+            run_command: ide_core::CommandSpec::Shell("dotnet run".to_string()),
+            supports_designer: true,
+            codegen_target: "csharp-avalonia".to_string(),
+        };
+
+        let rt = Arc::new(
+            tokio::runtime::Builder::new_multi_thread()
+                .enable_all()
+                .build()
+                .expect("tokio rt"),
+        );
+        let (tx, rx) = crossbeam_channel::unbounded();
+        let mut mgr = LspManager::new(rt, dir.clone(), tx, Arc::new(|| {}));
+        mgr.did_open(&profile, file, code.to_string(), 1);
+
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(12);
+        let mut saw_ready = false;
+
+        while std::time::Instant::now() < deadline && !saw_ready {
+            if let Ok(ev) = rx.recv_timeout(std::time::Duration::from_millis(200)) {
+                if matches!(
+                    ev,
+                    LspEvent::StatusChanged {
+                        status: LspStatus::Ready(_),
+                        ..
+                    }
+                ) {
+                    saw_ready = true;
+                }
+            }
+        }
+
+        mgr.shutdown_all();
+        let _ = std::fs::remove_dir_all(&dir);
+
+        assert!(saw_ready, "expected csharp-ls to reach LspStatus::Ready");
     }
 }
