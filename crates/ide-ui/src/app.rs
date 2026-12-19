@@ -12,6 +12,7 @@ use crate::panels::terminal::{
 };
 use crate::panels::toast::ToastManager;
 use crate::panels::welcome::render_welcome_view;
+use crate::updater::{UpdateCommand, UpdateEvent, UpdateUiState, UpdateWorker};
 use crate::worker::{
     is_uidesign_file, BackgroundWorker, GitCommand, GitEvent, GitWorker, HighlightWorker,
     WorkerCommand, WorkerEvent,
@@ -20,7 +21,7 @@ use crossbeam_channel::{unbounded, Receiver};
 use ide_codegen::{sanitize_project_name, ProjectTemplateKind};
 use ide_core::{
     AppSettings, AppState, Notification, NotificationLevel, ProfileRegistry, ThemeMode,
-    ThemePalette,
+    ThemePalette, CURRENT_VERSION,
 };
 use ide_dap::{
     DapClient, DapCommand, DapEvent, DapLaunchConfig, DapStatus, StackFrameInfo, VariableInfo,
@@ -56,6 +57,9 @@ pub struct FormixApp {
     worker: BackgroundWorker,
     git_worker: GitWorker,
     git_state: GitPanelState,
+    update_worker: UpdateWorker,
+    update_state: UpdateUiState,
+    pending_restart_for_update: bool,
     highlighter: HighlightWorker,
     lsp_manager: LspManager,
     lsp_rx: Receiver<LspEvent>,
@@ -166,6 +170,9 @@ impl FormixApp {
             repo_dir: workspace_root.clone(),
         });
 
+        let update_worker = UpdateWorker::new(Arc::clone(&runtime), cc.egui_ctx.clone());
+        update_worker.dispatch(UpdateCommand::Check { silent: true });
+
         let highlighter = HighlightWorker::new(&runtime, cc.egui_ctx.clone());
 
         let repaint_for_lsp = cc.egui_ctx.clone();
@@ -231,6 +238,9 @@ impl FormixApp {
             worker,
             git_worker,
             git_state: GitPanelState::default(),
+            update_worker,
+            update_state: UpdateUiState::Idle,
+            pending_restart_for_update: false,
             highlighter,
             lsp_manager,
             lsp_rx,
@@ -768,7 +778,49 @@ impl FormixApp {
             }
         }
 
-        // 9. Debounced auto-save for modified tabs when enabled in settings.
+        // 9. Background self-updater events.
+        while let Ok(ev) = self.update_worker.receiver().try_recv() {
+            match ev {
+                UpdateEvent::UpToDate { silent } => {
+                    self.update_state = UpdateUiState::Idle;
+                    if !silent {
+                        let msg = format!("Formix güncel (v{CURRENT_VERSION}).");
+                        self.toasts.info(msg.clone());
+                        self.last_notification = Some(Notification::info(msg));
+                    }
+                }
+                UpdateEvent::UpdateAvailable { info, silent } => {
+                    let msg = format!(
+                        "Yeni sürüm hazır: {}! Sağ üstteki 'Güncelle' butonuna tıklayın.",
+                        info.tag_name
+                    );
+                    self.update_state = UpdateUiState::Available(info);
+                    if !silent {
+                        self.toasts.success(msg.clone());
+                    } else {
+                        self.toasts.info(msg.clone());
+                    }
+                    self.last_notification = Some(Notification::info(msg));
+                }
+                UpdateEvent::Progress(step) => {
+                    self.update_state = UpdateUiState::Installing(step);
+                }
+                UpdateEvent::ReadyToRestart(msg) => {
+                    self.toasts.success(msg.clone());
+                    self.last_notification = Some(Notification::info(msg));
+                    self.pending_restart_for_update = true;
+                }
+                UpdateEvent::Error { message, silent } => {
+                    self.update_state = UpdateUiState::Idle;
+                    if !silent {
+                        self.toasts.error(message.clone());
+                        self.last_notification = Some(Notification::error(message));
+                    }
+                }
+            }
+        }
+
+        // 10. Debounced auto-save for modified tabs when enabled in settings.
         if self.settings.auto_save && !self.pending_auto_saves.is_empty() {
             let now = Instant::now();
             let ready: Vec<PathBuf> = self
@@ -1779,6 +1831,11 @@ impl FormixApp {
                     repo_dir: self.workspace_root.clone(),
                 });
             }
+            CommandId::CheckUpdates => {
+                self.update_state = UpdateUiState::Checking;
+                self.update_worker
+                    .dispatch(UpdateCommand::Check { silent: false });
+            }
             CommandId::RefreshWorkspace => {
                 self.worker.dispatch(WorkerCommand::ScanWorkspace {
                     root: self.workspace_root.clone(),
@@ -2053,6 +2110,11 @@ impl eframe::App for FormixApp {
 
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         self.drain_background_events();
+        if self.pending_restart_for_update {
+            self.pending_restart_for_update = false;
+            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+            return;
+        }
         self.handle_shortcuts(ctx);
 
         let palette = ThemePalette::for_mode(self.settings.theme);
@@ -2225,6 +2287,69 @@ impl eframe::App for FormixApp {
                 {
                     self.stop_running_process();
                 }
+
+                // Top-right one-click Update button
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    let ok_col = egui::Color32::from_rgb(
+                        palette.success_color[0],
+                        palette.success_color[1],
+                        palette.success_color[2],
+                    );
+                    let muted = egui::Color32::from_rgb(
+                        palette.text_muted[0],
+                        palette.text_muted[1],
+                        palette.text_muted[2],
+                    );
+                    match self.update_state.clone() {
+                        UpdateUiState::Idle => {
+                            if ui
+                                .small_button(format!("Güncelle (v{CURRENT_VERSION})"))
+                                .on_hover_text("GitHub Releases üzerinden yeni sürüm kontrol et")
+                                .clicked()
+                            {
+                                self.update_state = UpdateUiState::Checking;
+                                self.update_worker
+                                    .dispatch(UpdateCommand::Check { silent: false });
+                            }
+                        }
+                        UpdateUiState::Checking => {
+                            ui.add_enabled(
+                                false,
+                                egui::Button::new(
+                                    egui::RichText::new("Kontrol ediliyor...").color(muted),
+                                )
+                                .small(),
+                            );
+                        }
+                        UpdateUiState::Available(info) => {
+                            let label = egui::RichText::new(format!(
+                                "Güncelle: {}",
+                                info.tag_name
+                            ))
+                            .strong()
+                            .color(ok_col);
+                            if ui
+                                .add(egui::Button::new(label).small())
+                                .on_hover_text(
+                                    "Tek tıkla yeni sürümü indir, SHA-256 doğrula ve yeniden başlat",
+                                )
+                                .clicked()
+                            {
+                                self.update_state = UpdateUiState::Installing(format!(
+                                    "{} hazırlanıyor...",
+                                    info.tag_name
+                                ));
+                                self.update_worker.dispatch(UpdateCommand::Install(info));
+                            }
+                        }
+                        UpdateUiState::Installing(step) => {
+                            ui.add_enabled(
+                                false,
+                                egui::Button::new(egui::RichText::new(step).color(ok_col)).small(),
+                            );
+                        }
+                    }
+                });
             });
         });
 

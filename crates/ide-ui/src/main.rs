@@ -2,6 +2,7 @@
 
 mod app;
 mod panels;
+mod updater;
 mod worker;
 
 use anyhow::{Context, Result};

@@ -24,6 +24,7 @@ pub enum CommandId {
     ToggleTheme,
     OpenSettings,
     ShowGit,
+    CheckUpdates,
     RefreshWorkspace,
 }
 
@@ -127,6 +128,11 @@ pub const ALL_COMMANDS: &[PaletteCommand] = &[
     PaletteCommand {
         id: CommandId::ShowGit,
         label: "Git (Kaynak Kontrolü) Panelini Aç",
+        shortcut: "",
+    },
+    PaletteCommand {
+        id: CommandId::CheckUpdates,
+        label: "Güncellemeleri Kontrol Et (Check for Updates)",
         shortcut: "",
     },
     PaletteCommand {

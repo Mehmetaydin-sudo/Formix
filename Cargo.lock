@@ -1523,6 +1523,7 @@ name = "ide-core"
 version = "1.0.0-rc.1"
 dependencies = [
  "serde",
+ "serde_json",
  "thiserror 2.0.21",
  "toml",
  "tracing",

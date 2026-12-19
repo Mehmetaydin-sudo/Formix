@@ -3,6 +3,7 @@ pub mod events;
 pub mod profile;
 pub mod settings;
 pub mod state;
+pub mod updater;
 
 pub use error::CoreError;
 pub use events::{AppEvent, Notification, NotificationLevel};
@@ -11,3 +12,7 @@ pub use profile::{
 };
 pub use settings::{AppSettings, IdeSettings, SyntaxPalette, ThemeMode, ThemePalette};
 pub use state::{AppState, LayoutState, MAX_RECENT_WORKSPACES};
+pub use updater::{
+    extract_sha256_for_asset, is_newer_version, parse_latest_release_for_asset,
+    platform_asset_name, ReleaseInfo, CURRENT_VERSION, RELEASES_API_URL,
+};
