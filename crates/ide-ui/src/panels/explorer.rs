@@ -427,50 +427,79 @@ pub fn render_left_panel(
                         );
                         let header_id = ui.make_persistent_id(("toolbox_cat", category));
                         egui::CollapsingHeader::new(
-                            RichText::new(cat_title).strong().small().color(muted),
+                            RichText::new(cat_title).strong().color(muted),
                         )
                         .id_salt(header_id)
                         .default_open(true)
                         .show(ui, |ui| {
                             ui.add_enabled_ui(has_open_form, |ui| {
+                                let card_bg = Color32::from_rgba_unmultiplied(
+                                    palette.panel_background[0],
+                                    palette.panel_background[1],
+                                    palette.panel_background[2],
+                                    180,
+                                );
+                                let border_col = Color32::from_rgba_unmultiplied(
+                                    palette.text_muted[0],
+                                    palette.text_muted[1],
+                                    palette.text_muted[2],
+                                    55,
+                                );
                                 for kind in matching {
-                                    ui.horizontal(|ui| {
-                                        let label = format!("[{}]", kind.display_name());
-                                        let btn =
-                                            egui::Button::new(RichText::new(label).color(accent))
+                                    let desc = widget_description(kind, lang);
+                                    egui::Frame::NONE
+                                        .fill(card_bg)
+                                        .stroke(egui::Stroke::new(1.0_f32, border_col))
+                                        .corner_radius(egui::CornerRadius::same(4))
+                                        .inner_margin(egui::Margin::symmetric(8, 5))
+                                        .show(ui, |ui| {
+                                            ui.set_width((ui.available_width() - 4.0).max(120.0));
+                                            ui.horizontal(|ui| {
+                                                let btn = egui::Button::new(
+                                                    RichText::new(kind.display_name())
+                                                        .strong()
+                                                        .color(accent),
+                                                )
                                                 .sense(Sense::click_and_drag());
-                                        let desc = widget_description(kind, lang);
-                                        let resp = ui.add(btn).on_hover_text(desc);
+                                                let resp = ui.add(btn).on_hover_text(desc);
 
-                                        if has_open_form {
-                                            if resp.drag_started() {
-                                                action.start_toolbox_drag = Some(kind);
-                                            } else if resp.double_clicked() {
-                                                action.quick_add_widget = Some(kind);
-                                            }
-                                        }
-
-                                        ui.label(RichText::new(desc).small().color(muted));
-
-                                        ui.with_layout(
-                                            egui::Layout::right_to_left(egui::Align::Center),
-                                            |ui| {
-                                                if ui
-                                                    .small_button("+")
-                                                    .on_hover_text(format!(
-                                                        "{} {}",
-                                                        lang.t("Add", "Ekle:"),
-                                                        kind.display_name()
-                                                    ))
-                                                    .clicked()
-                                                    && has_open_form
-                                                {
-                                                    action.quick_add_widget = Some(kind);
+                                                if has_open_form {
+                                                    if resp.drag_started() {
+                                                        action.start_toolbox_drag = Some(kind);
+                                                    } else if resp.double_clicked() {
+                                                        action.quick_add_widget = Some(kind);
+                                                    }
                                                 }
-                                            },
-                                        );
-                                    });
-                                    ui.add_space(2.0);
+
+                                                ui.with_layout(
+                                                    egui::Layout::right_to_left(
+                                                        egui::Align::Center,
+                                                    ),
+                                                    |ui| {
+                                                        if ui
+                                                            .small_button(" + ")
+                                                            .on_hover_text(format!(
+                                                                "{} {}",
+                                                                lang.t("Add", "Ekle:"),
+                                                                kind.display_name()
+                                                            ))
+                                                            .clicked()
+                                                            && has_open_form
+                                                        {
+                                                            action.quick_add_widget = Some(kind);
+                                                        }
+                                                    },
+                                                );
+                                            });
+                                            ui.add_space(2.0);
+                                            ui.add(
+                                                egui::Label::new(
+                                                    RichText::new(desc).small().color(muted),
+                                                )
+                                                .wrap(),
+                                            );
+                                        });
+                                    ui.add_space(4.0);
                                 }
                             });
                         });

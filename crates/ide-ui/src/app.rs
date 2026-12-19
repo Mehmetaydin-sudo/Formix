@@ -130,6 +130,7 @@ impl FormixApp {
         settings.show_right_inspector = app_state.layout.show_right_panel;
         let _ = app_state.save();
 
+        configure_fonts(&cc.egui_ctx);
         apply_theme(&cc.egui_ctx, settings.theme);
         cc.egui_ctx.set_zoom_factor(settings.ui_scale);
 
@@ -2752,8 +2753,8 @@ impl eframe::App for FormixApp {
         let max_side_w = (ctx.screen_rect().width() * 0.35).max(240.0);
         let left_resp = egui::SidePanel::left("formix_left_panel")
             .resizable(true)
-            .default_width(self.app_state.layout.left_panel_width)
-            .min_width(180.0)
+            .default_width(self.app_state.layout.left_panel_width.max(260.0))
+            .min_width(220.0)
             .max_width(max_side_w)
             .show(ctx, |ui| {
                 render_left_panel(
@@ -2856,8 +2857,8 @@ impl eframe::App for FormixApp {
         if self.settings.show_right_inspector {
             let right_resp = egui::SidePanel::right("formix_right_inspector")
                 .resizable(true)
-                .default_width(self.app_state.layout.right_panel_width)
-                .min_width(210.0)
+                .default_width(self.app_state.layout.right_panel_width.max(270.0))
+                .min_width(235.0)
                 .max_width(max_side_w)
                 .show(ctx, |ui| {
                     render_inspector_panel(
@@ -3123,15 +3124,110 @@ fn template_display_and_desc(
     }
 }
 
+fn configure_fonts(ctx: &egui::Context) {
+    let mut fonts = egui::FontDefinitions::default();
+
+    #[cfg(target_os = "windows")]
+    let ui_candidates = [
+        r"C:\Windows\Fonts\segoeui.ttf",
+        r"C:\Windows\Fonts\arial.ttf",
+        r"C:\Windows\Fonts\tahoma.ttf",
+    ];
+    #[cfg(target_os = "macos")]
+    let ui_candidates = [
+        "/System/Library/Fonts/SFNS.ttf",
+        "/System/Library/Fonts/Supplemental/Arial.ttf",
+    ];
+    #[cfg(not(any(target_os = "windows", target_os = "macos")))]
+    let ui_candidates = [
+        "/usr/share/fonts/truetype/inter/Inter-Regular.ttf",
+        "/usr/share/fonts/noto/NotoSans-Regular.ttf",
+        "/usr/share/fonts/truetype/noto/NotoSans-Regular.ttf",
+        "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+        "/usr/share/fonts/TTF/DejaVuSans.ttf",
+        "/usr/share/fonts/truetype/liberation/LiberationSans-Regular.ttf",
+        "/usr/share/fonts/truetype/ubuntu/Ubuntu-R.ttf",
+    ];
+
+    #[cfg(target_os = "windows")]
+    let mono_candidates = [
+        r"C:\Windows\Fonts\CascadiaMono.ttf",
+        r"C:\Windows\Fonts\consola.ttf",
+        r"C:\Windows\Fonts\lucon.ttf",
+    ];
+    #[cfg(target_os = "macos")]
+    let mono_candidates = [
+        "/System/Library/Fonts/Menlo.ttc",
+        "/System/Library/Fonts/SFNSMono.ttf",
+    ];
+    #[cfg(not(any(target_os = "windows", target_os = "macos")))]
+    let mono_candidates = [
+        "/usr/share/fonts/TTF/JetBrainsMono-Regular.ttf",
+        "/usr/share/fonts/truetype/jetbrains-mono/JetBrainsMono-Regular.ttf",
+        "/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf",
+        "/usr/share/fonts/TTF/DejaVuSansMono.ttf",
+        "/usr/share/fonts/truetype/liberation/LiberationMono-Regular.ttf",
+    ];
+
+    if let Some(bytes) = load_first_existing_font(&ui_candidates) {
+        fonts.font_data.insert(
+            "system_ui".to_owned(),
+            Arc::new(egui::FontData::from_owned(bytes)),
+        );
+        fonts
+            .families
+            .entry(egui::FontFamily::Proportional)
+            .or_default()
+            .insert(0, "system_ui".to_owned());
+    }
+
+    if let Some(bytes) = load_first_existing_font(&mono_candidates) {
+        fonts.font_data.insert(
+            "system_mono".to_owned(),
+            Arc::new(egui::FontData::from_owned(bytes)),
+        );
+        fonts
+            .families
+            .entry(egui::FontFamily::Monospace)
+            .or_default()
+            .insert(0, "system_mono".to_owned());
+    }
+
+    ctx.set_fonts(fonts);
+}
+
+fn load_first_existing_font(paths: &[&str]) -> Option<Vec<u8>> {
+    for path in paths {
+        if let Ok(bytes) = std::fs::read(path) {
+            if !bytes.is_empty() {
+                return Some(bytes);
+            }
+        }
+    }
+    None
+}
+
 fn apply_theme(ctx: &egui::Context, mode: ThemeMode) {
     match mode {
         ThemeMode::Dark => {
             ctx.set_theme(egui::ThemePreference::Dark);
-            ctx.set_visuals(egui::Visuals::dark());
+            let mut visuals = egui::Visuals::dark();
+            visuals.override_text_color = Some(egui::Color32::from_rgb(232, 236, 244));
+            visuals.panel_fill = egui::Color32::from_rgb(26, 29, 36);
+            visuals.window_fill = egui::Color32::from_rgb(30, 34, 42);
+            visuals.extreme_bg_color = egui::Color32::from_rgb(17, 19, 25);
+            visuals.widgets.noninteractive.fg_stroke.color =
+                egui::Color32::from_rgb(220, 226, 236);
+            visuals.widgets.inactive.fg_stroke.color = egui::Color32::from_rgb(228, 232, 240);
+            ctx.set_visuals(visuals);
         }
         ThemeMode::Light => {
             ctx.set_theme(egui::ThemePreference::Light);
-            ctx.set_visuals(egui::Visuals::light());
+            let mut visuals = egui::Visuals::light();
+            visuals.override_text_color = Some(egui::Color32::from_rgb(26, 30, 38));
+            visuals.widgets.noninteractive.fg_stroke.color = egui::Color32::from_rgb(36, 42, 52);
+            visuals.widgets.inactive.fg_stroke.color = egui::Color32::from_rgb(28, 32, 42);
+            ctx.set_visuals(visuals);
         }
         ThemeMode::HighContrast => {
             ctx.set_theme(egui::ThemePreference::Dark);
@@ -3144,4 +3240,29 @@ fn apply_theme(ctx: &egui::Context, mode: ThemeMode) {
             ctx.set_visuals(visuals);
         }
     }
+
+    ctx.style_mut(|style| {
+        style.text_styles.insert(
+            egui::TextStyle::Small,
+            egui::FontId::new(12.0, egui::FontFamily::Proportional),
+        );
+        style.text_styles.insert(
+            egui::TextStyle::Body,
+            egui::FontId::new(14.0, egui::FontFamily::Proportional),
+        );
+        style.text_styles.insert(
+            egui::TextStyle::Button,
+            egui::FontId::new(13.5, egui::FontFamily::Proportional),
+        );
+        style.text_styles.insert(
+            egui::TextStyle::Monospace,
+            egui::FontId::new(13.5, egui::FontFamily::Monospace),
+        );
+        style.text_styles.insert(
+            egui::TextStyle::Heading,
+            egui::FontId::new(19.0, egui::FontFamily::Proportional),
+        );
+        style.spacing.item_spacing = egui::vec2(8.0, 5.0);
+        style.spacing.button_padding = egui::vec2(7.0, 3.0);
+    });
 }

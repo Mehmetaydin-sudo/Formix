@@ -715,7 +715,7 @@ fn render_interactive_canvas(
             );
             let badge_pos = Pos2::new(sel_screen.min.x, sel_screen.max.y + 8.0);
             let galley =
-                painter.layout_no_wrap(badge_text, FontId::monospace(11.0), Color32::WHITE);
+                painter.layout_no_wrap(badge_text, FontId::monospace(12.0), Color32::WHITE);
             let badge_bg = Rect::from_min_size(badge_pos, galley.size() + Vec2::new(10.0, 4.0));
             painter.rect_filled(
                 badge_bg,
@@ -1055,7 +1055,7 @@ fn paint_widget_recursive(
                     Pos2::new(rect.min.x + 6.0 * zoom, rect.min.y + 4.0 * zoom),
                     Align2::LEFT_TOP,
                     &node.text,
-                    FontId::proportional((11.0 * zoom).clamp(8.0, 18.0)),
+                    FontId::proportional((12.0 * zoom).clamp(9.0, 18.0)),
                     muted,
                 );
             }
@@ -1083,10 +1083,10 @@ fn paint_widget_recursive(
                 Orientation::Horizontal => "StackPanel (H)",
             };
             painter.text(
-                Pos2::new(rect.min.x + 5.0 * zoom, rect.min.y + 2.0 * zoom),
+                Pos2::new(rect.min.x + 5.0 * zoom, rect.min.y + 3.0 * zoom),
                 Align2::LEFT_TOP,
                 dir_tag,
-                FontId::proportional((10.0 * zoom).clamp(7.0, 14.0)),
+                FontId::proportional((11.5 * zoom).clamp(8.5, 16.0)),
                 muted,
             );
         }
@@ -1983,7 +1983,7 @@ fn paint_widget_recursive(
             Pos2::new(rect.min.x, rect.min.y - 3.0),
             Align2::LEFT_BOTTOM,
             &node.id,
-            FontId::monospace(10.0),
+            FontId::monospace(11.5),
             accent,
         );
     }

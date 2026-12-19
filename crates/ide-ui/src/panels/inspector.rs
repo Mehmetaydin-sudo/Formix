@@ -92,11 +92,11 @@ fn render_designer_properties(
     };
 
     // --- 1. Identity ---
-    ui.label(RichText::new(lang.t("Identity", "Kimlik")).strong().small());
+    ui.label(RichText::new(lang.t("Identity", "Kimlik")).strong());
     ui.add_space(4.0);
     egui::Grid::new("widget_identity_grid")
         .num_columns(2)
-        .spacing([10.0, 4.0])
+        .spacing([12.0, 6.0])
         .show(ui, |ui| {
             ui.label(RichText::new(lang.t("Type", "Tür")).small().color(muted));
             ui.label(RichText::new(kind.display_name()).small().color(accent));
@@ -135,15 +135,11 @@ fn render_designer_properties(
     if is_root {
         ui.add_space(8.0);
         ui.separator();
-        ui.label(
-            RichText::new(lang.t("Form Settings", "Form Ayarları"))
-                .strong()
-                .small(),
-        );
+        ui.label(RichText::new(lang.t("Form Settings", "Form Ayarları")).strong());
         ui.add_space(4.0);
         egui::Grid::new("form_settings_grid")
             .num_columns(2)
-            .spacing([10.0, 4.0])
+            .spacing([12.0, 6.0])
             .show(ui, |ui| {
                 ui.label(
                     RichText::new(lang.t("Form Name", "Form Adı"))
@@ -181,7 +177,7 @@ fn render_designer_properties(
     // --- 3. Layout (X, Y, Width, Height + Alignment) ---
     ui.add_space(8.0);
     ui.separator();
-    ui.label(RichText::new(lang.t("Layout", "Yerleşim")).strong().small());
+    ui.label(RichText::new(lang.t("Layout", "Yerleşim")).strong());
     ui.add_space(4.0);
 
     let (min_w, min_h) = kind.min_size();
@@ -189,7 +185,7 @@ fn render_designer_properties(
     if let Some(widget) = doc.find_widget_mut(&sel_id) {
         egui::Grid::new("widget_layout_grid")
             .num_columns(2)
-            .spacing([10.0, 4.0])
+            .spacing([12.0, 6.0])
             .show(ui, |ui| {
                 if !is_root {
                     ui.label(RichText::new("X").small().color(muted));
@@ -279,18 +275,14 @@ fn render_designer_properties(
     // --- 4. Content & Appearance ---
     ui.add_space(8.0);
     ui.separator();
-    ui.label(
-        RichText::new(lang.t("Appearance & Content", "Görünüm ve İçerik"))
-            .strong()
-            .small(),
-    );
+    ui.label(RichText::new(lang.t("Appearance & Content", "Görünüm ve İçerik")).strong());
     ui.add_space(4.0);
 
     let mut content_changed = false;
     if let Some(widget) = doc.find_widget_mut(&sel_id) {
         egui::Grid::new("widget_appearance_grid")
             .num_columns(2)
-            .spacing([10.0, 4.0])
+            .spacing([12.0, 6.0])
             .show(ui, |ui| {
                 ui.label(RichText::new(lang.t("Text", "Metin")).small().color(muted));
                 if ui
@@ -675,7 +667,7 @@ fn render_designer_properties(
     // --- 5. Events (`events` BTreeMap) ---
     ui.add_space(8.0);
     ui.separator();
-    ui.label(RichText::new(lang.t("Events", "Olaylar")).strong().small());
+    ui.label(RichText::new(lang.t("Events", "Olaylar")).strong());
     ui.add_space(4.0);
 
     let mut events_changed = false;
