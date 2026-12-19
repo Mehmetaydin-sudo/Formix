@@ -1,6 +1,6 @@
 # Maintainer: MehmetAydın <161177418+Mehmetaydin-sudo@users.noreply.github.com>
 pkgname=formix
-pkgver=0.3.0
+pkgver=0.4.0
 pkgrel=1
 pkgdesc="Universal, modular Rust IDE with a drag-and-drop visual form designer, LSP/DAP, built-in Git, and JSON UI IR"
 arch=('x86_64')
@@ -19,24 +19,24 @@ optdepends=(
     'pyside6: Qt6 bindings for generated Python PySide6 desktop applications'
     'pyright: Python language server (pyright-langserver) for LSP diagnostics and completion'
 )
-source=("${pkgname}-${pkgver}.tar.gz::${url}/archive/refs/tags/v${pkgver}-alpha.tar.gz")
+source=("${pkgname}-${pkgver}.tar.gz::${url}/archive/refs/tags/v${pkgver}-beta.tar.gz")
 sha256sums=('SKIP')
 
 prepare() {
-    cd "Formix-${pkgver}-alpha"
+    cd "Formix-${pkgver}-beta"
     export RUSTUP_TOOLCHAIN=stable
     cargo fetch --locked --target "$(rustc -vV | sed -n 's/host: //p')"
 }
 
 build() {
-    cd "Formix-${pkgver}-alpha"
+    cd "Formix-${pkgver}-beta"
     export RUSTUP_TOOLCHAIN=stable
     export CARGO_TARGET_DIR=target
     cargo build --release --locked --frozen
 }
 
 package() {
-    cd "Formix-${pkgver}-alpha"
+    cd "Formix-${pkgver}-beta"
 
     install -Dm755 "target/release/formix" "${pkgdir}/usr/bin/formix"
 

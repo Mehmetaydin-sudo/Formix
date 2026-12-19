@@ -30,6 +30,7 @@ pub struct ExplorerAction {
 pub struct ExplorerPanelState {
     pub active_tab: LeftPanelTab,
     pub workspace_input: String,
+    pub workspace_focus: bool,
     pub new_file_input: String,
     pub show_new_file_row: bool,
     pub search_query: String,
@@ -46,6 +47,7 @@ impl ExplorerPanelState {
         Self {
             active_tab: LeftPanelTab::Explorer,
             workspace_input: workspace_root.display().to_string(),
+            workspace_focus: false,
             new_file_input: String::new(),
             show_new_file_row: false,
             search_query: String::new(),
@@ -207,6 +209,10 @@ pub fn render_left_panel(
                         .desired_width(input_w)
                         .hint_text("Workspace folder path..."),
                 );
+                if state.workspace_focus {
+                    response.request_focus();
+                    state.workspace_focus = false;
+                }
                 let submit = response.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
                 if ui.small_button("Open").clicked() || submit {
                     let trimmed = state.workspace_input.trim();

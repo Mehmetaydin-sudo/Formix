@@ -1,3 +1,4 @@
+use crate::panels::split::PaneId;
 use egui::text::{CCursor, CCursorRange, LayoutJob};
 use egui::{Color32, FontId, Pos2, RichText, ScrollArea, Stroke, TextFormat, Ui};
 use ide_core::{ProfileRegistry, SyntaxPalette, ThemePalette};
@@ -6,7 +7,7 @@ use ide_lsp::{
     char_index_to_utf8_offset, lsp_to_utf8_offset, utf8_offset_to_char_index, CompletionItem,
     Diagnostic, DiagnosticSeverity, LspPosition,
 };
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -49,9 +50,16 @@ impl CompletionPopupState {
 
 #[derive(Debug, Default)]
 pub struct EditorAction {
+    pub focus_pane: bool,
     pub save_active: bool,
     pub new_untitled: bool,
     pub close_tab: Option<TabId>,
+    pub close_others: Option<TabId>,
+    pub close_all: bool,
+    pub split_right: Option<TabId>,
+    pub toggle_split: bool,
+    pub close_secondary: bool,
+    pub copied_path: Option<String>,
     pub select_tab: Option<TabId>,
     pub undo: bool,
     pub redo: bool,
@@ -63,6 +71,12 @@ pub struct EditorAction {
 #[allow(clippy::too_many_arguments)]
 pub fn render_editor_panel(
     ui: &mut Ui,
+    pane_id: PaneId,
+    pane_tab_ids: &[TabId],
+    pane_active_id: Option<TabId>,
+    is_focused: bool,
+    split_open: bool,
+    workspace_root: &Path,
     tabs: &mut TabManager,
     profiles: &ProfileRegistry,
     active_diagnostics: &[Diagnostic],
@@ -81,18 +95,40 @@ pub fn render_editor_panel(
     let accent = color32(palette.accent);
     let dirty_color = color32(palette.dirty_indicator);
 
+    // Focus indicator bar at the top of each pane when split view is active.
+    if split_open {
+        let bar_h = if is_focused { 2.5 } else { 1.0 };
+        let bar_col = if is_focused {
+            accent
+        } else {
+            muted.linear_multiply(0.35)
+        };
+        let (bar_rect, _) = ui.allocate_exact_size(
+            egui::vec2(ui.available_width(), bar_h),
+            egui::Sense::hover(),
+        );
+        ui.painter().rect_filled(bar_rect, 0.0, bar_col);
+    }
+
     // Top tab strip + toolbar
     ui.horizontal(|ui| {
+        let right_reserve = if pane_id == PaneId::Primary {
+            330.0
+        } else {
+            220.0
+        };
         ScrollArea::horizontal()
-            .id_salt("editor_tab_strip")
-            .max_width((ui.available_width() - 280.0).max(160.0))
+            .id_salt(("editor_tab_strip", pane_id))
+            .max_width((ui.available_width() - right_reserve).max(120.0))
             .show(ui, |ui| {
                 ui.horizontal(|ui| {
-                    let active_id = tabs.active_id();
-                    for tab in tabs.tabs() {
-                        let is_active = Some(tab.id) == active_id;
+                    for &tid in pane_tab_ids {
+                        let Some(tab) = tabs.tabs().iter().find(|t| t.id == tid) else {
+                            continue;
+                        };
+                        let is_active = Some(tab.id) == pane_active_id;
                         let title = if tab.is_dirty() {
-                            format!("{} *", tab.title)
+                            format!("• {}", tab.title)
                         } else {
                             tab.title.clone()
                         };
@@ -103,11 +139,49 @@ pub fn render_editor_panel(
                             RichText::new(title)
                         };
 
-                        if ui.selectable_label(is_active, text).clicked() {
+                        let tab_path_opt = tab.path.clone();
+                        let resp = ui.selectable_label(is_active, text);
+                        if resp.clicked() {
+                            action.focus_pane = true;
                             action.select_tab = Some(tab.id);
                             completion_popup.close();
                         }
-                        if ui.small_button("×").on_hover_text("Close tab").clicked() {
+                        if resp.middle_clicked() {
+                            action.close_tab = Some(tab.id);
+                            completion_popup.close();
+                        }
+                        resp.context_menu(|ui| {
+                            if ui.button("Kapat (Ctrl+W)").clicked() {
+                                action.close_tab = Some(tid);
+                                ui.close_menu();
+                            }
+                            if ui.button("Diğerlerini Kapat").clicked() {
+                                action.close_others = Some(tid);
+                                ui.close_menu();
+                            }
+                            if ui.button("Tümünü Kapat").clicked() {
+                                action.close_all = true;
+                                ui.close_menu();
+                            }
+                            ui.separator();
+                            if ui.button("Sağa Böl (Ctrl+\\)").clicked() {
+                                action.split_right = Some(tid);
+                                ui.close_menu();
+                            }
+                            if let Some(p) = &tab_path_opt {
+                                if ui.button("Dosya Yolunu Kopyala").clicked() {
+                                    let s = p.display().to_string();
+                                    ui.ctx().copy_text(s.clone());
+                                    action.copied_path = Some(s);
+                                    ui.close_menu();
+                                }
+                            }
+                        });
+                        if ui
+                            .small_button("×")
+                            .on_hover_text("Kapat (Orta Tık)")
+                            .clicked()
+                        {
                             action.close_tab = Some(tab.id);
                             completion_popup.close();
                         }
@@ -116,9 +190,10 @@ pub fn render_editor_panel(
 
                     if ui
                         .small_button("+")
-                        .on_hover_text("New File (Ctrl+N)")
+                        .on_hover_text("Yeni Dosya (Ctrl+N)")
                         .clicked()
                     {
+                        action.focus_pane = true;
                         action.new_untitled = true;
                         completion_popup.close();
                     }
@@ -126,12 +201,35 @@ pub fn render_editor_panel(
             });
 
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            ui.selectable_value(center_mode, CenterMode::Designer, "Designer");
-            ui.selectable_value(center_mode, CenterMode::Code, "Code");
-            ui.separator();
+            if pane_id == PaneId::Primary {
+                if ui
+                    .small_button(if split_open {
+                        "[|] Birleştir"
+                    } else {
+                        "[|] Böl"
+                    })
+                    .on_hover_text("Bölünmüş Ekran (Ctrl+\\)")
+                    .clicked()
+                {
+                    action.toggle_split = true;
+                }
+                ui.separator();
+                ui.selectable_value(center_mode, CenterMode::Designer, "Designer");
+                ui.selectable_value(center_mode, CenterMode::Code, "Code");
+                ui.separator();
+            } else {
+                if ui
+                    .small_button("× Bölme")
+                    .on_hover_text("Sağ Bölmeyi Kapat (Ctrl+\\)")
+                    .clicked()
+                {
+                    action.close_secondary = true;
+                }
+                ui.separator();
+            }
 
-            let (can_save, can_undo, can_redo) = tabs
-                .active_tab()
+            let (can_save, can_undo, can_redo) = pane_active_id
+                .and_then(|id| tabs.tabs().iter().find(|t| t.id == id))
                 .map(|t| {
                     (
                         t.path.is_some() && t.is_dirty(),
@@ -143,23 +241,26 @@ pub fn render_editor_panel(
 
             if ui
                 .add_enabled(can_save, egui::Button::new("Save").small())
-                .on_hover_text("Save file (Ctrl+S)")
+                .on_hover_text("Kaydet (Ctrl+S)")
                 .clicked()
             {
+                action.focus_pane = true;
                 action.save_active = true;
             }
             if ui
                 .add_enabled(can_redo, egui::Button::new("Redo").small())
-                .on_hover_text("Redo (Ctrl+Y)")
+                .on_hover_text("Yinele (Ctrl+Y)")
                 .clicked()
             {
+                action.focus_pane = true;
                 action.redo = true;
             }
             if ui
                 .add_enabled(can_undo, egui::Button::new("Undo").small())
-                .on_hover_text("Undo (Ctrl+Z)")
+                .on_hover_text("Geri Al (Ctrl+Z)")
                 .clicked()
             {
+                action.focus_pane = true;
                 action.undo = true;
             }
         });
@@ -167,20 +268,29 @@ pub fn render_editor_panel(
 
     ui.separator();
 
-    if *center_mode == CenterMode::Designer {
+    if pane_id == PaneId::Primary && *center_mode == CenterMode::Designer {
         return action;
     }
 
-    if let Some(tab) = tabs.active_tab_mut() {
+    if let Some(tab) = pane_active_id.and_then(|id| tabs.tab_mut(id)) {
         let matched_profile = tab.path.as_deref().and_then(|p| profiles.find_for_path(p));
 
+        // Breadcrumbs bar (`Proje > src > MainForm.cs`) + language badge
         ui.horizontal(|ui| {
-            let path_label = tab
-                .path
-                .as_ref()
-                .map(|p| p.display().to_string())
-                .unwrap_or_else(|| "Unsaved buffer".to_string());
-            ui.label(RichText::new(path_label).small().color(muted));
+            let breadcrumb_text = format_breadcrumbs(tab.path.as_deref(), workspace_root);
+            let bc_resp = ui
+                .add(
+                    egui::Label::new(RichText::new(&breadcrumb_text).small().color(muted))
+                        .sense(egui::Sense::click()),
+                )
+                .on_hover_text("Tam yolu kopyalamak için tıklayın");
+            if bc_resp.clicked() {
+                if let Some(p) = &tab.path {
+                    let s = p.display().to_string();
+                    ui.ctx().copy_text(s.clone());
+                    action.copied_path = Some(s);
+                }
+            }
 
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 if let Some(profile) = matched_profile {
@@ -200,9 +310,9 @@ pub fn render_editor_panel(
         });
         ui.separator();
 
-        // Intercept completion navigation keys BEFORE TextEdit processes them.
+        // Intercept completion navigation keys BEFORE TextEdit processes them (focused pane only).
         let mut accept_completion_idx: Option<usize> = None;
-        if completion_popup.visible && !completion_popup.items.is_empty() {
+        if is_focused && completion_popup.visible && !completion_popup.items.is_empty() {
             ui.input_mut(|i| {
                 if i.consume_key(egui::Modifiers::NONE, egui::Key::ArrowDown) {
                     completion_popup.selected =
@@ -223,10 +333,11 @@ pub fn render_editor_panel(
             });
         }
 
-        let ctrl_space_pressed = ui.input_mut(|i| {
-            i.consume_key(egui::Modifiers::CTRL, egui::Key::Space)
-                || i.consume_key(egui::Modifiers::COMMAND, egui::Key::Space)
-        });
+        let ctrl_space_pressed = is_focused
+            && ui.input_mut(|i| {
+                i.consume_key(egui::Modifiers::CTRL, egui::Key::Space)
+                    || i.consume_key(egui::Modifiers::COMMAND, egui::Key::Space)
+            });
 
         let line_count = tab.line_count();
         let available_height = ui.available_height();
@@ -236,7 +347,7 @@ pub fn render_editor_panel(
         let err_color = color32(palette.error_color);
         let warn_color = color32(palette.warning_color);
         let info_color = color32(palette.info_color);
-        let editor_id = ui.make_persistent_id(("formix_code_editor", tab.id));
+        let editor_id = ui.make_persistent_id(("formix_code_editor", pane_id, tab.id));
 
         let mut layouter = move |ui: &Ui, text: &str, wrap_width: f32| {
             let mut job = build_highlighted_layout_job(
@@ -272,14 +383,16 @@ pub fn render_editor_panel(
             completion_popup.close();
         }
 
-        // Apply pending jump from Problems panel.
-        if let Some(target_pos) = pending_jump.take() {
-            let byte_off = lsp_to_utf8_offset(&tab.edit_cache, target_pos);
-            cursor_to_apply = Some(utf8_offset_to_char_index(&tab.edit_cache, byte_off));
+        // Apply pending jump from Problems panel (focused pane only).
+        if is_focused {
+            if let Some(target_pos) = pending_jump.take() {
+                let byte_off = lsp_to_utf8_offset(&tab.edit_cache, target_pos);
+                cursor_to_apply = Some(utf8_offset_to_char_index(&tab.edit_cache, byte_off));
+            }
         }
 
         ScrollArea::both()
-            .id_salt(("editor_code_scroll", tab.id))
+            .id_salt(("editor_code_scroll", pane_id, tab.id))
             .auto_shrink([false, false])
             .show(ui, |ui| {
                 ui.horizontal_top(|ui| {
@@ -375,7 +488,12 @@ pub fn render_editor_panel(
                         completion_popup.cursor_char_idx = current_cursor_char;
                     }
 
+                    if output.response.clicked() || output.response.gained_focus() {
+                        action.focus_pane = true;
+                    }
+
                     if output.response.changed() {
+                        action.focus_pane = true;
                         let delta = tab.commit_cache_to_buffer();
                         action.text_edited = Some((tab.id, delta));
 
@@ -450,8 +568,8 @@ pub fn render_editor_panel(
                 });
             });
 
-        // Floating autocomplete popup (`egui::Area`).
-        if completion_popup.visible && !completion_popup.items.is_empty() {
+        // Floating autocomplete popup (`egui::Area`) for focused pane only.
+        if is_focused && completion_popup.visible && !completion_popup.items.is_empty() {
             let mut clicked_idx: Option<usize> = None;
             egui::Area::new(egui::Id::new("lsp_completion_popup"))
                 .order(egui::Order::Foreground)
@@ -499,26 +617,63 @@ pub fn render_editor_panel(
             }
         }
     } else {
-        ui.centered_and_justified(|ui| {
+        let empty_resp = ui.centered_and_justified(|ui| {
             ui.vertical_centered(|ui| {
                 ui.add_space(48.0);
-                ui.heading("Formix IDE");
+                ui.heading(if pane_id == PaneId::Secondary {
+                    "Sağ Bölme (Split View)"
+                } else {
+                    "Formix IDE"
+                });
                 ui.add_space(8.0);
                 ui.label(
-                    RichText::new(
-                        "Open a file from the Explorer panel or create a new untitled tab.",
-                    )
+                    RichText::new(if pane_id == PaneId::Secondary {
+                        "Explorer'dan bir dosya seçin veya bir sekmeye sağ tıklayıp 'Sağa Böl' deyin."
+                    } else {
+                        "Open a file from the Explorer panel or create a new untitled tab."
+                    })
                     .color(muted),
                 );
                 ui.add_space(12.0);
-                if ui.button("New File (Ctrl+N)").clicked() {
+                if ui.button("Yeni Dosya (Ctrl+N)").clicked() {
+                    action.focus_pane = true;
                     action.new_untitled = true;
                 }
             });
         });
+        if empty_resp.response.clicked() {
+            action.focus_pane = true;
+        }
     }
 
     action
+}
+
+/// Formats a file path as clickable breadcrumbs relative to `workspace_root`
+/// (e.g. `Formix > crates > ide-ui > src > app.rs`).
+pub fn format_breadcrumbs(path: Option<&Path>, workspace_root: &Path) -> String {
+    let Some(path) = path else {
+        return "Kaydedilmemiş Tampon".to_string();
+    };
+    let root_name = workspace_root
+        .file_name()
+        .and_then(|s| s.to_str())
+        .unwrap_or("Workspace");
+    if let Ok(rel) = path.strip_prefix(workspace_root) {
+        let mut parts = vec![root_name.to_string()];
+        for comp in rel.components() {
+            let s = comp.as_os_str().to_string_lossy();
+            if !s.is_empty() {
+                parts.push(s.into_owned());
+            }
+        }
+        return parts.join(" > ");
+    }
+    path.components()
+        .map(|c| c.as_os_str().to_string_lossy().into_owned())
+        .filter(|s| !s.is_empty() && s != "/" && s != "\\")
+        .collect::<Vec<_>>()
+        .join(" > ")
 }
 
 #[allow(clippy::too_many_arguments)]

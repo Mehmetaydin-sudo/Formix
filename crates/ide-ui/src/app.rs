@@ -1,21 +1,27 @@
 use crate::panels::designer::{render_designer_panel, DesignerCanvasState};
-use crate::panels::editor::{render_editor_panel, CenterMode, CompletionPopupState};
+use crate::panels::editor::{render_editor_panel, CenterMode, CompletionPopupState, EditorAction};
 use crate::panels::explorer::{render_left_panel, ExplorerPanelState, LeftPanelTab};
 use crate::panels::git::{render_diff_view, GitAvailability, GitPanelAction, GitPanelState};
 use crate::panels::inspector::{render_inspector_panel, InspectorPanelState};
 use crate::panels::palette::{render_palette_overlay, CommandId, PaletteState};
 use crate::panels::settings::{render_settings_modal, SettingsModalState};
+use crate::panels::split::{PaneId, SplitPaneManager};
 use crate::panels::status_bar::render_status_bar;
 use crate::panels::terminal::{
     render_bottom_panel, BottomPanelTab, OutputLineStyle, TerminalPanelState,
 };
+use crate::panels::toast::ToastManager;
+use crate::panels::welcome::render_welcome_view;
 use crate::worker::{
     is_uidesign_file, BackgroundWorker, GitCommand, GitEvent, GitWorker, HighlightWorker,
     WorkerCommand, WorkerEvent,
 };
 use crossbeam_channel::{unbounded, Receiver};
 use ide_codegen::{sanitize_project_name, ProjectTemplateKind};
-use ide_core::{AppSettings, Notification, ProfileRegistry, ThemeMode, ThemePalette};
+use ide_core::{
+    AppSettings, AppState, Notification, NotificationLevel, ProfileRegistry, ThemeMode,
+    ThemePalette,
+};
 use ide_dap::{
     DapClient, DapCommand, DapEvent, DapLaunchConfig, DapStatus, StackFrameInfo, VariableInfo,
 };
@@ -43,6 +49,8 @@ const AUTO_SAVE_DEBOUNCE: Duration = Duration::from_millis(1200);
 pub struct FormixApp {
     workspace_root: PathBuf,
     settings: AppSettings,
+    app_state: AppState,
+    toasts: ToastManager,
     settings_modal: SettingsModalState,
     profiles: ProfileRegistry,
     worker: BackgroundWorker,
@@ -72,6 +80,8 @@ pub struct FormixApp {
     indexed_files: Vec<IndexedFile>,
     palette_state: PaletteState,
     tabs: TabManager,
+    split_panes: SplitPaneManager,
+    pending_close_dirty: Option<(PaneId, TabId)>,
     center_mode: CenterMode,
     designer_doc: DesignerDocument,
     designer_canvas: DesignerCanvasState,
@@ -107,6 +117,12 @@ impl FormixApp {
         let mut settings = AppSettings::load_or_default();
         settings.profiles_dir = profiles_dir.clone();
         settings.sanitize();
+
+        let mut app_state = AppState::load_or_default();
+        app_state.record_workspace(workspace_root.clone());
+        settings.show_bottom_terminal = app_state.layout.show_bottom_panel;
+        settings.show_right_inspector = app_state.layout.show_right_panel;
+        let _ = app_state.save();
 
         apply_theme(&cc.egui_ctx, settings.theme);
         cc.egui_ctx.set_zoom_factor(settings.ui_scale);
@@ -208,6 +224,8 @@ impl FormixApp {
         Self {
             workspace_root,
             settings,
+            app_state,
+            toasts: ToastManager::new(),
             settings_modal: SettingsModalState::default(),
             profiles,
             worker,
@@ -237,6 +255,8 @@ impl FormixApp {
             indexed_files: Vec::new(),
             palette_state: PaletteState::default(),
             tabs: TabManager::new(),
+            split_panes: SplitPaneManager::new(),
+            pending_close_dirty: None,
             center_mode: CenterMode::Code,
             designer_doc,
             designer_canvas,
@@ -292,6 +312,7 @@ impl FormixApp {
                     );
 
                     if is_uidesign_file(&path) {
+                        self.split_panes.set_active_in_pane(PaneId::Primary, tab_id);
                         match DesignerDocument::from_json(&content, Some(path.clone())) {
                             Ok(doc) => {
                                 self.designer_doc = doc;
@@ -300,13 +321,19 @@ impl FormixApp {
                             }
                             Err(err) => {
                                 self.center_mode = CenterMode::Code;
-                                self.last_notification = Some(Notification::warning(format!(
-                                    "Could not parse .uidesign.json (opened as text): {err}"
-                                )));
+                                let msg =
+                                    format!("Geçersiz .uidesign.json (metin olarak açıldı): {err}");
+                                self.toasts.warning(msg.clone());
+                                self.last_notification = Some(Notification::warning(msg));
                             }
                         }
                     } else {
-                        self.center_mode = CenterMode::Code;
+                        self.split_panes.open_in_focused(tab_id);
+                        if !self.split_panes.secondary_open
+                            || self.split_panes.focused == PaneId::Primary
+                        {
+                            self.center_mode = CenterMode::Code;
+                        }
                     }
 
                     if let Some(grammar) = grammar_name {
@@ -413,19 +440,30 @@ impl FormixApp {
                     } else {
                         " (kullanıcı kodu korundu)".to_string()
                     };
-                    self.last_notification = Some(Notification::info(format!(
+                    let gen_msg = format!(
                         "Kod üretildi: {}{stub_note}",
                         report.designer_path.display()
-                    )));
+                    );
+                    self.toasts.success(gen_msg.clone());
+                    self.last_notification = Some(Notification::info(gen_msg));
                     self.worker.dispatch(WorkerCommand::ScanWorkspace {
                         root: self.workspace_root.clone(),
                     });
                     if open_user_stub {
                         let stub_path = report.user_stub_path;
                         if let Some(existing_id) = self.tabs.find_by_path(&stub_path) {
-                            self.tabs.set_active(existing_id);
-                            self.center_mode = CenterMode::Code;
+                            if self.center_mode == CenterMode::Designer {
+                                self.split_panes.split_right(existing_id);
+                                self.tabs.set_active(existing_id);
+                            } else {
+                                self.activate_tab_in_focused(existing_id);
+                                self.center_mode = CenterMode::Code;
+                            }
                         } else {
+                            if self.center_mode == CenterMode::Designer {
+                                self.split_panes.secondary_open = true;
+                                self.split_panes.focused = PaneId::Secondary;
+                            }
                             self.suppress_next_open_notification = true;
                             self.worker
                                 .dispatch(WorkerCommand::OpenFile { path: stub_path });
@@ -451,6 +489,11 @@ impl FormixApp {
                     self.explorer_state.search_error = error;
                 }
                 WorkerEvent::Notification(notif) => {
+                    match notif.level {
+                        NotificationLevel::Error => self.toasts.error(notif.message.clone()),
+                        NotificationLevel::Warning => self.toasts.warning(notif.message.clone()),
+                        NotificationLevel::Info => {}
+                    }
                     self.last_notification = Some(notif);
                 }
             }
@@ -467,6 +510,9 @@ impl FormixApp {
         while let Ok(ev) = self.lsp_rx.try_recv() {
             match ev {
                 LspEvent::StatusChanged { language, status } => {
+                    if let LspStatus::Unavailable(ref msg) = status {
+                        self.toasts.warning(format!("LSP ({language}): {msg}"));
+                    }
                     self.lsp_statuses
                         .insert(language.to_ascii_lowercase(), status);
                 }
@@ -551,6 +597,7 @@ impl FormixApp {
                             OutputLineStyle::Stderr,
                             format!("=== [{label}] Durduruldu ({elapsed_ms} ms) ==="),
                         );
+                        self.toasts.warning(format!("{label} durduruldu."));
                     } else {
                         let code = exit_code.unwrap_or(-1);
                         let style = if code == 0 {
@@ -562,6 +609,15 @@ impl FormixApp {
                             style,
                             format!("=== [{label}] Exit code: {code} ({elapsed_ms} ms) ==="),
                         );
+                        if is_final {
+                            if code == 0 {
+                                self.toasts
+                                    .success(format!("{label} tamamlandı ({elapsed_ms} ms)."));
+                            } else {
+                                self.toasts
+                                    .error(format!("{label} başarısız (Exit code: {code})."));
+                            }
+                        }
                     }
                 }
                 RunnerEvent::Failed { label, reason } => {
@@ -570,6 +626,7 @@ impl FormixApp {
                         OutputLineStyle::Error,
                         format!("=== [{label}] Başlatılamadı: {reason} ==="),
                     );
+                    self.toasts.error(format!("{label}: {reason}"));
                     self.last_notification = Some(Notification::error(reason));
                 }
             }
@@ -590,8 +647,12 @@ impl FormixApp {
                             character: 0,
                         };
                         if let Some(existing_id) = self.tabs.find_by_path(path) {
-                            self.tabs.set_active(existing_id);
-                            self.center_mode = CenterMode::Code;
+                            self.activate_tab_in_focused(existing_id);
+                            if !self.split_panes.secondary_open
+                                || self.split_panes.focused == PaneId::Primary
+                            {
+                                self.center_mode = CenterMode::Code;
+                            }
                             self.pending_jump_cursor = Some(pos);
                         } else if path.is_file() {
                             self.pending_jump_file = Some((path.clone(), pos));
@@ -600,6 +661,7 @@ impl FormixApp {
                         }
                     }
                     if let DapStatus::Unavailable(ref msg) = status {
+                        self.toasts.warning(msg.clone());
                         self.last_notification = Some(Notification::warning(msg.clone()));
                     }
                     self.dap_status = status;
@@ -689,15 +751,18 @@ impl FormixApp {
                 GitEvent::CommitSucceeded(summary) => {
                     self.git_state.commit_message.clear();
                     self.git_state.active_diff = None;
+                    self.toasts.success(summary.clone());
                     self.last_notification = Some(Notification::info(summary));
                 }
                 GitEvent::OperationMessage(notif) => {
+                    self.toasts.success(notif.message.clone());
                     self.last_notification = Some(notif);
                 }
                 GitEvent::Error(msg) => {
                     if self.git_state.status.is_none() {
                         self.git_state.availability = GitAvailability::Error(msg.clone());
                     }
+                    self.toasts.error(msg.clone());
                     self.last_notification = Some(Notification::error(msg));
                 }
             }
@@ -726,6 +791,328 @@ impl FormixApp {
                                 path,
                                 content: tab.buffer.text(),
                             });
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    fn activate_tab_in_focused(&mut self, id: TabId) {
+        self.split_panes.open_in_focused(id);
+        self.tabs.set_active(id);
+    }
+
+    fn dispose_orphaned_tab(&mut self, id: TabId) {
+        if let Some(closed) = self.tabs.close_tab(id) {
+            self.highlighter.remove_tab(id);
+            if let Some(path) = closed.path {
+                self.pending_lsp_changes.remove(&path);
+                self.pending_auto_saves.remove(&path);
+                if let Some(profile) = self.profiles.find_for_path(&path).cloned() {
+                    self.lsp_manager.did_close(&profile, path);
+                }
+            }
+        }
+    }
+
+    fn force_close_tab_in_pane(&mut self, pane: PaneId, id: TabId) {
+        let orphaned = self.split_panes.close_tab_in_pane(pane, id);
+        if orphaned {
+            self.dispose_orphaned_tab(id);
+        }
+        if let Some(next_id) = self.split_panes.focused_active() {
+            self.tabs.set_active(next_id);
+        }
+    }
+
+    fn request_close_tab_in_pane(&mut self, pane: PaneId, id: TabId) {
+        let other = match pane {
+            PaneId::Primary => PaneId::Secondary,
+            PaneId::Secondary => PaneId::Primary,
+        };
+        let also_in_other = self.split_panes.tabs_for(other).contains(&id);
+        let is_dirty = self
+            .tabs
+            .tabs()
+            .iter()
+            .find(|t| t.id == id)
+            .is_some_and(|t| t.is_dirty());
+
+        if !also_in_other && is_dirty {
+            self.pending_close_dirty = Some((pane, id));
+        } else {
+            self.force_close_tab_in_pane(pane, id);
+        }
+    }
+
+    fn render_dirty_close_modal(&mut self, ctx: &egui::Context) {
+        let Some((pane, tab_id)) = self.pending_close_dirty else {
+            return;
+        };
+        let title = self
+            .tabs
+            .tabs()
+            .iter()
+            .find(|t| t.id == tab_id)
+            .map(|t| t.title.clone())
+            .unwrap_or_else(|| "Dosya".to_string());
+        let has_path = self
+            .tabs
+            .tabs()
+            .iter()
+            .find(|t| t.id == tab_id)
+            .is_some_and(|t| t.path.is_some());
+
+        let mut close_modal = false;
+        egui::Window::new("Kaydedilmemiş Değişiklikler")
+            .collapsible(false)
+            .resizable(false)
+            .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
+            .show(ctx, |ui| {
+                ui.label(format!(
+                    "'{title}' dosyasında kaydedilmemiş değişiklikler var. Kapatmadan önce kaydetmek ister misiniz?"
+                ));
+                ui.add_space(10.0);
+                ui.horizontal(|ui| {
+                    if has_path && ui.button("Kaydet ve Kapat").clicked() {
+                        self.split_panes
+                        .set_active_in_pane(PaneId::Primary, tab_id);
+                    self.tabs.set_active(tab_id);
+                        self.save_active_tab();
+                        self.force_close_tab_in_pane(pane, tab_id);
+                        close_modal = true;
+                    }
+                    if ui.button("Kaydetmeden Kapat").clicked() {
+                        self.force_close_tab_in_pane(pane, tab_id);
+                        close_modal = true;
+                    }
+                    if ui.button("İptal").clicked() {
+                        close_modal = true;
+                    }
+                });
+            });
+
+        if close_modal {
+            self.pending_close_dirty = None;
+        }
+    }
+
+    fn render_designer_in_ui(&mut self, ui: &mut egui::Ui, palette: &ThemePalette) {
+        let designer_action = render_designer_panel(
+            ui,
+            &mut self.designer_doc,
+            &mut self.designer_canvas,
+            &self.profiles,
+            self.settings.theme,
+            palette,
+        );
+
+        if designer_action.switch_to_code {
+            self.sync_designer_to_code_tab();
+            self.center_mode = CenterMode::Code;
+        }
+        if designer_action.save_design {
+            self.save_active_design();
+        }
+        if designer_action.new_form {
+            self.open_new_form_modal();
+        }
+        if designer_action.generate_code {
+            self.trigger_codegen(false);
+        }
+        if designer_action.generate_and_open_stub {
+            if let Some(path) = self.designer_doc.file_path.clone() {
+                if let Ok(json) = self.designer_doc.to_json_pretty() {
+                    self.worker.dispatch(WorkerCommand::SaveFile {
+                        path,
+                        content: json,
+                    });
+                }
+            }
+            self.trigger_codegen(true);
+        }
+        if let Some(err) = designer_action.notification_error {
+            self.last_notification = Some(Notification::warning(err));
+        }
+    }
+
+    fn render_code_pane(&mut self, ui: &mut egui::Ui, pane: PaneId, palette: &ThemePalette) {
+        let pane_tabs: Vec<TabId> = self.split_panes.tabs_for(pane).to_vec();
+        let pane_active = self.split_panes.active_for(pane);
+        let is_focused = self.split_panes.focused == pane;
+        let split_open = self.split_panes.secondary_open;
+
+        let pane_path = pane_active
+            .and_then(|id| self.tabs.tabs().iter().find(|t| t.id == id))
+            .and_then(|t| t.path.clone());
+
+        let active_diags: Vec<Diagnostic> = pane_path
+            .as_deref()
+            .and_then(|p| self.diagnostics_by_file.get(&normalize_diagnostic_key(p)))
+            .cloned()
+            .unwrap_or_default();
+
+        let active_breakpoints: Vec<u32> = pane_path
+            .as_deref()
+            .map(|p| self.breakpoints.lines_for(p))
+            .unwrap_or_default();
+        let paused_line: Option<u32> = match (&self.dap_status, pane_path.as_deref()) {
+            (
+                DapStatus::Paused {
+                    file: Some(paused_file),
+                    line,
+                    ..
+                },
+                Some(cur_path),
+            ) if normalize_diagnostic_key(paused_file) == normalize_diagnostic_key(cur_path) => {
+                Some(*line)
+            }
+            _ => None,
+        };
+
+        let prev_mode = self.center_mode;
+        let editor_action = render_editor_panel(
+            ui,
+            pane,
+            &pane_tabs,
+            pane_active,
+            is_focused,
+            split_open,
+            &self.workspace_root,
+            &mut self.tabs,
+            &self.profiles,
+            &active_diags,
+            &active_breakpoints,
+            paused_line,
+            &mut self.completion_popup,
+            &mut self.pending_jump_cursor,
+            &mut self.center_mode,
+            self.settings.show_line_numbers,
+            self.settings.word_wrap,
+            self.settings.editor_font_size,
+            palette,
+        );
+
+        if pane == PaneId::Primary
+            && prev_mode == CenterMode::Code
+            && self.center_mode == CenterMode::Designer
+        {
+            self.sync_code_tab_to_designer();
+            self.explorer_state.active_tab = LeftPanelTab::Toolbox;
+        }
+
+        self.apply_editor_action(pane, editor_action);
+    }
+
+    fn apply_editor_action(&mut self, pane: PaneId, action: EditorAction) {
+        if action.focus_pane {
+            self.split_panes.set_focused(pane);
+            if let Some(id) = self.split_panes.active_for(pane) {
+                self.tabs.set_active(id);
+            }
+        }
+        if let Some(id) = action.select_tab {
+            self.split_panes.set_active_in_pane(pane, id);
+            self.tabs.set_active(id);
+        }
+        if let Some(id) = action.close_tab {
+            self.request_close_tab_in_pane(pane, id);
+        }
+        if let Some(keep_id) = action.close_others {
+            let orphaned = self.split_panes.close_others_in_pane(pane, keep_id);
+            for oid in orphaned {
+                self.dispose_orphaned_tab(oid);
+            }
+            self.tabs.set_active(keep_id);
+        }
+        if action.close_all {
+            let orphaned = self.split_panes.close_all_in_pane(pane);
+            for oid in orphaned {
+                self.dispose_orphaned_tab(oid);
+            }
+        }
+        if let Some(id) = action.split_right {
+            self.split_panes.split_right(id);
+            self.tabs.set_active(id);
+        }
+        if action.toggle_split {
+            self.split_panes.toggle_split(self.tabs.active_id());
+        }
+        if action.close_secondary {
+            self.split_panes.close_secondary_pane();
+        }
+        if let Some(copied) = action.copied_path {
+            let msg = format!("Yol kopyalandı: {copied}");
+            self.toasts.info(msg.clone());
+            self.last_notification = Some(Notification::info(msg));
+        }
+        if action.new_untitled {
+            self.open_new_file_modal();
+        }
+        if action.save_active {
+            if let Some(id) = self.split_panes.active_for(pane) {
+                self.tabs.set_active(id);
+            }
+            self.save_active_tab();
+        }
+        if action.undo {
+            if let Some(id) = self.split_panes.active_for(pane) {
+                self.tabs.set_active(id);
+            }
+            if let Some(tab) = self.tabs.active_tab_mut() {
+                if tab.undo() {
+                    let id = tab.id;
+                    self.on_tab_modified(id, None);
+                }
+            }
+        }
+        if action.redo {
+            if let Some(id) = self.split_panes.active_for(pane) {
+                self.tabs.set_active(id);
+            }
+            if let Some(tab) = self.tabs.active_tab_mut() {
+                if tab.redo() {
+                    let id = tab.id;
+                    self.on_tab_modified(id, None);
+                }
+            }
+        }
+        if let Some((tab_id, delta)) = action.text_edited {
+            self.on_tab_modified(tab_id, delta);
+        }
+        if let Some((bp_path, line_1)) = action.toggle_breakpoint {
+            self.breakpoints.toggle(&bp_path, line_1);
+            if self.dap_client.is_active() {
+                let lines = self.breakpoints.lines_for(&bp_path);
+                self.dap_client.send(DapCommand::SetBreakpoints {
+                    file: bp_path,
+                    lines,
+                });
+            }
+        }
+        if let Some(cursor_char_idx) = action.trigger_completion {
+            if let Some(tab_id) = self.split_panes.active_for(pane) {
+                if let Some(tab) = self.tabs.tabs().iter().find(|t| t.id == tab_id) {
+                    if let Some(path) = tab.path.clone() {
+                        if let Some(profile) = self.profiles.find_for_path(&path).cloned() {
+                            let text = tab.buffer.text();
+                            let version = tab.lsp_version;
+                            self.pending_lsp_changes.remove(&path);
+                            self.lsp_manager.did_change(
+                                &profile,
+                                path.clone(),
+                                text.clone(),
+                                version,
+                            );
+
+                            let byte_off = char_index_to_utf8_offset(&text, cursor_char_idx);
+                            let pos = utf8_to_lsp_position(&text, byte_off);
+                            if let Some(req_id) =
+                                self.lsp_manager.request_completion(&profile, path, pos)
+                            {
+                                self.completion_popup.request_id = req_id;
+                            }
                         }
                     }
                 }
@@ -905,6 +1292,7 @@ impl FormixApp {
                         tab.edit_cache = json;
                         tab.commit_cache_to_buffer();
                     }
+                    self.split_panes.set_active_in_pane(PaneId::Primary, tab_id);
                     self.tabs.set_active(tab_id);
                 }
             }
@@ -1146,6 +1534,8 @@ impl FormixApp {
 
         info!("Switching workspace to {:?}", new_root);
         self.workspace_root = new_root.clone();
+        self.app_state.record_workspace(new_root.clone());
+        let _ = self.app_state.save();
         self.explorer_state.workspace_input = new_root.display().to_string();
         self.file_tree = None;
         self.diagnostics_by_file.clear();
@@ -1186,6 +1576,9 @@ impl FormixApp {
             quick_open,
             search_ws,
             open_settings,
+            toggle_split,
+            cycle_tab,
+            close_tab_key,
             save,
             new_tab,
             undo,
@@ -1205,6 +1598,9 @@ impl FormixApp {
                 cmd && !shift && i.key_pressed(egui::Key::P),
                 cmd && shift && i.key_pressed(egui::Key::F),
                 cmd && i.key_pressed(egui::Key::Comma),
+                cmd && i.key_pressed(egui::Key::Backslash),
+                cmd && !shift && i.key_pressed(egui::Key::Tab),
+                cmd && !shift && i.key_pressed(egui::Key::W),
                 cmd && i.key_pressed(egui::Key::S),
                 cmd && i.key_pressed(egui::Key::N),
                 cmd && !shift && i.key_pressed(egui::Key::Z),
@@ -1234,6 +1630,24 @@ impl FormixApp {
         }
         if open_settings {
             self.settings_modal.open = !self.settings_modal.open;
+            return;
+        }
+        if toggle_split {
+            self.split_panes.toggle_split(self.tabs.active_id());
+            return;
+        }
+        if cycle_tab {
+            let pane = self.split_panes.focused;
+            if let Some(next_id) = self.split_panes.cycle_next_tab(pane) {
+                self.tabs.set_active(next_id);
+            }
+            return;
+        }
+        if close_tab_key {
+            let pane = self.split_panes.focused;
+            if let Some(active_id) = self.split_panes.active_for(pane) {
+                self.request_close_tab_in_pane(pane, active_id);
+            }
             return;
         }
 
@@ -1339,6 +1753,9 @@ impl FormixApp {
                     self.center_mode = CenterMode::Code;
                 }
             },
+            CommandId::ToggleSplitView => {
+                self.split_panes.toggle_split(self.tabs.active_id());
+            }
             CommandId::ToggleTerminal => {
                 self.settings.show_bottom_terminal = !self.settings.show_bottom_terminal;
             }
@@ -1625,6 +2042,9 @@ impl FormixApp {
 impl eframe::App for FormixApp {
     fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
         info!("Shutting down Formix IDE background servers and processes...");
+        self.app_state.layout.show_bottom_panel = self.settings.show_bottom_terminal;
+        self.app_state.layout.show_right_panel = self.settings.show_right_inspector;
+        let _ = self.app_state.save();
         self.dap_client.stop();
         self.process_runner.stop();
         self.lsp_manager.shutdown_all();
@@ -1654,8 +2074,13 @@ impl eframe::App for FormixApp {
                         ui.close_menu();
                     }
                     if ui.button("New Scratch Tab").clicked() {
-                        self.tabs.new_untitled();
-                        self.center_mode = CenterMode::Code;
+                        let id = self.tabs.new_untitled();
+                        self.activate_tab_in_focused(id);
+                        if !self.split_panes.secondary_open
+                            || self.split_panes.focused == PaneId::Primary
+                        {
+                            self.center_mode = CenterMode::Code;
+                        }
                         ui.close_menu();
                     }
                     if ui.button("Save Active (Ctrl+S)").clicked() {
@@ -1822,13 +2247,13 @@ impl eframe::App for FormixApp {
                 );
             });
 
-        // Bottom panel (Terminal / Output / Problems)
+        // Bottom panel (Terminal / Output / Problems / Debug)
         if self.settings.show_bottom_terminal {
             let all_diags = self.all_diagnostics_flat();
             let max_bottom_h = (ctx.screen_rect().height() * 0.5).max(160.0);
-            let term_action = egui::TopBottomPanel::bottom("formix_terminal_panel")
+            let bottom_resp = egui::TopBottomPanel::bottom("formix_terminal_panel")
                 .resizable(true)
-                .default_height(210.0)
+                .default_height(self.app_state.layout.bottom_panel_height)
                 .min_height(120.0)
                 .max_height(max_bottom_h)
                 .show(ctx, |ui| {
@@ -1846,8 +2271,9 @@ impl eframe::App for FormixApp {
                         self.settings.terminal_font_size,
                         &palette,
                     )
-                })
-                .inner;
+                });
+            self.app_state.layout.bottom_panel_height = bottom_resp.response.rect.height();
+            let term_action = bottom_resp.inner;
 
             if let Some(line) = term_action.send_line {
                 if let Some(session) = self.terminal_session.as_mut() {
@@ -1873,8 +2299,12 @@ impl eframe::App for FormixApp {
             }
             if let Some((file, pos)) = term_action.jump_to_problem {
                 if let Some(existing_id) = self.tabs.find_by_path(&file) {
-                    self.tabs.set_active(existing_id);
-                    self.center_mode = CenterMode::Code;
+                    self.activate_tab_in_focused(existing_id);
+                    if !self.split_panes.secondary_open
+                        || self.split_panes.focused == PaneId::Primary
+                    {
+                        self.center_mode = CenterMode::Code;
+                    }
                     self.pending_jump_cursor = Some(pos);
                 } else {
                     self.pending_jump_file = Some((file.clone(), pos));
@@ -1887,8 +2317,12 @@ impl eframe::App for FormixApp {
                     character: 0,
                 };
                 if let Some(existing_id) = self.tabs.find_by_path(&file) {
-                    self.tabs.set_active(existing_id);
-                    self.center_mode = CenterMode::Code;
+                    self.activate_tab_in_focused(existing_id);
+                    if !self.split_panes.secondary_open
+                        || self.split_panes.focused == PaneId::Primary
+                    {
+                        self.center_mode = CenterMode::Code;
+                    }
                     self.pending_jump_cursor = Some(pos);
                 } else {
                     self.pending_jump_file = Some((file.clone(), pos));
@@ -1900,9 +2334,9 @@ impl eframe::App for FormixApp {
         // Left Explorer / Toolbox panel
         let active_path = self.tabs.active_tab().and_then(|t| t.path.clone());
         let max_side_w = (ctx.screen_rect().width() * 0.35).max(240.0);
-        let explorer_action = egui::SidePanel::left("formix_left_panel")
+        let left_resp = egui::SidePanel::left("formix_left_panel")
             .resizable(true)
-            .default_width(250.0)
+            .default_width(self.app_state.layout.left_panel_width)
             .min_width(180.0)
             .max_width(max_side_w)
             .show(ctx, |ui| {
@@ -1915,21 +2349,29 @@ impl eframe::App for FormixApp {
                     &self.designer_doc,
                     &palette,
                 )
-            })
-            .inner;
+            });
+        self.app_state.layout.left_panel_width = left_resp.response.rect.width();
+        let explorer_action = left_resp.inner;
 
         self.handle_git_action(explorer_action.git_action);
 
         if let Some(path) = explorer_action.open_file {
             self.git_state.active_diff = None;
             if let Some(existing) = self.tabs.find_by_path(&path) {
-                self.tabs.set_active(existing);
                 if is_uidesign_file(&path) {
+                    self.split_panes
+                        .set_active_in_pane(PaneId::Primary, existing);
+                    self.tabs.set_active(existing);
                     self.sync_code_tab_to_designer();
                     self.center_mode = CenterMode::Designer;
                     self.explorer_state.active_tab = LeftPanelTab::Toolbox;
                 } else {
-                    self.center_mode = CenterMode::Code;
+                    self.activate_tab_in_focused(existing);
+                    if !self.split_panes.secondary_open
+                        || self.split_panes.focused == PaneId::Primary
+                    {
+                        self.center_mode = CenterMode::Code;
+                    }
                 }
             } else {
                 self.worker.dispatch(WorkerCommand::OpenFile { path });
@@ -1960,8 +2402,10 @@ impl eframe::App for FormixApp {
                 character: col as u32,
             };
             if let Some(existing_id) = self.tabs.find_by_path(&path) {
-                self.tabs.set_active(existing_id);
-                self.center_mode = CenterMode::Code;
+                self.activate_tab_in_focused(existing_id);
+                if !self.split_panes.secondary_open || self.split_panes.focused == PaneId::Primary {
+                    self.center_mode = CenterMode::Code;
+                }
                 self.pending_jump_cursor = Some(pos);
             } else {
                 self.pending_jump_file = Some((path.clone(), pos));
@@ -1984,9 +2428,9 @@ impl eframe::App for FormixApp {
 
         // Right Properties Inspector panel
         if self.settings.show_right_inspector {
-            egui::SidePanel::right("formix_right_inspector")
+            let right_resp = egui::SidePanel::right("formix_right_inspector")
                 .resizable(true)
-                .default_width(270.0)
+                .default_width(self.app_state.layout.right_panel_width)
                 .min_width(210.0)
                 .max_width(max_side_w)
                 .show(ctx, |ui| {
@@ -2000,202 +2444,118 @@ impl eframe::App for FormixApp {
                         &palette,
                     );
                 });
+            self.app_state.layout.right_panel_width = right_resp.response.rect.width();
         }
 
-        // Center Editor / Visual Designer panel
-        let prev_mode = self.center_mode;
-        match self.center_mode {
-            CenterMode::Designer => {
-                let designer_action = egui::CentralPanel::default()
-                    .show(ctx, |ui| {
-                        render_designer_panel(
-                            ui,
-                            &mut self.designer_doc,
-                            &mut self.designer_canvas,
-                            &self.profiles,
-                            self.settings.theme,
-                            &palette,
+        // Center Editor / Visual Designer panel (single or Split View Primary + Secondary)
+        egui::CentralPanel::default().show(ctx, |ui| {
+            if let Some(diff_snapshot) = self.git_state.active_diff.clone() {
+                if render_diff_view(ui, &diff_snapshot, &palette, self.settings.editor_font_size) {
+                    self.git_state.active_diff = None;
+                }
+                return;
+            }
+
+            if self.split_panes.secondary_open {
+                let total_rect = ui.available_rect_before_wrap();
+                let total_w = total_rect.width().max(360.0);
+                let splitter_w = 6.0_f32;
+                let left_w = ((total_w - splitter_w) * self.split_panes.split_ratio)
+                    .clamp(200.0, (total_w - 200.0).max(200.0));
+                let right_w = (total_w - splitter_w - left_w).max(180.0);
+
+                ui.horizontal_top(|ui| {
+                    ui.allocate_ui_with_layout(
+                        egui::vec2(left_w, total_rect.height()),
+                        egui::Layout::top_down(egui::Align::Min),
+                        |ui| {
+                            ui.set_clip_rect(ui.max_rect());
+                            match self.center_mode {
+                                CenterMode::Designer => self.render_designer_in_ui(ui, &palette),
+                                CenterMode::Code => {
+                                    self.render_code_pane(ui, PaneId::Primary, &palette);
+                                }
+                            }
+                        },
+                    );
+
+                    // Resizable draggable splitter between Primary and Secondary panes.
+                    let (split_rect, split_resp) = ui.allocate_exact_size(
+                        egui::vec2(splitter_w, total_rect.height()),
+                        egui::Sense::drag(),
+                    );
+                    let splitter_col = if split_resp.hovered() || split_resp.dragged() {
+                        egui::Color32::from_rgb(
+                            palette.accent[0],
+                            palette.accent[1],
+                            palette.accent[2],
                         )
-                    })
-                    .inner;
-
-                if designer_action.switch_to_code {
-                    self.sync_designer_to_code_tab();
-                    self.center_mode = CenterMode::Code;
-                }
-                if designer_action.save_design {
-                    self.save_active_design();
-                }
-                if designer_action.new_form {
-                    self.open_new_form_modal();
-                }
-                if designer_action.generate_code {
-                    self.trigger_codegen(false);
-                }
-                if designer_action.generate_and_open_stub {
-                    if let Some(path) = self.designer_doc.file_path.clone() {
-                        if let Ok(json) = self.designer_doc.to_json_pretty() {
-                            self.worker.dispatch(WorkerCommand::SaveFile {
-                                path,
-                                content: json,
-                            });
-                        }
-                    }
-                    self.trigger_codegen(true);
-                }
-                if let Some(err) = designer_action.notification_error {
-                    self.last_notification = Some(Notification::warning(err));
-                }
-            }
-            CenterMode::Code => {
-                if let Some(diff_snapshot) = self.git_state.active_diff.clone() {
-                    let close_diff = egui::CentralPanel::default()
-                        .show(ctx, |ui| {
-                            render_diff_view(
-                                ui,
-                                &diff_snapshot,
-                                &palette,
-                                self.settings.editor_font_size,
-                            )
-                        })
-                        .inner;
-                    if close_diff {
-                        self.git_state.active_diff = None;
-                    }
-                } else {
-                    let active_diags: Vec<Diagnostic> = active_path
-                        .as_deref()
-                        .and_then(|p| self.diagnostics_by_file.get(&normalize_diagnostic_key(p)))
-                        .cloned()
-                        .unwrap_or_default();
-
-                    let active_breakpoints: Vec<u32> = active_path
-                        .as_deref()
-                        .map(|p| self.breakpoints.lines_for(p))
-                        .unwrap_or_default();
-                    let paused_line: Option<u32> = match (&self.dap_status, active_path.as_deref())
-                    {
-                        (
-                            DapStatus::Paused {
-                                file: Some(paused_file),
-                                line,
-                                ..
-                            },
-                            Some(cur_path),
-                        ) if normalize_diagnostic_key(paused_file)
-                            == normalize_diagnostic_key(cur_path) =>
-                        {
-                            Some(*line)
-                        }
-                        _ => None,
+                    } else {
+                        egui::Color32::from_rgb(
+                            palette.text_muted[0],
+                            palette.text_muted[1],
+                            palette.text_muted[2],
+                        )
+                        .linear_multiply(0.35)
                     };
-
-                    let editor_action = egui::CentralPanel::default()
-                        .show(ctx, |ui| {
-                            render_editor_panel(
-                                ui,
-                                &mut self.tabs,
-                                &self.profiles,
-                                &active_diags,
-                                &active_breakpoints,
-                                paused_line,
-                                &mut self.completion_popup,
-                                &mut self.pending_jump_cursor,
-                                &mut self.center_mode,
-                                self.settings.show_line_numbers,
-                                self.settings.word_wrap,
-                                self.settings.editor_font_size,
-                                &palette,
-                            )
-                        })
-                        .inner;
-
-                    if prev_mode == CenterMode::Code && self.center_mode == CenterMode::Designer {
-                        self.sync_code_tab_to_designer();
-                        self.explorer_state.active_tab = LeftPanelTab::Toolbox;
+                    ui.painter().vline(
+                        split_rect.center().x,
+                        split_rect.y_range(),
+                        egui::Stroke::new(1.5_f32, splitter_col),
+                    );
+                    if split_resp.hovered() || split_resp.dragged() {
+                        ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeHorizontal);
+                    }
+                    if split_resp.dragged() && total_w > splitter_w {
+                        let delta_ratio = split_resp.drag_delta().x / (total_w - splitter_w);
+                        self.split_panes.split_ratio =
+                            (self.split_panes.split_ratio + delta_ratio).clamp(0.2, 0.8);
                     }
 
-                    if let Some(id) = editor_action.select_tab {
-                        self.tabs.set_active(id);
-                    }
-                    if let Some(id) = editor_action.close_tab {
-                        if let Some(closed) = self.tabs.close_tab(id) {
-                            self.highlighter.remove_tab(id);
-                            if let Some(path) = closed.path {
-                                self.pending_lsp_changes.remove(&path);
-                                self.pending_auto_saves.remove(&path);
-                                if let Some(profile) = self.profiles.find_for_path(&path).cloned() {
-                                    self.lsp_manager.did_close(&profile, path);
-                                }
+                    ui.allocate_ui_with_layout(
+                        egui::vec2(right_w, total_rect.height()),
+                        egui::Layout::top_down(egui::Align::Min),
+                        |ui| {
+                            ui.set_clip_rect(ui.max_rect());
+                            self.render_code_pane(ui, PaneId::Secondary, &palette);
+                        },
+                    );
+                });
+            } else {
+                match self.center_mode {
+                    CenterMode::Designer => self.render_designer_in_ui(ui, &palette),
+                    CenterMode::Code => {
+                        if self.split_panes.tabs_for(PaneId::Primary).is_empty() {
+                            let recent = self.app_state.recent_workspaces.clone();
+                            let w_action = render_welcome_view(ui, &recent, &palette);
+                            if w_action.new_project {
+                                self.open_new_project_modal();
                             }
-                        }
-                    }
-                    if editor_action.new_untitled {
-                        self.open_new_file_modal();
-                    }
-                    if editor_action.save_active {
-                        self.save_active_tab();
-                    }
-                    if editor_action.undo {
-                        if let Some(tab) = self.tabs.active_tab_mut() {
-                            if tab.undo() {
-                                let id = tab.id;
-                                self.on_tab_modified(id, None);
+                            if w_action.open_folder_focus {
+                                self.explorer_state.active_tab = LeftPanelTab::Explorer;
+                                self.explorer_state.workspace_focus = true;
                             }
-                        }
-                    }
-                    if editor_action.redo {
-                        if let Some(tab) = self.tabs.active_tab_mut() {
-                            if tab.redo() {
-                                let id = tab.id;
-                                self.on_tab_modified(id, None);
+                            if w_action.open_settings {
+                                self.settings_modal.open = true;
                             }
-                        }
-                    }
-                    if let Some((tab_id, delta)) = editor_action.text_edited {
-                        self.on_tab_modified(tab_id, delta);
-                    }
-                    if let Some((bp_path, line_1)) = editor_action.toggle_breakpoint {
-                        self.breakpoints.toggle(&bp_path, line_1);
-                        if self.dap_client.is_active() {
-                            let lines = self.breakpoints.lines_for(&bp_path);
-                            self.dap_client.send(DapCommand::SetBreakpoints {
-                                file: bp_path,
-                                lines,
-                            });
-                        }
-                    }
-                    if let Some(cursor_char_idx) = editor_action.trigger_completion {
-                        if let Some(tab) = self.tabs.active_tab() {
-                            if let Some(path) = tab.path.clone() {
-                                if let Some(profile) = self.profiles.find_for_path(&path).cloned() {
-                                    // Sync latest content immediately so LSP completion sees what was just typed.
-                                    let text = tab.buffer.text();
-                                    let version = tab.lsp_version;
-                                    self.pending_lsp_changes.remove(&path);
-                                    self.lsp_manager.did_change(
-                                        &profile,
-                                        path.clone(),
-                                        text.clone(),
-                                        version,
-                                    );
-
-                                    let byte_off =
-                                        char_index_to_utf8_offset(&text, cursor_char_idx);
-                                    let pos = utf8_to_lsp_position(&text, byte_off);
-                                    if let Some(req_id) =
-                                        self.lsp_manager.request_completion(&profile, path, pos)
-                                    {
-                                        self.completion_popup.request_id = req_id;
-                                    }
-                                }
+                            if w_action.open_palette {
+                                self.palette_state.open_commands();
                             }
+                            if w_action.new_file {
+                                self.open_new_file_modal();
+                            }
+                            if let Some(ws) = w_action.open_recent_workspace {
+                                self.switch_workspace(ws);
+                            }
+                        } else {
+                            self.render_code_pane(ui, PaneId::Primary, &palette);
                         }
                     }
                 }
             }
-        }
+        });
 
+        self.render_dirty_close_modal(ctx);
         self.render_new_file_modal(ctx);
         self.render_new_project_modal(ctx);
 
@@ -2219,16 +2579,25 @@ impl eframe::App for FormixApp {
         }
         if let Some(path) = pal_action.open_file {
             if let Some(existing_id) = self.tabs.find_by_path(&path) {
-                self.tabs.set_active(existing_id);
-                self.center_mode = if is_uidesign_file(&path) {
-                    CenterMode::Designer
+                if is_uidesign_file(&path) {
+                    self.split_panes
+                        .set_active_in_pane(PaneId::Primary, existing_id);
+                    self.tabs.set_active(existing_id);
+                    self.center_mode = CenterMode::Designer;
                 } else {
-                    CenterMode::Code
-                };
+                    self.activate_tab_in_focused(existing_id);
+                    if !self.split_panes.secondary_open
+                        || self.split_panes.focused == PaneId::Primary
+                    {
+                        self.center_mode = CenterMode::Code;
+                    }
+                }
             } else {
                 self.worker.dispatch(WorkerCommand::OpenFile { path });
             }
         }
+
+        self.toasts.render(ctx, &palette);
 
         // Periodic gentle repaint to flush debounced LSP edits and file watcher events.
         ctx.request_repaint_after(Duration::from_millis(120));

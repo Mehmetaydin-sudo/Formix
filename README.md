@@ -47,6 +47,10 @@ Built for **Windows 11** and **Arch Linux (Wayland-first with automatic X11 supp
   * `ropey` multi-tab buffer with async incremental `tree-sitter` highlighting for **C, C++, C#, and Python** (`profiles/*.toml`).
   * Async JSON-RPC 2.0 LSP client (`clangd`, `csharp-ls`, `pyright-langserver`) with UTF-8 ↔ UTF-16 math, live diagnostics, hover tooltips, clickable Problems panel, and autocomplete popup.
   * Integrated **DAP Debugger** (`lldb-dap`, `netcoredbg`) with clickable red breakpoint gutter, paused-line highlight, Debug toolbar (`Ctrl+F5`, `F5`, `F10`, `F11`, `Shift+F11`, `Shift+F5`), and **Debug** panel (Locals & Call Stack).
+* **Split View, Modern Tab Bar, Welcome Screen & Toasts (`ide-ui`, `ide-core`):**
+  * **Two-Pane Split View (`Ctrl+\`)** with resizable splitter and focus indicator — edit `MainForm.uidesign.json` visually on the left while viewing/editing `MainForm.cs` or `MainForm.designer.cs` live on the right.
+  * Middle-click close, dirty indicator (`•`), right-click tab context menu (*Close*, *Close Others*, *Close All*, *Split Right*, *Copy Path*), `Ctrl+Tab` cycling, and dirty-buffer confirmation on `Ctrl+W`.
+  * **Formix Welcome Screen** with quick-action cards & **Recent Workspaces** (persisted to `state.toml` along with panel widths/heights), clickable **Breadcrumbs**, and auto-dismissing **Toast Notifications**.
 * **One-Click Build & Run + Embedded PTY Terminal + New Project Wizard (`ide-runner`):**
   * Automatic project detection for `.csproj` (`dotnet build`/`run`), `CMakeLists.txt` (`cmake`), and Python (`main.py` / `requirements.txt` with `python`/`python3` fallback), plus embedded `portable-pty` shell.
   * One-click scaffolding for runnable **C# Avalonia Desktop (.NET 8)**, **C++ GTK4 Desktop (CMake)**, and **Python PySide6 Desktop (Qt6)** projects.
@@ -83,6 +87,7 @@ Formix/
 - [x] **Phase 5:** Runnable **New Project Wizard**, `.csproj`/`CMakeLists.txt` runner detection, console-less Windows release binary, Arch Linux `PKGBUILD` + `.desktop`, and GitHub Actions release pipeline.
 - [x] **Phase 6:** Responsive Designer v2 (`StackPanel`, `Grid`, `Slider`, `ListBox`, `LayoutProps`, multi-select/marquee, alignment toolbar, color picker), Command Palette (`Ctrl+Shift+P`), Quick Open (`Ctrl+P`), Workspace Search (`Ctrl+Shift+F`), and integrated DAP Debugger (`ide-dap`).
 - [x] **Phase 7:** Built-in Async Git Client (`ide-git`) with colored Diff viewer, persistent `Ctrl+,` Settings Panel (`Dark`/`Light`/`HighContrast`), **Python (`tree-sitter-python` + PySide6)** profile/codegen/template, and Arch Linux AUR **`formix` & `formix-bin`** packaging.
+- [x] **Phase 8 (`v0.4.0-beta`):** Two-pane **Split View (`Ctrl+\`)**, enhanced Tab Bar (middle-click, right-click menu, `Ctrl+Tab`, dirty-close confirmation `Ctrl+W`), **Welcome Screen** with **Recent Workspaces** & persistent panel layout (`state.toml`), clickable **Breadcrumbs**, and **Toast Notifications**.
 
 ---
 

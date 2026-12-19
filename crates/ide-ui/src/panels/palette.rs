@@ -17,6 +17,7 @@ pub enum CommandId {
     StartDebug,
     GenerateCode,
     ToggleDesignerCode,
+    ToggleSplitView,
     ToggleTerminal,
     ToggleInspector,
     ShowProblems,
@@ -92,6 +93,11 @@ pub const ALL_COMMANDS: &[PaletteCommand] = &[
         id: CommandId::ToggleDesignerCode,
         label: "Tasarım / Kaynak Kod Geçişi",
         shortcut: "",
+    },
+    PaletteCommand {
+        id: CommandId::ToggleSplitView,
+        label: "Bölünmüş Ekranı Aç / Kapat (Split View)",
+        shortcut: "Ctrl+\\",
     },
     PaletteCommand {
         id: CommandId::ToggleTerminal,

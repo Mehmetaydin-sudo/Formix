@@ -5,5 +5,8 @@ pub mod git;
 pub mod inspector;
 pub mod palette;
 pub mod settings;
+pub mod split;
 pub mod status_bar;
 pub mod terminal;
+pub mod toast;
+pub mod welcome;
