@@ -8,6 +8,7 @@ use crate::panels::explorer::{render_left_panel, ExplorerPanelState, LeftPanelTa
 use crate::panels::git::{render_diff_view, GitAvailability, GitPanelAction, GitPanelState};
 use crate::panels::inspector::{render_inspector_panel, InspectorPanelState};
 use crate::panels::palette::{render_palette_overlay, CommandId, PaletteState};
+use crate::panels::preview::{render_live_preview_window, LivePreviewState};
 use crate::panels::settings::{render_settings_modal, SettingsModalState};
 use crate::panels::split::{PaneId, SplitPaneManager};
 use crate::panels::status_bar::render_status_bar;
@@ -30,9 +31,7 @@ use ide_core::{
 use ide_dap::{
     DapClient, DapCommand, DapEvent, DapLaunchConfig, DapStatus, StackFrameInfo, VariableInfo,
 };
-use ide_designer::{
-    build_form_template, generate_form_from_prompt, DesignerDocument, FormTemplateKind,
-};
+use ide_designer::{build_form_template, ComponentLibrary, DesignerDocument, FormTemplateKind};
 use ide_editor::{BreakpointStore, TabId, TabManager, TextEditDelta};
 use ide_fs::{FsNode, IndexedFile, WorkspaceWatcher};
 use ide_lsp::{
@@ -106,6 +105,9 @@ pub struct FormixApp {
     ai_form_prompt: String,
     ai_form_name: String,
     ai_form_focus: bool,
+    ai_form_busy: bool,
+    live_preview: LivePreviewState,
+    component_lib: ComponentLibrary,
     new_file_modal_open: bool,
     new_file_modal_input: String,
     new_file_modal_focus: bool,
@@ -256,6 +258,8 @@ impl FormixApp {
             ..DesignerCanvasState::default()
         };
 
+        let component_lib = ComponentLibrary::load_for_workspace(&workspace_root);
+
         Self {
             workspace_root,
             settings,
@@ -309,6 +313,9 @@ impl FormixApp {
             ai_form_prompt: String::new(),
             ai_form_name: "GeneratedForm".to_string(),
             ai_form_focus: false,
+            ai_form_busy: false,
+            live_preview: LivePreviewState::default(),
+            component_lib,
             new_file_modal_open: false,
             new_file_modal_input: String::new(),
             new_file_modal_focus: false,
@@ -559,6 +566,31 @@ impl FormixApp {
                     self.explorer_state.search_running = false;
                     self.explorer_state.search_results = matches;
                     self.explorer_state.search_error = error;
+                }
+                WorkerEvent::AiFormGenerated {
+                    design,
+                    form_name,
+                    note,
+                } => {
+                    self.ai_form_busy = false;
+                    self.ai_form_modal_open = false;
+                    if let Some(doc) = &mut self.designer_doc {
+                        doc.push_undo_snapshot();
+                        doc.design = *design;
+                        doc.select(Some(doc.design.root.id.clone()));
+                        doc.mark_dirty();
+                    } else {
+                        let mut doc = DesignerDocument::new_empty(&form_name);
+                        doc.design = *design;
+                        doc.file_path = Some(
+                            self.workspace_root
+                                .join(format!("{form_name}.uidesign.json")),
+                        );
+                        doc.mark_dirty();
+                        self.designer_doc = Some(doc);
+                    }
+                    self.center_mode = CenterMode::Designer;
+                    self.toasts.success(note);
                 }
                 WorkerEvent::Notification(notif) => {
                     match notif.level {
@@ -1158,6 +1190,7 @@ impl FormixApp {
                 &mut self.designer_canvas,
                 &self.profiles,
                 &workspace_forms,
+                &self.component_lib,
                 self.settings.theme,
                 self.settings.language,
                 palette,
@@ -1185,6 +1218,48 @@ impl FormixApp {
         if designer_action.open_ai_prompt {
             self.ai_form_modal_open = true;
             self.ai_form_focus = true;
+        }
+        if designer_action.open_live_preview {
+            if let Some(doc) = &self.designer_doc {
+                self.live_preview.open_for(&doc.design);
+            }
+        }
+        if let Some(idx) = designer_action.insert_component_idx {
+            if let Some(doc) = &mut self.designer_doc {
+                let offset = 24.0 + (doc.design.root.children.len() as f32 % 5.0) * 16.0;
+                if let Some(new_id) = self
+                    .component_lib
+                    .instantiate_into(doc, idx, offset, offset)
+                {
+                    self.toasts.success(match self.lang() {
+                        UiLanguage::English => format!("Inserted component ({new_id})."),
+                        UiLanguage::Turkish => format!("Bileşen eklendi ({new_id})."),
+                    });
+                }
+            }
+        }
+        if designer_action.save_selected_as_component {
+            if let Some(doc) = &self.designer_doc {
+                if let Some(node) = doc.selected_widget().cloned() {
+                    let comp_name = if !node.text.trim().is_empty() {
+                        format!("{} ({})", node.text.trim(), node.id)
+                    } else {
+                        node.id.clone()
+                    };
+                    self.component_lib.save_from_widget(
+                        comp_name.clone(),
+                        format!("Saved from {}", doc.design.name),
+                        &node,
+                    );
+                    let _ = self.component_lib.save_for_workspace(&self.workspace_root);
+                    self.toasts.success(match self.lang() {
+                        UiLanguage::English => format!("Saved reusable component '{comp_name}'."),
+                        UiLanguage::Turkish => {
+                            format!("Yeniden kullanılabilir bileşen kaydedildi: '{comp_name}'.")
+                        }
+                    });
+                }
+            }
         }
         if designer_action.generate_code {
             self.trigger_codegen(false);
@@ -1472,6 +1547,22 @@ impl FormixApp {
             self.git_state.busy = true;
             self.git_worker
                 .dispatch(GitCommand::Checkout { repo_dir, branch });
+            return;
+        }
+        if let Some(branch) = action.create_branch {
+            self.git_state.busy = true;
+            self.git_worker
+                .dispatch(GitCommand::CreateBranch { repo_dir, branch });
+            return;
+        }
+        if action.stash_push {
+            self.git_state.busy = true;
+            self.git_worker.dispatch(GitCommand::StashPush { repo_dir });
+            return;
+        }
+        if action.stash_pop {
+            self.git_state.busy = true;
+            self.git_worker.dispatch(GitCommand::StashPop { repo_dir });
             return;
         }
         if let Some((file, staged, untracked)) = action.open_diff {
@@ -2269,6 +2360,14 @@ impl FormixApp {
                         egui::TextEdit::singleline(&mut self.ai_form_name)
                             .desired_width(180.0),
                     );
+                    ui.label(
+                        egui::RichText::new(format!(
+                            "{}: {}",
+                            lang.t("Provider", "Sağlayıcı"),
+                            self.settings.ai_provider.display_name()
+                        ))
+                        .small(),
+                    );
                 });
                 ui.add_space(4.0);
 
@@ -2323,14 +2422,13 @@ impl FormixApp {
                 }
                 ui.add_space(8.0);
                 ui.horizontal(|ui| {
-                    let can_run = !self.ai_form_prompt.trim().is_empty();
-                    if ui
-                        .add_enabled(
-                            can_run,
-                            egui::Button::new(lang.t("✨ Generate Form", "✨ Form Oluştur")),
-                        )
-                        .clicked()
-                    {
+                    let can_run = !self.ai_form_busy && !self.ai_form_prompt.trim().is_empty();
+                    let btn_label = if self.ai_form_busy {
+                        lang.t("Generating...", "Oluşturuluyor...")
+                    } else {
+                        lang.t("✨ Generate Form", "✨ Form Oluştur")
+                    };
+                    if ui.add_enabled(can_run, egui::Button::new(btn_label)).clicked() {
                         generate = true;
                     }
                     if ui.button(lang.t("Cancel", "İptal")).clicked() {
@@ -2341,30 +2439,18 @@ impl FormixApp {
 
         if generate {
             let clean_name = sanitize_project_name(&self.ai_form_name);
-            let design = generate_form_from_prompt(&self.ai_form_prompt, &clean_name);
-            if let Some(doc) = &mut self.designer_doc {
-                doc.push_undo_snapshot();
-                doc.design = design;
-                doc.select(Some(doc.design.root.id.clone()));
-                doc.mark_dirty();
-            } else {
-                let mut doc = DesignerDocument::new_empty(&clean_name);
-                doc.design = design;
-                doc.file_path = Some(
-                    self.workspace_root
-                        .join(format!("{clean_name}.uidesign.json")),
-                );
-                doc.mark_dirty();
-                self.designer_doc = Some(doc);
-            }
-            self.center_mode = CenterMode::Designer;
-            self.toasts.success(lang.t(
-                "Generated visual form from prompt! Save or press Generate Code to export.",
-                "Komuttan görsel form oluşturuldu! Kodu üretmek için kaydedin veya Kod Üret'e basın.",
-            ));
-            self.ai_form_modal_open = false;
+            self.ai_form_busy = true;
+            self.worker.dispatch(WorkerCommand::GenerateAiForm {
+                prompt: self.ai_form_prompt.clone(),
+                form_name: clean_name,
+                provider: self.settings.ai_provider,
+                endpoint: self.settings.ai_endpoint.clone(),
+                model: self.settings.ai_model.clone(),
+                api_key: self.settings.ai_api_key.clone(),
+            });
         } else if close {
             self.ai_form_modal_open = false;
+            self.ai_form_busy = false;
         }
     }
 
@@ -3397,6 +3483,14 @@ impl eframe::App for FormixApp {
         self.render_new_project_modal(ctx);
         self.render_rename_symbol_modal(ctx);
         self.render_ai_form_modal(ctx);
+        if let Some(doc) = &self.designer_doc {
+            render_live_preview_window(
+                ctx,
+                &doc.design,
+                &mut self.live_preview,
+                self.settings.language,
+            );
+        }
 
         let settings_action =
             render_settings_modal(ctx, &mut self.settings_modal, &mut self.settings, &palette);

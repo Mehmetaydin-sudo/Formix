@@ -3,8 +3,10 @@ use ide_codegen::{
     create_project_from_template, write_generated_files, CodegenRegistry, CreatedProject,
     ProjectTemplateKind, WriteReport,
 };
-use ide_core::{Notification, UiLanguage};
-use ide_designer::FormDesign;
+use ide_core::{AiProvider, Notification, UiLanguage};
+use ide_designer::{
+    generate_form_from_prompt, parse_ai_form_json, FormDesign, AI_FORM_SYSTEM_PROMPT,
+};
 use ide_editor::{HighlightSpan, TabId, TextEditDelta, TreeSitterHighlighter};
 use ide_fs::{
     create_file, index_workspace_files, read_file_to_string, scan_directory, search_workspace,
@@ -64,6 +66,14 @@ pub enum WorkerCommand {
         query: String,
         options: SearchOptions,
     },
+    GenerateAiForm {
+        prompt: String,
+        form_name: String,
+        provider: AiProvider,
+        endpoint: String,
+        model: String,
+        api_key: String,
+    },
 }
 
 #[derive(Debug)]
@@ -92,6 +102,11 @@ pub enum WorkerEvent {
     SearchResults {
         matches: Vec<SearchMatch>,
         error: Option<String>,
+    },
+    AiFormGenerated {
+        design: Box<FormDesign>,
+        form_name: String,
+        note: String,
     },
     Notification(Notification),
 }
@@ -304,10 +319,211 @@ impl BackgroundWorker {
                         });
                     }
                 },
+                WorkerCommand::GenerateAiForm {
+                    prompt,
+                    form_name,
+                    provider,
+                    endpoint,
+                    model,
+                    api_key,
+                } => {
+                    let (design, note) = generate_ai_form_blocking(
+                        &prompt, &form_name, provider, &endpoint, &model, &api_key, lang,
+                    );
+                    let _ = tx.send(WorkerEvent::AiFormGenerated {
+                        design: Box::new(design),
+                        form_name,
+                        note,
+                    });
+                }
             }
             ctx.request_repaint();
         });
     }
+}
+
+fn generate_ai_form_blocking(
+    prompt: &str,
+    form_name: &str,
+    provider: AiProvider,
+    endpoint: &str,
+    model: &str,
+    api_key: &str,
+    lang: UiLanguage,
+) -> (FormDesign, String) {
+    if provider == AiProvider::Offline {
+        let design = generate_form_from_prompt(prompt, form_name);
+        let note = lang
+            .t(
+                "Generated visual form offline! Save or press Generate Code to export.",
+                "Çevrimdışı görsel form oluşturuldu! Kodu üretmek için kaydedin veya Kod Üret'e basın.",
+            )
+            .to_string();
+        return (design, note);
+    }
+
+    match call_llm_for_form_blocking(prompt, form_name, provider, endpoint, model, api_key) {
+        Ok(design) => {
+            let note = match lang {
+                UiLanguage::English => {
+                    format!("Generated visual form via {}!", provider.display_name())
+                }
+                UiLanguage::Turkish => {
+                    format!("{} ile görsel form oluşturuldu!", provider.display_name())
+                }
+            };
+            (design, note)
+        }
+        Err(err) => {
+            warn!(
+                "AI provider {:?} failed ({err}); falling back to offline form generator",
+                provider
+            );
+            let design = generate_form_from_prompt(prompt, form_name);
+            let note = match lang {
+                UiLanguage::English => {
+                    format!("LLM unavailable ({err}); generated form with built-in offline engine.")
+                }
+                UiLanguage::Turkish => {
+                    format!(
+                        "LLM kullanılamadı ({err}); yerleşik çevrimdışı motorla form oluşturuldu."
+                    )
+                }
+            };
+            (design, note)
+        }
+    }
+}
+
+fn call_llm_for_form_blocking(
+    prompt: &str,
+    form_name: &str,
+    provider: AiProvider,
+    endpoint: &str,
+    model: &str,
+    api_key: &str,
+) -> Result<FormDesign, String> {
+    let curl = if cfg!(target_os = "windows") {
+        "curl.exe"
+    } else {
+        "curl"
+    };
+    let effective_model = if model.trim().is_empty() {
+        provider.default_model()
+    } else {
+        model.trim()
+    };
+    let effective_endpoint = if endpoint.trim().is_empty() {
+        provider.default_endpoint()
+    } else {
+        endpoint.trim()
+    };
+    let user_prompt =
+        format!("Create a Formix FormDesign JSON named \"{form_name}\" for this request: {prompt}");
+
+    let (url, body_json, auth_header) = match provider {
+        AiProvider::Ollama => {
+            let body = serde_json::json!({
+                "model": effective_model,
+                "system": AI_FORM_SYSTEM_PROMPT,
+                "prompt": user_prompt,
+                "format": "json",
+                "stream": false
+            });
+            (effective_endpoint.to_string(), body.to_string(), None)
+        }
+        AiProvider::Gemini => {
+            let key = if !api_key.trim().is_empty() {
+                api_key.trim().to_string()
+            } else {
+                std::env::var("GEMINI_API_KEY").map_err(|_| {
+                    "Missing Gemini API key (set in Settings or GEMINI_API_KEY)".to_string()
+                })?
+            };
+            let base = effective_endpoint.trim_end_matches('/');
+            let url = format!("{base}/{effective_model}:generateContent?key={key}");
+            let body = serde_json::json!({
+                "systemInstruction": { "parts": [{ "text": AI_FORM_SYSTEM_PROMPT }] },
+                "contents": [{ "parts": [{ "text": user_prompt }] }],
+                "generationConfig": { "responseMimeType": "application/json" }
+            });
+            (url, body.to_string(), None)
+        }
+        AiProvider::OpenAi => {
+            let key = if !api_key.trim().is_empty() {
+                api_key.trim().to_string()
+            } else {
+                std::env::var("OPENAI_API_KEY").map_err(|_| {
+                    "Missing OpenAI API key (set in Settings or OPENAI_API_KEY)".to_string()
+                })?
+            };
+            let body = serde_json::json!({
+                "model": effective_model,
+                "response_format": { "type": "json_object" },
+                "messages": [
+                    { "role": "system", "content": AI_FORM_SYSTEM_PROMPT },
+                    { "role": "user", "content": user_prompt }
+                ]
+            });
+            (
+                effective_endpoint.to_string(),
+                body.to_string(),
+                Some(format!("Authorization: Bearer {key}")),
+            )
+        }
+        AiProvider::Offline => return Err("offline".to_string()),
+    };
+
+    #[allow(unused_mut)]
+    let mut cmd = std::process::Command::new(curl);
+    #[cfg(target_os = "windows")]
+    {
+        use std::os::windows::process::CommandExt;
+        cmd.creation_flags(0x0800_0000);
+    }
+    cmd.args([
+        "-fsSL",
+        "--connect-timeout",
+        "10",
+        "--max-time",
+        "45",
+        "-X",
+        "POST",
+        "-H",
+        "Content-Type: application/json",
+    ]);
+    if let Some(auth) = auth_header {
+        cmd.arg("-H").arg(auth);
+    }
+    cmd.arg("-d").arg(&body_json).arg(&url);
+
+    let output = cmd.output().map_err(|e| format!("curl failed: {e}"))?;
+    if !output.status.success() {
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        return Err(format!("HTTP error: {}", stderr.trim()));
+    }
+
+    let raw_resp = String::from_utf8_lossy(&output.stdout);
+    let parsed: serde_json::Value =
+        serde_json::from_str(&raw_resp).map_err(|e| format!("Invalid API JSON: {e}"))?;
+
+    let content_text = match provider {
+        AiProvider::Ollama => parsed
+            .get("response")
+            .and_then(|v| v.as_str())
+            .unwrap_or_default(),
+        AiProvider::Gemini => parsed
+            .pointer("/candidates/0/content/parts/0/text")
+            .and_then(|v| v.as_str())
+            .unwrap_or_default(),
+        AiProvider::OpenAi => parsed
+            .pointer("/choices/0/message/content")
+            .and_then(|v| v.as_str())
+            .unwrap_or_default(),
+        AiProvider::Offline => "",
+    };
+
+    parse_ai_form_json(content_text).map_err(|e| format!("Invalid FormDesign JSON: {e}"))
 }
 
 #[derive(Debug)]
@@ -482,6 +698,16 @@ pub enum GitCommand {
         repo_dir: PathBuf,
         branch: String,
     },
+    CreateBranch {
+        repo_dir: PathBuf,
+        branch: String,
+    },
+    StashPush {
+        repo_dir: PathBuf,
+    },
+    StashPop {
+        repo_dir: PathBuf,
+    },
     Diff {
         repo_dir: PathBuf,
         file: String,
@@ -625,6 +851,39 @@ impl GitWorker {
                         Err(err) => send_git_err(err, &tx),
                     }
                 }
+                GitCommand::CreateBranch { repo_dir, branch } => {
+                    match ide_git::create_branch(&repo_dir, &branch).await {
+                        Ok(()) => {
+                            let _ =
+                                tx.send(GitEvent::OperationMessage(Notification::info(format!(
+                                    "{}: {branch}",
+                                    lang.t("Created & switched to branch", "Yeni dal oluşturuldu")
+                                ))));
+                            send_refresh(&repo_dir, &tx).await;
+                        }
+                        Err(err) => send_git_err(err, &tx),
+                    }
+                }
+                GitCommand::StashPush { repo_dir } => {
+                    match ide_git::stash_push(&repo_dir, None).await {
+                        Ok(_) => {
+                            let _ = tx.send(GitEvent::OperationMessage(Notification::info(
+                                lang.t("Working changes stashed.", "Değişiklikler stash edildi."),
+                            )));
+                            send_refresh(&repo_dir, &tx).await;
+                        }
+                        Err(err) => send_git_err(err, &tx),
+                    }
+                }
+                GitCommand::StashPop { repo_dir } => match ide_git::stash_pop(&repo_dir).await {
+                    Ok(_) => {
+                        let _ = tx.send(GitEvent::OperationMessage(Notification::info(
+                            lang.t("Stash popped onto working tree.", "Stash geri yüklendi."),
+                        )));
+                        send_refresh(&repo_dir, &tx).await;
+                    }
+                    Err(err) => send_git_err(err, &tx),
+                },
                 GitCommand::Diff {
                     repo_dir,
                     file,

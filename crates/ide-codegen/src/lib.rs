@@ -824,9 +824,31 @@ void g_object_unref(void*);
         // Remove starter stub so stub is regenerated with all 26 event handlers too.
         let _ = fs::remove_file(created.project_dir.join("src/main_form.rs"));
         let reg = CodegenRegistry::with_builtin_generators();
+
+        // Verify all 5 targets generate cleanly for all 28 toolbox widgets.
+        for target in [
+            "csharp_avalonia",
+            "cpp_gtk4",
+            "python_pyside6",
+            "web_html",
+            "rust_egui",
+        ] {
+            let gen_files = reg
+                .generate(target, &form, "MainForm")
+                .unwrap_or_else(|e| panic!("codegen failed for target '{target}': {e}"));
+            assert!(
+                !gen_files.designer_file.content.is_empty(),
+                "empty designer output for {target}"
+            );
+            assert!(
+                !gen_files.user_stub_file.content.is_empty(),
+                "empty user stub for {target}"
+            );
+        }
+
         let files = reg
             .generate("rust_egui", &form, "MainForm")
-            .expect("generate rust_egui for all 26 widgets");
+            .expect("generate rust_egui for all widgets");
         write_generated_files(&created.project_dir, &files).expect("write generated rust files");
 
         let workspace_root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))

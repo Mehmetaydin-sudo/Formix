@@ -1,0 +1,16 @@
+# yaml-language-server: $schema=https://aka.ms/winget-manifest.installer.1.6.0.schema.json
+# Replace InstallerSha256 with the SHA-256 digest from the published GitHub Release SHA256SUMS.txt
+# before submitting to microsoft/winget-pkgs.
+PackageIdentifier: Mehmetaydin.Formix
+PackageVersion: 1.2.0
+InstallerType: zip
+NestedInstallerType: portable
+NestedInstallerFiles:
+  - RelativeFilePath: formix.exe
+    PortableCommandAlias: formix
+Installers:
+  - Architecture: x64
+    InstallerUrl: https://github.com/Mehmetaydin-sudo/Formix/releases/download/v1.2.0/formix-windows-x86_64.zip
+    InstallerSha256: REPLACE_WITH_SHA256_FROM_RELEASE_SHA256SUMS
+ManifestType: installer
+ManifestVersion: 1.6.0

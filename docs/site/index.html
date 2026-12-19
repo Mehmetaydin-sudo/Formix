@@ -1,0 +1,296 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Formix — Universal Rust IDE &amp; Visual Form Designer</title>
+  <meta name="description" content="Modular IDE and drag-and-drop Visual Form Designer written in Rust. Design once in .uidesign.json and generate Rust egui, C# Avalonia, C++ GTK4, Python PySide6, and Web HTML5." />
+  <meta property="og:title" content="Formix — Universal Rust IDE &amp; Visual Form Designer" />
+  <meta property="og:description" content="28 visual controls, 5 codegen targets, AI Prompt-to-Form, Live Preview, LSP/DAP, and built-in Git — all in one fast Rust desktop app." />
+  <meta property="og:image" content="assets/social-preview.png" />
+  <style>
+    :root {
+      --bg: #0b0f17;
+      --surface: #131a26;
+      --surface-2: #1a2333;
+      --border: #28354b;
+      --text: #e6edf3;
+      --muted: #8b949e;
+      --accent: #388bfd;
+      --rust: #f74c00;
+      --ok: #3fb950;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      background:
+        radial-gradient(900px 480px at 15% -10%, rgba(56, 139, 253, 0.14), transparent 60%),
+        radial-gradient(700px 420px at 90% 0%, rgba(247, 76, 0, 0.10), transparent 60%),
+        var(--bg);
+      color: var(--text);
+      font-family: system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+      line-height: 1.6;
+    }
+    a { color: var(--accent); text-decoration: none; }
+    a:hover { text-decoration: underline; }
+    .container { max-width: 1120px; margin: 0 auto; padding: 0 24px; }
+    nav {
+      position: sticky; top: 0; z-index: 20;
+      backdrop-filter: blur(12px);
+      background: rgba(11, 15, 23, 0.85);
+      border-bottom: 1px solid var(--border);
+    }
+    .nav-inner {
+      display: flex; align-items: center; justify-content: space-between;
+      height: 62px; gap: 16px;
+    }
+    .brand { font-weight: 800; font-size: 1.2rem; color: var(--text); display: flex; align-items: center; gap: 10px; }
+    .brand-dot {
+      width: 12px; height: 12px; border-radius: 3px;
+      background: linear-gradient(135deg, var(--rust), var(--accent));
+      display: inline-block;
+    }
+    .nav-links { display: flex; gap: 20px; align-items: center; font-size: 0.92rem; }
+    .nav-links a { color: var(--muted); }
+    .nav-links a:hover { color: var(--text); text-decoration: none; }
+    .btn {
+      display: inline-flex; align-items: center; gap: 8px;
+      background: var(--accent); color: #fff; font-weight: 600;
+      padding: 10px 18px; border-radius: 8px; border: 1px solid transparent;
+      cursor: pointer; font-size: 0.95rem;
+    }
+    .btn:hover { filter: brightness(1.08); text-decoration: none; }
+    .btn.secondary { background: var(--surface); border-color: var(--border); color: var(--text); }
+    .hero { padding: 64px 0 40px; text-align: center; }
+    .pill-row { display: flex; flex-wrap: wrap; gap: 8px; justify-content: center; margin-bottom: 20px; }
+    .pill {
+      font-size: 0.8rem; font-weight: 600; padding: 4px 12px;
+      border-radius: 999px; background: var(--surface); border: 1px solid var(--border); color: var(--text);
+    }
+    h1 { font-size: clamp(2.1rem, 5vw, 3.3rem); line-height: 1.15; margin: 0 0 16px; letter-spacing: -0.02em; }
+    .subtitle { max-width: 720px; margin: 0 auto 28px; color: var(--muted); font-size: 1.1rem; }
+    .cta-row { display: flex; flex-wrap: wrap; gap: 12px; justify-content: center; margin-bottom: 36px; }
+    .demo-frame {
+      border-radius: 12px; overflow: hidden; border: 1px solid var(--border);
+      background: var(--surface); box-shadow: 0 20px 60px rgba(0, 0, 0, 0.45);
+    }
+    .demo-frame img { width: 100%; display: block; }
+    section { padding: 48px 0; }
+    h2 { font-size: 1.75rem; margin: 0 0 12px; letter-spacing: -0.01em; }
+    .sec-lead { color: var(--muted); margin: 0 0 24px; }
+    .install-box {
+      background: var(--surface); border: 1px solid var(--border); border-radius: 12px; overflow: hidden;
+    }
+    .tab-bar { display: flex; flex-wrap: wrap; border-bottom: 1px solid var(--border); background: var(--surface-2); }
+    .tab-btn {
+      background: none; border: none; color: var(--muted); padding: 12px 18px;
+      cursor: pointer; font-weight: 600; font-size: 0.9rem; border-bottom: 2px solid transparent;
+    }
+    .tab-btn.active { color: var(--text); border-bottom-color: var(--accent); background: rgba(56, 139, 253, 0.08); }
+    .code-row {
+      display: flex; align-items: center; justify-content: space-between; gap: 12px;
+      padding: 18px 20px; font-family: ui-monospace, 'Cascadia Mono', Consolas, monospace;
+      font-size: 0.9rem; overflow-x: auto;
+    }
+    .copy-btn {
+      flex-shrink: 0; background: var(--surface-2); color: var(--text);
+      border: 1px solid var(--border); border-radius: 6px; padding: 6px 12px; cursor: pointer; font-size: 0.82rem;
+    }
+    .copy-btn:hover { border-color: var(--accent); }
+    .grid-3 { display: grid; grid-template-columns: repeat(auto-fit, minmax(290px, 1fr)); gap: 16px; }
+    .card {
+      background: var(--surface); border: 1px solid var(--border);
+      border-radius: 12px; padding: 20px;
+    }
+    .card h3 { margin: 0 0 8px; font-size: 1.08rem; }
+    .card p { margin: 0; color: var(--muted); font-size: 0.93rem; }
+    table {
+      width: 100%; border-collapse: collapse; background: var(--surface);
+      border: 1px solid var(--border); border-radius: 12px; overflow: hidden; font-size: 0.92rem;
+    }
+    th, td { text-align: left; padding: 12px 16px; border-bottom: 1px solid var(--border); }
+    th { background: var(--surface-2); color: var(--text); font-weight: 600; }
+    td code, pre code { font-family: ui-monospace, 'Cascadia Mono', Consolas, monospace; font-size: 0.86rem; }
+    code { background: rgba(255,255,255,0.06); padding: 2px 6px; border-radius: 4px; }
+    pre {
+      background: var(--surface); border: 1px solid var(--border);
+      border-radius: 10px; padding: 16px 18px; overflow-x: auto; margin: 12px 0 0;
+    }
+    pre code { background: none; padding: 0; }
+    footer {
+      border-top: 1px solid var(--border); padding: 28px 0 40px; color: var(--muted);
+      font-size: 0.9rem; display: flex; flex-wrap: wrap; justify-content: space-between; gap: 12px;
+    }
+  </style>
+</head>
+<body>
+  <nav>
+    <div class="container nav-inner">
+      <a class="brand" href="#"><span class="brand-dot"></span> Formix <span style="font-size:0.75rem;color:var(--ok);font-weight:600;">v1.2.0</span></a>
+      <div class="nav-links">
+        <a href="#install">Install</a>
+        <a href="#targets">Targets</a>
+        <a href="#features">Features</a>
+        <a href="#shortcuts">Shortcuts</a>
+        <a href="#extend">Extend</a>
+        <a class="btn" style="padding:7px 14px;font-size:0.86rem;" href="https://github.com/Mehmetaydin-sudo/Formix">GitHub</a>
+      </div>
+    </div>
+  </nav>
+
+  <main class="container">
+    <section class="hero">
+      <div class="pill-row">
+        <span class="pill">🦀 Built in Rust</span>
+        <span class="pill">🎨 28 Visual Controls</span>
+        <span class="pill">✨ AI Prompt-to-Form</span>
+        <span class="pill">▶ Instant Live Preview</span>
+        <span class="pill">Windows · Linux · macOS</span>
+      </div>
+      <h1>Design Once in JSON.<br />Generate Native UI Everywhere.</h1>
+      <p class="subtitle">
+        <strong>Formix</strong> is an open-source, modular IDE and drag-and-drop Visual Form Designer written from scratch in Rust.
+        Build visual layouts in <code>.uidesign.json</code> and export clean native code for
+        <strong>Rust egui</strong>, <strong>C# Avalonia</strong>, <strong>C++ GTK4</strong>, <strong>Python PySide6</strong>, and <strong>Web HTML5</strong>
+        — without ever overwriting your handwritten logic.
+      </p>
+      <div class="cta-row">
+        <a class="btn" href="#install">One-Line Install</a>
+        <a class="btn secondary" href="https://github.com/Mehmetaydin-sudo/Formix/releases/latest">Download Releases</a>
+        <a class="btn secondary" href="https://github.com/Mehmetaydin-sudo/Formix">View Source (MIT)</a>
+      </div>
+      <div class="demo-frame">
+        <img src="assets/demo.gif" alt="Formix IDE interactive visual form designer demo" />
+      </div>
+    </section>
+
+    <section id="install">
+      <h2>One-Line Installation</h2>
+      <p class="sec-lead">Prebuilt binaries with automatic SHA-256 verification. No Rust toolchain required.</p>
+      <div class="install-box">
+        <div class="tab-bar">
+          <button class="tab-btn active" onclick="showInstall('win', this)">Windows (PowerShell)</button>
+          <button class="tab-btn" onclick="showInstall('linux', this)">Linux (Bash)</button>
+          <button class="tab-btn" onclick="showInstall('mac', this)">macOS (arm64)</button>
+          <button class="tab-btn" onclick="showInstall('aur', this)">Arch Linux (AUR)</button>
+        </div>
+        <div class="code-row">
+          <code id="install-cmd">irm https://raw.githubusercontent.com/Mehmetaydin-sudo/Formix/main/scripts/install-windows.ps1 | iex</code>
+          <button class="copy-btn" onclick="copyInstall(this)">Copy</button>
+        </div>
+      </div>
+    </section>
+
+    <section id="targets">
+      <h2>5 Built-in Code Generation Targets</h2>
+      <p class="sec-lead">Every target enforces strict separation: designer files regenerate on save, user logic files are protected forever.</p>
+      <table>
+        <thead>
+          <tr>
+            <th>Target</th>
+            <th>ID</th>
+            <th>Auto-Generated Designer File</th>
+            <th>Protected User Logic File</th>
+            <th>One-Click F5 Run</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr><td><strong>Rust (egui / eframe)</strong></td><td><code>rust_egui</code></td><td><code>src/main_form_ui.rs</code></td><td><code>src/main_form.rs</code></td><td><code>cargo run</code></td></tr>
+          <tr><td><strong>C# (Avalonia UI)</strong></td><td><code>csharp_avalonia</code></td><td><code>MainForm.designer.cs</code></td><td><code>MainForm.cs</code></td><td><code>dotnet run</code></td></tr>
+          <tr><td><strong>C++ (GTK4)</strong></td><td><code>cpp_gtk4</code></td><td><code>main_form_ui.hpp</code></td><td><code>main_form.cpp</code></td><td><code>cmake --build</code></td></tr>
+          <tr><td><strong>Python (PySide6 / Qt6)</strong></td><td><code>python_pyside6</code></td><td><code>main_form_ui.py</code></td><td><code>main_form.py</code></td><td><code>python main.py</code></td></tr>
+          <tr><td><strong>Web (HTML5 / CSS3 / JS)</strong></td><td><code>web_html</code></td><td><code>main_form.html</code></td><td><code>main_form.js</code></td><td>Browser / static serve</td></tr>
+        </tbody>
+      </table>
+    </section>
+
+    <section id="features">
+      <h2>Everything Built In</h2>
+      <p class="sec-lead">10-crate Rust workspace engineered for instant startup and responsive visual editing.</p>
+      <div class="grid-3">
+        <div class="card">
+          <h3>28 Categorized Controls &amp; Reparenting</h3>
+          <p><code>StackPanel</code>, <code>Grid</code>, <code>TabControl</code>, <code>MenuBar</code>, <code>ToolBar</code>, <code>ToggleSwitch</code>, <code>DatePicker</code>, <code>TreeView</code>, and more — drag directly into containers with snap guides.</p>
+        </div>
+        <div class="card">
+          <h3>✨ AI Prompt-to-Form (Local &amp; Cloud)</h3>
+          <p>Describe your layout in English or Turkish. Works instantaneously offline or connects to local <strong>Ollama</strong>, <strong>Gemini</strong>, or <strong>OpenAI</strong> APIs.</p>
+        </div>
+        <div class="card">
+          <h3>▶ Zero-Compile Live Preview</h3>
+          <p>Test your form interactively right inside Formix with live state, real inputs, toggles, sliders, and a real-time Event Trace log.</p>
+        </div>
+        <div class="card">
+          <h3>Reusable Custom Components</h3>
+          <p>Save any widget or container subtree into <code>.formix-components.json</code> and stamp fresh instances across forms with automatic unique IDs.</p>
+        </div>
+        <div class="card">
+          <h3>Tree-sitter, LSP &amp; DAP Debugger</h3>
+          <p>Incremental highlighting (C/C++/C#/Python/Rust), Go to Definition (<code>F12</code>), Rename (<code>F2</code>), Format (<code>Shift+Alt+F</code>), and breakpoint debugging.</p>
+        </div>
+        <div class="card">
+          <h3>Built-in Async Git &amp; Split View</h3>
+          <p>Stage/unstage, diff viewer, branch creation, stash/pop, two-pane Split View (<code>Ctrl+\</code>), EN/TR localization, and one-click self-updater.</p>
+        </div>
+      </div>
+    </section>
+
+    <section id="shortcuts">
+      <h2>Keyboard Shortcuts</h2>
+      <table>
+        <thead>
+          <tr><th>Shortcut</th><th>Action</th><th>Shortcut</th><th>Action</th></tr>
+        </thead>
+        <tbody>
+          <tr><td><code>Ctrl+Shift+P</code></td><td>Command Palette</td><td><code>Ctrl+P</code></td><td>Quick Open File</td></tr>
+          <tr><td><code>Ctrl+F</code> / <code>Ctrl+H</code></td><td>Find / Find &amp; Replace</td><td><code>Ctrl+Shift+F</code></td><td>Workspace Search</td></tr>
+          <tr><td><code>F12</code> / <code>F2</code></td><td>Go to Definition / Rename Symbol</td><td><code>Shift+Alt+F</code></td><td>Format Document (LSP)</td></tr>
+          <tr><td><code>Alt+↑</code> / <code>Alt+↓</code></td><td>Move Line Up / Down</td><td><code>Shift+Alt+↓</code></td><td>Duplicate Line(s)</td></tr>
+          <tr><td><code>Ctrl+\</code></td><td>Toggle Split View</td><td><code>Ctrl+,</code></td><td>Open Settings</td></tr>
+          <tr><td><code>F7</code> / <code>F5</code></td><td>Build / Run (or Continue Debug)</td><td><code>Ctrl+F5</code></td><td>Start DAP Debugger</td></tr>
+        </tbody>
+      </table>
+    </section>
+
+    <section id="extend">
+      <h2>Add a Custom CodeGenerator in 15 Minutes</h2>
+      <p class="sec-lead">Implement one Rust trait in <code>crates/ide-codegen</code> and register it in <code>CodegenRegistry</code>:</p>
+      <pre><code>pub trait CodeGenerator: Send + Sync {
+    fn target_id(&amp;self) -&gt; &amp;str;       // e.g. "rust_slint"
+    fn display_name(&amp;self) -&gt; &amp;str;    // e.g. "Rust (Slint)"
+    fn generate(&amp;self, doc: &amp;UiDocument, form_name: &amp;str)
+        -&gt; Result&lt;GeneratedFiles, CodegenError&gt;;
+}</code></pre>
+    </section>
+
+    <footer>
+      <span>Formix — Licensed under the MIT License.</span>
+      <span>
+        <a href="https://github.com/Mehmetaydin-sudo/Formix">GitHub</a> ·
+        <a href="https://github.com/Mehmetaydin-sudo/Formix/releases">Releases</a> ·
+        <a href="https://github.com/Mehmetaydin-sudo/Formix/blob/main/CHANGELOG.md">Changelog</a>
+      </span>
+    </footer>
+  </main>
+
+  <script>
+    const INSTALL_CMDS = {
+      win: 'irm https://raw.githubusercontent.com/Mehmetaydin-sudo/Formix/main/scripts/install-windows.ps1 | iex',
+      linux: 'curl -fsSL https://raw.githubusercontent.com/Mehmetaydin-sudo/Formix/main/scripts/install-linux.sh | bash',
+      mac: 'curl -fsSL https://raw.githubusercontent.com/Mehmetaydin-sudo/Formix/main/scripts/install-macos.sh | bash',
+      aur: 'cd packaging/arch && makepkg -p PKGBUILD-bin -si'
+    };
+    function showInstall(key, btn) {
+      document.getElementById('install-cmd').textContent = INSTALL_CMDS[key];
+      document.querySelectorAll('.tab-btn').forEach(b => b.classList.remove('active'));
+      btn.classList.add('active');
+    }
+    function copyInstall(btn) {
+      const cmd = document.getElementById('install-cmd').textContent;
+      navigator.clipboard?.writeText(cmd);
+      btn.textContent = 'Copied!';
+      setTimeout(() => { btn.textContent = 'Copy'; }, 1600);
+    }
+  </script>
+</body>
+</html>

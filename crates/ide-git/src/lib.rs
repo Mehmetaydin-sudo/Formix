@@ -431,6 +431,38 @@ pub async fn checkout(repo_dir: &Path, branch: &str) -> Result<(), GitError> {
     Ok(())
 }
 
+/// Creates and checks out a new local branch (`git checkout -b <branch>`).
+pub async fn create_branch(repo_dir: &Path, branch: &str) -> Result<(), GitError> {
+    let clean = branch.trim();
+    if clean.is_empty() || clean.contains(char::is_whitespace) || clean.starts_with('-') {
+        return Err(GitError::CommandFailed {
+            command: "git checkout -b".to_string(),
+            stderr: format!("Geçersiz dal adı / Invalid branch name: '{branch}'"),
+        });
+    }
+    let _ = run_git(repo_dir, &["checkout", "-b", clean]).await?;
+    Ok(())
+}
+
+/// Stashes tracked and untracked working-tree changes (`git stash push -u`).
+pub async fn stash_push(repo_dir: &Path, message: Option<&str>) -> Result<String, GitError> {
+    match message.map(str::trim).filter(|m| !m.is_empty()) {
+        Some(msg) => run_git(repo_dir, &["stash", "push", "-u", "-m", msg]).await,
+        None => run_git(repo_dir, &["stash", "push", "-u"]).await,
+    }
+}
+
+/// Pops the latest stash entry back onto the working tree (`git stash pop`).
+pub async fn stash_pop(repo_dir: &Path) -> Result<String, GitError> {
+    run_git(repo_dir, &["stash", "pop"]).await
+}
+
+/// Returns line-by-line authorship summary (`git blame --date=short`) for a repo-relative file.
+pub async fn blame_file(repo_dir: &Path, file_path: &str) -> Result<String, GitError> {
+    let _ = resolve_repo_relative_path(repo_dir, file_path)?;
+    run_git(repo_dir, &["blame", "--date=short", "--", file_path]).await
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -546,6 +578,24 @@ mod tests {
             st_tr.untracked
         );
         assert!(discard(&repo, "../outside.txt", true).await.is_err());
+
+        // Test create_branch, blame_file, and stash_push/pop
+        create_branch(&repo, "feature/v12")
+            .await
+            .expect("create branch");
+        let st_br = status(&repo).await.expect("status on new branch");
+        assert_eq!(st_br.branch, "feature/v12");
+
+        let blame = blame_file(&repo, "hello.txt").await.expect("blame file");
+        assert!(blame.contains("Formix Test"));
+
+        std::fs::write(repo.join("hello.txt"), "stashed edit\n").expect("write stash edit");
+        let _ = stash_push(&repo, Some("wip")).await.expect("stash push");
+        let st_clean = status(&repo).await.expect("status after stash");
+        assert_eq!(st_clean.unstaged.len(), 0);
+        let _ = stash_pop(&repo).await.expect("stash pop");
+        let st_restored = status(&repo).await.expect("status after stash pop");
+        assert_eq!(st_restored.unstaged.len(), 1);
 
         let _ = std::fs::remove_dir_all(&repo);
     }

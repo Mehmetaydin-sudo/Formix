@@ -1,0 +1,607 @@
+use egui::{Color32, CornerRadius, RichText, ScrollArea, Ui};
+use ide_core::UiLanguage;
+use ide_designer::{FormDesign, Orientation, WidgetKind, WidgetNode};
+use std::collections::HashMap;
+
+/// Runtime state powering Formix's instant zero-compile Live Preview window.
+#[derive(Debug, Default)]
+pub struct LivePreviewState {
+    pub open: bool,
+    texts: HashMap<String, String>,
+    bools: HashMap<String, bool>,
+    numbers: HashMap<String, f32>,
+    indices: HashMap<String, usize>,
+    event_log: Vec<String>,
+}
+
+impl LivePreviewState {
+    /// Resets interactive widget values from the current `FormDesign` and opens the preview.
+    pub fn open_for(&mut self, design: &FormDesign) {
+        self.texts.clear();
+        self.bools.clear();
+        self.numbers.clear();
+        self.indices.clear();
+        self.event_log.clear();
+        self.seed_recursive(&design.root);
+        self.open = true;
+    }
+
+    fn seed_recursive(&mut self, node: &WidgetNode) {
+        match node.kind {
+            WidgetKind::TextBox
+            | WidgetKind::TextArea
+            | WidgetKind::PasswordBox
+            | WidgetKind::DatePicker => {
+                self.texts.insert(node.id.clone(), node.text.clone());
+            }
+            WidgetKind::CheckBox
+            | WidgetKind::RadioButton
+            | WidgetKind::ToggleButton
+            | WidgetKind::ToggleSwitch => {
+                self.bools.insert(node.id.clone(), node.checked);
+            }
+            WidgetKind::Slider | WidgetKind::NumericUpDown => {
+                self.numbers.insert(node.id.clone(), node.value);
+            }
+            WidgetKind::ComboBox
+            | WidgetKind::ListBox
+            | WidgetKind::TreeView
+            | WidgetKind::TabControl => {
+                self.indices.insert(node.id.clone(), node.selected_index);
+            }
+            _ => {}
+        }
+        for child in &node.children {
+            self.seed_recursive(child);
+        }
+    }
+
+    fn push_event(&mut self, widget_id: &str, event_key: &str, handler: Option<&String>) {
+        let entry = match handler {
+            Some(h) if !h.trim().is_empty() => format!("▶ {widget_id}.{event_key} → {h}()"),
+            _ => format!("▶ {widget_id}.{event_key}"),
+        };
+        self.event_log.push(entry);
+        if self.event_log.len() > 25 {
+            self.event_log.remove(0);
+        }
+    }
+}
+
+pub fn render_live_preview_window(
+    ctx: &egui::Context,
+    design: &FormDesign,
+    state: &mut LivePreviewState,
+    lang: UiLanguage,
+) {
+    if !state.open {
+        return;
+    }
+
+    let title = format!(
+        "▶ {} — {}",
+        lang.t("Live Preview", "Canlı Önizleme"),
+        if design.root.text.is_empty() {
+            &design.name
+        } else {
+            &design.root.text
+        }
+    );
+
+    let mut keep_open = state.open;
+    let mut reset_requested = false;
+
+    egui::Window::new(title)
+        .open(&mut keep_open)
+        .resizable(true)
+        .default_size([
+            design.root.width.clamp(360.0, 920.0),
+            (design.root.height + 110.0).clamp(280.0, 720.0),
+        ])
+        .show(ctx, |ui| {
+            ui.horizontal(|ui| {
+                ui.label(
+                    RichText::new(lang.t(
+                        "Interactive runtime preview — click, type, toggle & test events live.",
+                        "Etkileşimli önizleme — tıklayın, yazın ve olayları canlı test edin.",
+                    ))
+                    .small()
+                    .weak(),
+                );
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if ui.small_button(lang.t("Reset", "Sıfırla")).clicked() {
+                        reset_requested = true;
+                    }
+                });
+            });
+            ui.separator();
+
+            ScrollArea::both()
+                .id_salt("live_preview_body_scroll")
+                .max_height((ui.available_height() - 90.0).max(160.0))
+                .show(ui, |ui| {
+                    ui.vertical(|ui| {
+                        ui.spacing_mut().item_spacing = egui::vec2(8.0, 8.0);
+                        for child in &design.root.children {
+                            render_preview_widget(ui, child, state);
+                        }
+                    });
+                });
+
+            ui.separator();
+            ui.horizontal(|ui| {
+                ui.label(
+                    RichText::new(lang.t("Event Trace", "Olay Günlüğü"))
+                        .small()
+                        .strong(),
+                );
+                if ui
+                    .small_button(lang.t("Clear", "Temizle"))
+                    .clicked()
+                {
+                    state.event_log.clear();
+                }
+            });
+            ScrollArea::vertical()
+                .id_salt("live_preview_events_scroll")
+                .max_height(60.0)
+                .stick_to_bottom(true)
+                .show(ui, |ui| {
+                    if state.event_log.is_empty() {
+                        ui.label(
+                            RichText::new(lang.t(
+                                "Interact with controls above to see triggered events...",
+                                "Tetiklenen olayları görmek için yukarıdaki bileşenlerle etkileşime girin...",
+                            ))
+                            .small()
+                            .weak(),
+                        );
+                    } else {
+                        for line in &state.event_log {
+                            ui.label(RichText::new(line).monospace().small());
+                        }
+                    }
+                });
+        });
+
+    state.open = keep_open;
+    if reset_requested {
+        state.open_for(design);
+    }
+}
+
+fn render_preview_widget(ui: &mut Ui, node: &WidgetNode, state: &mut LivePreviewState) {
+    if !node.style.visible {
+        return;
+    }
+
+    ui.add_enabled_ui(node.style.enabled, |ui| match node.kind {
+        WidgetKind::Window | WidgetKind::Panel => {
+            egui::Frame::group(ui.style()).show(ui, |ui| {
+                for child in &node.children {
+                    render_preview_widget(ui, child, state);
+                }
+            });
+        }
+        WidgetKind::StackPanel => match node.layout_props.stack_panel.orientation {
+            Orientation::Horizontal => {
+                ui.horizontal(|ui| {
+                    for child in &node.children {
+                        render_preview_widget(ui, child, state);
+                    }
+                });
+            }
+            Orientation::Vertical => {
+                ui.vertical(|ui| {
+                    for child in &node.children {
+                        render_preview_widget(ui, child, state);
+                    }
+                });
+            }
+        },
+        WidgetKind::Grid => {
+            let cols = node.layout_props.grid.columns.len().max(1);
+            egui::Grid::new(("preview_grid", &node.id))
+                .spacing([8.0, 8.0])
+                .show(ui, |ui| {
+                    for (idx, child) in node.children.iter().enumerate() {
+                        render_preview_widget(ui, child, state);
+                        if (idx + 1) % cols == 0 {
+                            ui.end_row();
+                        }
+                    }
+                    if !node.children.len().is_multiple_of(cols) {
+                        ui.end_row();
+                    }
+                });
+        }
+        WidgetKind::GroupBox => {
+            egui::Frame::group(ui.style()).show(ui, |ui| {
+                ui.label(RichText::new(&node.text).strong());
+                ui.separator();
+                for child in &node.children {
+                    render_preview_widget(ui, child, state);
+                }
+            });
+        }
+        WidgetKind::ScrollViewer => {
+            ScrollArea::both()
+                .id_salt(("preview_scroll", &node.id))
+                .max_height(node.height.max(100.0))
+                .show(ui, |ui| {
+                    for child in &node.children {
+                        render_preview_widget(ui, child, state);
+                    }
+                });
+        }
+        WidgetKind::TabControl => {
+            let tabs = if node.items.is_empty() {
+                vec!["Tab 1".to_string(), "Tab 2".to_string()]
+            } else {
+                node.items.clone()
+            };
+            let active = state.indices.entry(node.id.clone()).or_insert(0);
+            let mut changed = false;
+            ui.horizontal(|ui| {
+                for (i, t) in tabs.iter().enumerate() {
+                    if ui.selectable_value(active, i, t).changed() {
+                        changed = true;
+                    }
+                }
+            });
+            if changed {
+                state.push_event(
+                    &node.id,
+                    "on_selection_changed",
+                    node.events.get("on_selection_changed"),
+                );
+            }
+            egui::Frame::group(ui.style()).show(ui, |ui| {
+                for child in &node.children {
+                    render_preview_widget(ui, child, state);
+                }
+            });
+        }
+        WidgetKind::MenuBar | WidgetKind::ToolBar => {
+            let items = if node.items.is_empty() {
+                if node.kind == WidgetKind::MenuBar {
+                    vec!["File".into(), "Edit".into(), "View".into(), "Help".into()]
+                } else {
+                    vec!["New".into(), "Open".into(), "Save".into(), "Run".into()]
+                }
+            } else {
+                node.items.clone()
+            };
+            let mut clicked_item = None;
+            egui::Frame::group(ui.style()).show(ui, |ui| {
+                ui.horizontal_wrapped(|ui| {
+                    for item in &items {
+                        if ui.button(item).clicked() {
+                            clicked_item = Some(item.clone());
+                        }
+                    }
+                });
+            });
+            if let Some(item) = clicked_item {
+                state.push_event(
+                    &format!("{}[{item}]", node.id),
+                    "on_click",
+                    node.events.get("on_click"),
+                );
+            }
+        }
+        WidgetKind::Button => {
+            if ui
+                .add_sized(
+                    [node.width.max(60.0), node.height.max(26.0)],
+                    egui::Button::new(
+                        RichText::new(&node.text).size(node.style.font_size.max(11.0)),
+                    ),
+                )
+                .clicked()
+            {
+                state.push_event(&node.id, "on_click", node.events.get("on_click"));
+            }
+        }
+        WidgetKind::ToggleButton => {
+            let val = *state.bools.entry(node.id.clone()).or_insert(node.checked);
+            if ui
+                .add_sized(
+                    [node.width.max(60.0), node.height.max(26.0)],
+                    egui::Button::new(&node.text).selected(val),
+                )
+                .clicked()
+            {
+                state.bools.insert(node.id.clone(), !val);
+                state.push_event(
+                    &node.id,
+                    "on_checked_changed",
+                    node.events.get("on_checked_changed"),
+                );
+            }
+        }
+        WidgetKind::LinkButton => {
+            if ui.link(&node.text).clicked() {
+                state.push_event(&node.id, "on_click", node.events.get("on_click"));
+            }
+        }
+        WidgetKind::TextBox => {
+            let buf = state
+                .texts
+                .entry(node.id.clone())
+                .or_insert_with(|| node.text.clone());
+            if ui
+                .add(
+                    egui::TextEdit::singleline(buf)
+                        .desired_width(node.width.max(120.0))
+                        .hint_text(&node.placeholder),
+                )
+                .changed()
+            {
+                state.push_event(
+                    &node.id,
+                    "on_text_changed",
+                    node.events.get("on_text_changed"),
+                );
+            }
+        }
+        WidgetKind::TextArea => {
+            let buf = state
+                .texts
+                .entry(node.id.clone())
+                .or_insert_with(|| node.text.clone());
+            if ui
+                .add(
+                    egui::TextEdit::multiline(buf)
+                        .desired_width(node.width.max(160.0))
+                        .desired_rows(4)
+                        .hint_text(&node.placeholder),
+                )
+                .changed()
+            {
+                state.push_event(
+                    &node.id,
+                    "on_text_changed",
+                    node.events.get("on_text_changed"),
+                );
+            }
+        }
+        WidgetKind::PasswordBox => {
+            let buf = state
+                .texts
+                .entry(node.id.clone())
+                .or_insert_with(|| node.text.clone());
+            if ui
+                .add(
+                    egui::TextEdit::singleline(buf)
+                        .password(true)
+                        .desired_width(node.width.max(120.0))
+                        .hint_text(&node.placeholder),
+                )
+                .changed()
+            {
+                state.push_event(
+                    &node.id,
+                    "on_text_changed",
+                    node.events.get("on_text_changed"),
+                );
+            }
+        }
+        WidgetKind::NumericUpDown => {
+            let max_v = node.max_value.max(node.min_value + 1.0);
+            let val = state.numbers.entry(node.id.clone()).or_insert(node.value);
+            if ui
+                .add(egui::DragValue::new(val).range(node.min_value..=max_v))
+                .changed()
+            {
+                state.push_event(
+                    &node.id,
+                    "on_value_changed",
+                    node.events.get("on_value_changed"),
+                );
+            }
+        }
+        WidgetKind::CheckBox => {
+            let val = state.bools.entry(node.id.clone()).or_insert(node.checked);
+            if ui.checkbox(val, &node.text).changed() {
+                state.push_event(
+                    &node.id,
+                    "on_checked_changed",
+                    node.events.get("on_checked_changed"),
+                );
+            }
+        }
+        WidgetKind::RadioButton => {
+            let val = state.bools.entry(node.id.clone()).or_insert(node.checked);
+            if ui.radio(*val, &node.text).clicked() {
+                *val = !*val;
+                state.push_event(
+                    &node.id,
+                    "on_checked_changed",
+                    node.events.get("on_checked_changed"),
+                );
+            }
+        }
+        WidgetKind::ToggleSwitch => {
+            let val = state.bools.entry(node.id.clone()).or_insert(node.checked);
+            let mut toggled = false;
+            ui.horizontal(|ui| {
+                let (rect, resp) =
+                    ui.allocate_exact_size(egui::vec2(36.0, 20.0), egui::Sense::click());
+                if resp.clicked() {
+                    *val = !*val;
+                    toggled = true;
+                }
+                let radius = rect.height() * 0.5;
+                let bg = if *val {
+                    Color32::from_rgb(56, 139, 253)
+                } else {
+                    Color32::from_gray(90)
+                };
+                ui.painter()
+                    .rect_filled(rect, CornerRadius::same(radius as u8), bg);
+                let kx = if *val {
+                    rect.right() - radius
+                } else {
+                    rect.left() + radius
+                };
+                ui.painter().circle_filled(
+                    egui::pos2(kx, rect.center().y),
+                    radius - 2.5,
+                    Color32::WHITE,
+                );
+                ui.label(&node.text);
+            });
+            if toggled {
+                state.push_event(
+                    &node.id,
+                    "on_checked_changed",
+                    node.events.get("on_checked_changed"),
+                );
+            }
+        }
+        WidgetKind::ComboBox => {
+            let items = if node.items.is_empty() {
+                vec!["Option 1".to_string(), "Option 2".to_string()]
+            } else {
+                node.items.clone()
+            };
+            let sel = state
+                .indices
+                .entry(node.id.clone())
+                .or_insert(node.selected_index);
+            let current = items.get(*sel).cloned().unwrap_or_default();
+            let mut changed = false;
+            egui::ComboBox::from_id_salt(("preview_combo", &node.id))
+                .width(node.width.max(120.0))
+                .selected_text(current)
+                .show_ui(ui, |ui| {
+                    for (i, item) in items.iter().enumerate() {
+                        if ui.selectable_value(sel, i, item).changed() {
+                            changed = true;
+                        }
+                    }
+                });
+            if changed {
+                state.push_event(
+                    &node.id,
+                    "on_selection_changed",
+                    node.events.get("on_selection_changed"),
+                );
+            }
+        }
+        WidgetKind::DatePicker => {
+            let buf = state
+                .texts
+                .entry(node.id.clone())
+                .or_insert_with(|| node.text.clone());
+            if ui
+                .add(
+                    egui::TextEdit::singleline(buf)
+                        .desired_width(140.0)
+                        .hint_text("YYYY-MM-DD"),
+                )
+                .changed()
+            {
+                state.push_event(
+                    &node.id,
+                    "on_date_changed",
+                    node.events.get("on_date_changed"),
+                );
+            }
+        }
+        WidgetKind::Label => {
+            ui.label(RichText::new(&node.text).size(node.style.font_size.max(10.0)));
+        }
+        WidgetKind::Image => {
+            egui::Frame::group(ui.style()).show(ui, |ui| {
+                ui.label(format!("🖼 {}", node.text));
+            });
+        }
+        WidgetKind::Separator => {
+            ui.separator();
+        }
+        WidgetKind::Slider => {
+            let max_v = node.max_value.max(node.min_value + 1.0);
+            let val = state.numbers.entry(node.id.clone()).or_insert(node.value);
+            if ui
+                .add(egui::Slider::new(val, node.min_value..=max_v))
+                .changed()
+            {
+                state.push_event(
+                    &node.id,
+                    "on_value_changed",
+                    node.events.get("on_value_changed"),
+                );
+            }
+        }
+        WidgetKind::ProgressBar => {
+            ui.add(
+                egui::ProgressBar::new(node.normalized_value_ratio())
+                    .desired_width(node.width.max(140.0))
+                    .show_percentage(),
+            );
+        }
+        WidgetKind::ListBox => {
+            let items = if node.items.is_empty() {
+                vec!["Item 1".to_string(), "Item 2".to_string()]
+            } else {
+                node.items.clone()
+            };
+            let sel = state
+                .indices
+                .entry(node.id.clone())
+                .or_insert(node.selected_index);
+            let mut changed = false;
+            egui::Frame::group(ui.style()).show(ui, |ui| {
+                for (i, item) in items.iter().enumerate() {
+                    if ui.selectable_value(sel, i, item).changed() {
+                        changed = true;
+                    }
+                }
+            });
+            if changed {
+                state.push_event(
+                    &node.id,
+                    "on_selection_changed",
+                    node.events.get("on_selection_changed"),
+                );
+            }
+        }
+        WidgetKind::TreeView => {
+            let items = if node.items.is_empty() {
+                vec!["Root".to_string(), "Child".to_string()]
+            } else {
+                node.items.clone()
+            };
+            let sel = state
+                .indices
+                .entry(node.id.clone())
+                .or_insert(node.selected_index);
+            let mut changed = false;
+            egui::Frame::group(ui.style()).show(ui, |ui| {
+                egui::CollapsingHeader::new(&node.text)
+                    .default_open(true)
+                    .show(ui, |ui| {
+                        for (i, item) in items.iter().enumerate() {
+                            if ui.selectable_value(sel, i, item).changed() {
+                                changed = true;
+                            }
+                        }
+                    });
+            });
+            if changed {
+                state.push_event(
+                    &node.id,
+                    "on_selection_changed",
+                    node.events.get("on_selection_changed"),
+                );
+            }
+        }
+        WidgetKind::StatusBar => {
+            egui::Frame::group(ui.style()).show(ui, |ui| {
+                ui.label(RichText::new(&node.text).small().weak());
+            });
+        }
+    });
+}

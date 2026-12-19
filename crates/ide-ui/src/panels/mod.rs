@@ -4,6 +4,7 @@ pub mod explorer;
 pub mod git;
 pub mod inspector;
 pub mod palette;
+pub mod preview;
 pub mod settings;
 pub mod split;
 pub mod status_bar;

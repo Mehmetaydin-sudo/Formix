@@ -182,6 +182,47 @@ impl ThemePalette {
     }
 }
 
+/// Optional AI backend for the Prompt-to-Form visual layout generator.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub enum AiProvider {
+    #[default]
+    Offline,
+    Ollama,
+    Gemini,
+    OpenAi,
+}
+
+impl AiProvider {
+    pub const ALL: [Self; 4] = [Self::Offline, Self::Ollama, Self::Gemini, Self::OpenAi];
+
+    pub const fn display_name(self) -> &'static str {
+        match self {
+            Self::Offline => "Offline (Built-in)",
+            Self::Ollama => "Ollama (Local LLM)",
+            Self::Gemini => "Google Gemini API",
+            Self::OpenAi => "OpenAI-Compatible API",
+        }
+    }
+
+    pub const fn default_endpoint(self) -> &'static str {
+        match self {
+            Self::Offline => "",
+            Self::Ollama => "http://localhost:11434/api/generate",
+            Self::Gemini => "https://generativelanguage.googleapis.com/v1beta/models",
+            Self::OpenAi => "https://api.openai.com/v1/chat/completions",
+        }
+    }
+
+    pub const fn default_model(self) -> &'static str {
+        match self {
+            Self::Offline => "",
+            Self::Ollama => "qwen2.5-coder:7b",
+            Self::Gemini => "gemini-2.5-flash",
+            Self::OpenAi => "gpt-4o-mini",
+        }
+    }
+}
+
 fn default_editor_font_size() -> f32 {
     14.0
 }
@@ -241,6 +282,15 @@ pub struct AppSettings {
     pub show_bottom_terminal: bool,
     #[serde(default = "default_profiles_dir")]
     pub profiles_dir: PathBuf,
+
+    #[serde(default)]
+    pub ai_provider: AiProvider,
+    #[serde(default)]
+    pub ai_endpoint: String,
+    #[serde(default)]
+    pub ai_model: String,
+    #[serde(default)]
+    pub ai_api_key: String,
 }
 
 /// Backwards-compatible alias kept for earlier crate imports.
@@ -264,6 +314,10 @@ impl Default for AppSettings {
             show_right_inspector: true,
             show_bottom_terminal: true,
             profiles_dir: default_profiles_dir(),
+            ai_provider: AiProvider::Offline,
+            ai_endpoint: String::new(),
+            ai_model: String::new(),
+            ai_api_key: String::new(),
         }
     }
 }

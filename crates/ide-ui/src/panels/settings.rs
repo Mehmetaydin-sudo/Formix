@@ -1,5 +1,5 @@
 use egui::{Color32, RichText};
-use ide_core::{AppSettings, ThemeMode, ThemePalette, UiLanguage};
+use ide_core::{AiProvider, AppSettings, ThemeMode, ThemePalette, UiLanguage};
 
 #[derive(Debug, Default)]
 pub struct SettingsModalState {
@@ -249,6 +249,89 @@ pub fn render_settings_modal(
                         action.changed = true;
                     }
                     ui.end_row();
+                });
+
+            ui.add_space(10.0);
+            ui.separator();
+            ui.add_space(4.0);
+
+            // --- AI Form Generator ---
+            ui.label(
+                RichText::new(lang.t("AI Form Generator", "AI Form Oluşturucu"))
+                    .strong()
+                    .color(accent),
+            );
+            ui.add_space(4.0);
+
+            egui::Grid::new("settings_ai_grid")
+                .num_columns(2)
+                .spacing([16.0, 8.0])
+                .show(ui, |ui| {
+                    ui.label(lang.t("Provider", "Sağlayıcı"));
+                    egui::ComboBox::from_id_salt("settings_ai_provider")
+                        .width(220.0)
+                        .selected_text(settings.ai_provider.display_name())
+                        .show_ui(ui, |ui| {
+                            for provider in AiProvider::ALL {
+                                if ui
+                                    .selectable_value(
+                                        &mut settings.ai_provider,
+                                        provider,
+                                        provider.display_name(),
+                                    )
+                                    .changed()
+                                {
+                                    settings.ai_endpoint = provider.default_endpoint().to_string();
+                                    settings.ai_model = provider.default_model().to_string();
+                                    action.changed = true;
+                                }
+                            }
+                        });
+                    ui.end_row();
+
+                    if settings.ai_provider != AiProvider::Offline {
+                        ui.label(lang.t("Endpoint URL", "Uç Nokta URL"));
+                        if ui
+                            .add(
+                                egui::TextEdit::singleline(&mut settings.ai_endpoint)
+                                    .desired_width(280.0)
+                                    .hint_text(settings.ai_provider.default_endpoint()),
+                            )
+                            .changed()
+                        {
+                            action.changed = true;
+                        }
+                        ui.end_row();
+
+                        ui.label(lang.t("Model", "Model"));
+                        if ui
+                            .add(
+                                egui::TextEdit::singleline(&mut settings.ai_model)
+                                    .desired_width(220.0)
+                                    .hint_text(settings.ai_provider.default_model()),
+                            )
+                            .changed()
+                        {
+                            action.changed = true;
+                        }
+                        ui.end_row();
+
+                        if settings.ai_provider != AiProvider::Ollama {
+                            ui.label(lang.t("API Key (optional env)", "API Anahtarı (opsiyonel)"));
+                            if ui
+                                .add(
+                                    egui::TextEdit::singleline(&mut settings.ai_api_key)
+                                        .password(true)
+                                        .desired_width(240.0)
+                                        .hint_text("GEMINI_API_KEY / OPENAI_API_KEY"),
+                                )
+                                .changed()
+                            {
+                                action.changed = true;
+                            }
+                            ui.end_row();
+                        }
+                    }
                 });
 
             ui.add_space(10.0);

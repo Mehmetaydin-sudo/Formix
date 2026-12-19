@@ -1,0 +1,24 @@
+# yaml-language-server: $schema=https://aka.ms/winget-manifest.defaultLocale.1.6.0.schema.json
+PackageIdentifier: Mehmetaydin.Formix
+PackageVersion: 1.2.0
+PackageLocale: en-US
+Publisher: MehmetAydin
+PublisherUrl: https://github.com/Mehmetaydin-sudo/Formix
+PublisherSupportUrl: https://github.com/Mehmetaydin-sudo/Formix/issues
+PackageName: Formix IDE
+PackageUrl: https://mehmetaydin-sudo.github.io/Formix/
+License: MIT
+LicenseUrl: https://github.com/Mehmetaydin-sudo/Formix/blob/main/LICENSE
+ShortDescription: Modular Rust IDE and drag-and-drop Visual Form Designer targeting Rust egui, C# Avalonia, C++ GTK4, Python PySide6, and Web HTML5.
+Tags:
+  - ide
+  - rust
+  - gui
+  - form-designer
+  - visual-designer
+  - avalonia
+  - gtk4
+  - pyside6
+  - egui
+ManifestType: defaultLocale
+ManifestVersion: 1.6.0

@@ -4,12 +4,12 @@
 #
 # Usage:
 #   irm https://raw.githubusercontent.com/Mehmetaydin-sudo/Formix/main/scripts/install-windows.ps1 | iex
-#   $env:FORMIX_VERSION = "v1.1.0"; irm https://raw.githubusercontent.com/Mehmetaydin-sudo/Formix/main/scripts/install-windows.ps1 | iex
+#   $env:FORMIX_VERSION = "v1.2.0"; irm https://raw.githubusercontent.com/Mehmetaydin-sudo/Formix/main/scripts/install-windows.ps1 | iex
 
 $ErrorActionPreference = "Stop"
 
 $Repo = "Mehmetaydin-sudo/Formix"
-$Version = if ($env:FORMIX_VERSION) { $env:FORMIX_VERSION } else { "v1.1.0" }
+$Version = if ($env:FORMIX_VERSION) { $env:FORMIX_VERSION } else { "v1.2.0" }
 $ZipName = "formix-windows-x86_64.zip"
 $BaseUrl = "https://github.com/$Repo/releases/download/$Version"
 $ZipUrl = "$BaseUrl/$ZipName"

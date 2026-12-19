@@ -5,6 +5,18 @@ All notable changes to **Formix** are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.2.0] - 2026-12-20
+
+### Added
+- **AI Prompt-to-Form v2 (Local Ollama + Google Gemini + OpenAI-Compatible APIs):** Configure an optional AI provider in Settings (`Ctrl+,`) or via `GEMINI_API_KEY` / `OPENAI_API_KEY` env vars; runs asynchronously in the background with automatic graceful fallback to the built-in offline engine.
+- **▶ Zero-Compile Interactive Live Preview (`ide-ui`):** Test any designed form immediately inside Formix with live editable inputs, toggles, sliders, tabs, dropdowns, and a real-time **Event Trace** log across all 28 widgets.
+- **Reusable Custom Components Library (`ide-designer`):** Built-in starter components (*Search Bar*, *Login Card*, *Action Button Row*) plus **Save Selected as Component** persisted to `.formix-components.json` with automatic unique ID deduplication on insert.
+- **Git Client Upgrades (`ide-git`, `ide-ui`):** Added **Create Branch** (`git checkout -b`), **Stash / Pop** (`git stash push -u` / `git stash pop`), and **`blame_file`** (`git blame --date=short`).
+- **Interactive Editor Fold Markers:** Clickable gutter fold toggles (`▾` / `▸`) with visual block dimming while preserving 100% lossless text editing.
+- **GitHub Pages Landing & Docs Site (`docs/site/index.html` + `.github/workflows/pages.yml`):** Responsive showcase site with interactive OS install tabs, 5-target matrix, keyboard shortcuts, and custom `CodeGenerator` guide.
+- **Winget & Homebrew Packaging (`packaging/winget/`, `packaging/homebrew/formix.rb`):** Ready-to-submit manifests for Windows `winget` and macOS/Linux Homebrew taps.
+- **5-Target E2E Codegen CI Step:** Added automated 28-widget, 5-target codegen + `cargo check` E2E verification to `.github/workflows/ci.yml`.
+
 ## [1.1.0] - 2026-12-19
 
 ### Added

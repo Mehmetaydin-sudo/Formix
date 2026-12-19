@@ -64,6 +64,9 @@ jobs:
       - name: Run Tests
         run: cargo test --workspace --locked
 
+      - name: Run 5-Target Codegen E2E Verification
+        run: cargo test -p ide-codegen --locked e2e_generated_rust_egui_all_26_widgets_compiles_cleanly -- --ignored
+
   test-windows:
     name: Clippy & Test (Windows x86_64)
     runs-on: windows-latest
@@ -84,3 +87,6 @@ jobs:
 
       - name: Run Tests
         run: cargo test --workspace --locked
+
+      - name: Run 5-Target Codegen E2E Verification
+        run: cargo test -p ide-codegen --locked e2e_generated_rust_egui_all_26_widgets_compiles_cleanly -- --ignored

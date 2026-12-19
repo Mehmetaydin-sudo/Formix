@@ -815,12 +815,23 @@ pub fn render_editor_panel(
                             egui::Sense::click(),
                         );
                         let g_painter = ui.painter_at(gutter_rect);
+                        let fold_mem_id = egui::Id::new(("formix_editor_folds", tab.id));
+                        let mut folded_starts: std::collections::HashSet<usize> = ui
+                            .ctx()
+                            .data(|d| d.get_temp(fold_mem_id))
+                            .unwrap_or_default();
+
                         for i in 1..=line_count {
                             let line_1 = i as u32;
                             let y = gutter_rect.min.y + (i - 1) as f32 * row_h;
                             if y > gutter_rect.max.y {
                                 break;
                             }
+                            let inside_folded = fold_regions.iter().any(|r| {
+                                folded_starts.contains(&r.start_line)
+                                    && i > r.start_line + 1
+                                    && i <= r.end_line + 1
+                            });
                             if active_breakpoints.contains(&line_1) {
                                 g_painter.circle_filled(
                                     Pos2::new(gutter_rect.min.x + 7.0, y + row_h * 0.5),
@@ -837,32 +848,58 @@ pub fn render_editor_panel(
                                     warn_color,
                                 );
                             }
+                            let num_color = if inside_folded {
+                                muted.linear_multiply(0.35)
+                            } else {
+                                muted
+                            };
                             g_painter.text(
                                 Pos2::new(gutter_rect.max.x - 12.0, y + row_h * 0.5),
                                 egui::Align2::RIGHT_CENTER,
                                 format!("{i:>digits$}"),
                                 FontId::monospace(font_size),
-                                muted,
+                                num_color,
                             );
-                            if fold_regions.iter().any(|r| r.start_line + 1 == i) {
+                            if let Some(region) =
+                                fold_regions.iter().find(|r| r.start_line + 1 == i)
+                            {
+                                let is_folded = folded_starts.contains(&region.start_line);
+                                let glyph = if is_folded { "▸" } else { "▾" };
+                                let glyph_col = if is_folded {
+                                    accent
+                                } else {
+                                    muted.linear_multiply(0.8)
+                                };
                                 g_painter.text(
                                     Pos2::new(gutter_rect.max.x - 3.0, y + row_h * 0.5),
                                     egui::Align2::RIGHT_CENTER,
-                                    "▾",
+                                    glyph,
                                     FontId::monospace((font_size - 2.0).max(9.0)),
-                                    muted.linear_multiply(0.8),
+                                    glyph_col,
                                 );
                             }
                         }
                         if gutter_resp.clicked() {
-                            if let (Some(click_pos), Some(path)) =
-                                (gutter_resp.interact_pointer_pos(), tab_path)
-                            {
+                            if let Some(click_pos) = gutter_resp.interact_pointer_pos() {
                                 let rel_y = (click_pos.y - gutter_rect.min.y).max(0.0);
-                                let clicked_line = ((rel_y / row_h).floor() as usize + 1)
-                                    .clamp(1, line_count)
-                                    as u32;
-                                action.toggle_breakpoint = Some((path, clicked_line));
+                                let clicked_line_1 =
+                                    ((rel_y / row_h).floor() as usize + 1).clamp(1, line_count);
+                                let clicked_fold_col = click_pos.x >= gutter_rect.max.x - 16.0;
+                                if clicked_fold_col {
+                                    if let Some(region) = fold_regions
+                                        .iter()
+                                        .find(|r| r.start_line + 1 == clicked_line_1)
+                                    {
+                                        if !folded_starts.remove(&region.start_line) {
+                                            folded_starts.insert(region.start_line);
+                                        }
+                                        ui.ctx().data_mut(|d| {
+                                            d.insert_temp(fold_mem_id, folded_starts.clone());
+                                        });
+                                    }
+                                } else if let Some(path) = tab_path {
+                                    action.toggle_breakpoint = Some((path, clicked_line_1 as u32));
+                                }
                             }
                         }
                         ui.separator();

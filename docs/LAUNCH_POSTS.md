@@ -1,4 +1,4 @@
-# Formix v1.0.0 — Launch & Showcase Kit
+# Formix v1.2.0 — Launch & Showcase Kit
 
 Ready-to-use community announcement drafts for **Reddit**, **Hacker News**, **LinkedIn**, and **X (Twitter)**. Attach `docs/assets/demo.mp4` (or `docs/assets/demo.gif`) and `docs/assets/split-view.png` where media uploads are supported.
 
@@ -6,12 +6,12 @@ Ready-to-use community announcement drafts for **Reddit**, **Hacker News**, **Li
 
 ## 1. Reddit — `r/rust`
 
-**Title:** `Formix v1.0.0 — A modular IDE & drag-and-drop Visual Form Designer written in Rust (generates Rust egui, C# Avalonia, C++ GTK4, and Python PySide6)`
+**Title:** `Formix v1.2.0 — Modular Rust IDE & Visual Form Designer (28 controls, 5 targets: Rust egui, C# Avalonia, C++ GTK4, Python PySide6, Web HTML5 + Live Preview & AI Prompt-to-Form)`
 
 **Body:**
 Hi `r/rust`,
 
-I just released **Formix v1.0.0**, a lightweight, modular IDE and visual drag-and-drop form designer built from scratch in Rust (`eframe`/`egui`, `ropey`, `tree-sitter`, `tokio`, `portable-pty`).
+I just released **Formix v1.2.0**, a lightweight, modular IDE and visual drag-and-drop form designer built from scratch in Rust (`eframe`/`egui`, `ropey`, `tree-sitter`, `tokio`, `portable-pty`) for **Windows, Linux (Wayland/X11), and macOS (Apple Silicon)**.
 
 **Why I built it:**
 I missed the instant productivity of Visual Studio's drag-and-drop form designer (drop a button, double-click it, write the handler), but wanted something fast, cross-platform (Windows 11 + Wayland/X11 Linux), and not locked to a single UI framework.
@@ -23,6 +23,13 @@ I missed the instant productivity of Visual Studio's drag-and-drop form designer
   - **C# (Avalonia UI)** → `MainForm.designer.cs` + protected `MainForm.cs`
   - **C++ (GTK4)** → `main_form_ui.hpp` + protected `main_form.cpp`
   - **Python (PySide6 / Qt6)** → `main_form_ui.py` + protected `main_form.py`
+  - **Web (`HTML5 / CSS3 / JS`)** → `main_form.html` + protected `main_form.js`
+
+**New in v1.1–v1.2:**
+- **▶ Zero-compile Live Interactive Preview** with real inputs, toggles, sliders, and a real-time Event Trace log.
+- **✨ AI Prompt-to-Form** (works instantaneously offline in EN/TR, or connects to local **Ollama**, **Gemini**, or **OpenAI** APIs).
+- **Reusable Custom Components** (`.formix-components.json`), Form Templates, Multi-Form switcher, and `MenuBar`/`ToolBar` (28 controls total).
+- **LSP Go to Definition (`F12`), Rename (`F2`), Format (`Shift+Alt+F`)**, editor line ergonomics, and Git branch creation + Stash/Pop.
 
 **Architecture (10-crate Cargo workspace):**
 - `ide-designer` — 26 categorized controls, `StackPanel` / `Grid`, snap-to-grid, alignment guides, multi-select/marquee, drag-into-container reparenting, Undo/Redo.
@@ -84,16 +91,16 @@ Happy to answer questions about the architecture, `egui` performance/layout trad
 ## 4. LinkedIn / X (Türkçe)
 
 **LinkedIn:**
-Sıfırdan **Rust** ile geliştirdiğim açık kaynaklı IDE ve görsel form tasarımcısı **Formix v1.0.0** yayında!
+Sıfırdan **Rust** ile geliştirdiğim açık kaynaklı IDE ve görsel form tasarımcısı **Formix v1.2.0** (Windows, Linux & macOS) yayında!
 
 Visual Studio'nun sürükle-bırak form tasarımı hızını tek bir dile/platforma bağlı kalmadan modern masaüstü geliştirme araçlarıyla birleştirmeyi hedefledim.
 
 Öne çıkan özellikler:
-- **Tek `.uidesign.json` tasarımı → 4 farklı hedef dilde yerel kod üretimi:** C# (Avalonia UI), C++ (GTK4), Python (PySide6 / Qt6) ve **Rust (`egui`/`eframe`)**
+- **Tek `.uidesign.json` tasarımı → 5 farklı hedef dilde yerel kod üretimi:** Rust (`egui`/`eframe`), C# (Avalonia UI), C++ (GTK4), Python (PySide6 / Qt6) ve **Web (HTML5/CSS/JS)**
 - **Güvenli kod ayrımı:** Tasarımcı dosyası otomatik güncellenirken kendi yazdığınız kod dosyası asla ezilmez
-- **26 kategorili bileşen + container içine sürükle-bırak**, hizalama çizgileri, Split View ve çift tıklayıp event koduna atlama
-- `tree-sitter` sözdizimi renklendirme (C, C++, C#, Python, Rust), **LSP**, **DAP Debugger**, yerleşik **Git**, **Find & Replace** ve **Türkçe / İngilizce** arayüz
-- Windows & Linux için SHA-256 doğrulamalı tek satır kurulum + tek tıkla güncelleyici
+- **28 kategorili bileşen + container içine sürükle-bırak**, **▶ Canlı Önizleme**, **✨ AI Prompt-to-Form** (çevrimdışı + yerel Ollama / Gemini / OpenAI), **Yeniden Kullanılabilir Bileşenler**, Split View ve çift tıklayıp event koduna atlama
+- `tree-sitter` sözdizimi renklendirme (C, C++, C#, Python, Rust), **LSP (`F12`/`F2`/`Shift+Alt+F`)**, **DAP Debugger**, yerleşik **Git (Dal/Stash/Diff)**, **Find & Replace** ve **Türkçe / İngilizce** arayüz
+- Windows, Linux ve macOS için SHA-256 doğrulamalı tek satır kurulum + tek tıkla güncelleyici
 
 GitHub (MIT): https://github.com/Mehmetaydin-sudo/Formix
 

@@ -2,7 +2,7 @@
 
 [![CI](https://github.com/Mehmetaydin-sudo/Formix/actions/workflows/ci.yml/badge.svg)](https://github.com/Mehmetaydin-sudo/Formix/actions/workflows/ci.yml)
 [![Release](https://github.com/Mehmetaydin-sudo/Formix/actions/workflows/release.yml/badge.svg)](https://github.com/Mehmetaydin-sudo/Formix/actions/workflows/release.yml)
-[![Version](https://img.shields.io/badge/Version-v1.1.0-brightgreen.svg)](CHANGELOG.md)
+[![Version](https://img.shields.io/badge/Version-v1.2.0-brightgreen.svg)](CHANGELOG.md)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 [![Rust](https://img.shields.io/badge/Built%20with-Rust-orange.svg)](https://www.rust-lang.org/)
 
@@ -28,7 +28,7 @@ Built for **Windows 10/11**, **Linux (Wayland-first with X11 support)**, and **m
 
 * **Responsive Visual Form Designer v2 (`ide-designer`):**
   * **28 categorized controls** across *Layout & Containers* (`Panel`, `StackPanel`, `Grid`, `GroupBox`, `ScrollViewer`, `TabControl`, `MenuBar`, `ToolBar`), *Buttons & Actions* (`Button`, `ToggleButton`, `LinkButton`), *Inputs & Selection* (`TextBox`, `TextArea`, `PasswordBox`, `NumericUpDown`, `CheckBox`, `RadioButton`, `ToggleSwitch`, `ComboBox`, `DatePicker`), and *Display & Data* (`Label`, `Image`, `Separator`, `Slider`, `ProgressBar`, `ListBox`, `TreeView`, `StatusBar`).
-  * **✨ AI Prompt-to-Form Generator** (works instantly offline in English & Turkish), **Form Templates** (*Login*, *Settings*, *Dashboard*, *CRUD*), **Multi-Form Switcher**, **Viewport Presets**, **Dark/Light Canvas Preview**, **drag-into-container reparenting**, multi-select/marquee, alignment guides, Undo/Redo, and Document Outline.
+  * **✨ AI Prompt-to-Form Generator** (works offline in English & Turkish, or connects to local **Ollama**, **Google Gemini**, or **OpenAI** APIs), **▶ Instant Live Preview** with live Event Trace, **Reusable Custom Components** (`.formix-components.json`), **Form Templates** (*Login*, *Settings*, *Dashboard*, *CRUD*), **Multi-Form Switcher**, **Viewport Presets**, **Dark/Light Canvas Preview**, **drag-into-container reparenting**, multi-select/marquee, alignment guides, Undo/Redo, and Document Outline.
 * **Multi-Language Safe Code Generation (`ide-codegen`):**
   * Built-in generators behind an extensible `CodeGenerator` trait:
     * **C# (Avalonia UI):** `FormName.designer.cs` + protected `FormName.cs`
@@ -43,7 +43,7 @@ Built for **Windows 10/11**, **Linux (Wayland-first with X11 support)**, and **m
   * **`Ctrl+P` Quick Open** backed by an asynchronous workspace file index (ignoring `.git`, `target`, `bin`, `obj`, `node_modules`).
   * **`Ctrl+Shift+F` Workspace Text Search** and **`Ctrl+F` / `Ctrl+H` In-Editor Find & Replace** with Case-Sensitive (`Aa`) and Regex (`.*`) support.
 * **Built-in Async Git Client (`ide-git`), Bilingual i18n, Self-Updater & Persistent Settings (`ide-core`):**
-  * Left-panel **Git (Source Control)** tab with branch switcher, Pull/Push, Commit box, Staged/Unstaged/Untracked lists (`+` Stage, `-` Unstage, `↺` Discard), read-only colored **Diff** viewer, `git init` onboarding, and status-bar branch indicator (`⎇ main`).
+  * Left-panel **Git (Source Control)** tab with branch switcher, **Create Branch**, **Stash / Pop**, Pull/Push, Commit box, Staged/Unstaged/Untracked lists (`+` Stage, `-` Unstage, `↺` Discard), read-only colored **Diff** viewer, `git init` onboarding, and status-bar branch indicator (`⎇ main`).
   * **`Ctrl+,` Settings Panel** saved to `~/.config/formix/settings.toml` / `%APPDATA%\formix\settings.toml` (Language **English / Türkçe**, Theme `Dark`/`Light`/`HighContrast`, font sizes, UI scale, tab width, line numbers, word wrap, auto-save, designer grid/snap/auto-codegen).
   * **One-Click Self-Updater:** Checks GitHub Releases in the background and upgrades with SHA-256 checksum verification when a newer release is available.
 * **Incremental Tree-sitter Highlighting, Modern Ergonomics & Universal LSP/DAP (`ide-editor`, `ide-lsp`, `ide-dap`):**
@@ -95,6 +95,7 @@ Formix/
 - [x] **`v1.0.0-rc.1` (Release Candidate):** Automated `SHA256SUMS.txt` release checksums, AUR `update-aur.sh` helper, 3-template E2E QA (C# Avalonia, C++ GTK4, Python PySide6), resilient config/state recovery, `CHANGELOG.md`, `CONTRIBUTING.md`, and GitHub issue templates.
 - [x] **`v1.0.0` (General Availability):** **Rust (`egui` / `eframe`)** codegen + template + `tree-sitter-rust` + `Cargo.toml` runner, **26 categorized designer controls**, **drag-into-container reparenting**, **in-editor Find & Replace (`Ctrl+F` / `Ctrl+H`)**, **EN/TR localization**, **one-click self-updater**, **Windows & Linux one-line installers**, and **GitHub Actions CI**.
 - [x] **`v1.1.0`:** **Web (`HTML5/CSS3/JS`)** 5th codegen target, **`MenuBar` & `ToolBar`** (28 controls), **✨ AI Prompt-to-Form Generator**, **Form Templates + Multi-Form Switcher + Viewport/Theme Preview**, **LSP Go-to-Definition (`F12`) / Rename (`F2`) / Format (`Shift+Alt+F`)**, **editor ergonomics & fold indicators**, and **macOS (arm64) release & installer**.
+- [x] **`v1.2.0`:** **AI Form Generator v2 (Ollama / Gemini / OpenAI)**, **▶ Zero-Compile Live Interactive Preview**, **Reusable Custom Components Library**, **Git Create Branch + Stash/Pop + Blame**, **interactive gutter fold toggles**, **GitHub Pages site**, **Winget & Homebrew manifests**, and **5-target E2E CI**.
 
 ---
 
@@ -163,7 +164,9 @@ curl -fsSL https://raw.githubusercontent.com/Mehmetaydin-sudo/Formix/main/script
 
 ## Documentation & Contributing
 
-* **Release History:** See [`CHANGELOG.md`](CHANGELOG.md) for detailed release notes across all versions (`v0.1.0-alpha` → `v1.1.0`).
+* **Release History:** See [`CHANGELOG.md`](CHANGELOG.md) for detailed release notes across all versions (`v0.1.0-alpha` → `v1.2.0`).
+* **Website & Docs:** [`docs/site/index.html`](docs/site/index.html) (auto-deployed to GitHub Pages).
+* **Packaging:** Arch Linux ([`packaging/arch/`](packaging/arch/README.md)), Windows Winget ([`packaging/winget/`](packaging/winget/)), and Homebrew ([`packaging/homebrew/formix.rb`](packaging/homebrew/formix.rb)).
 * **Contributing Guide:** See [`CONTRIBUTING.md`](CONTRIBUTING.md) for local setup, code standards, adding new `profiles/*.toml` languages, and implementing new `CodeGenerator` targets.
 * **Arch Linux / AUR:** See [`packaging/arch/README.md`](packaging/arch/README.md) and [`packaging/arch/update-aur.sh`](packaging/arch/update-aur.sh).
 * **Launch & Showcase Kit:** See [`docs/LAUNCH_POSTS.md`](docs/LAUNCH_POSTS.md) for community announcement drafts.

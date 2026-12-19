@@ -4,8 +4,9 @@ use egui::{
 };
 use ide_core::{ProfileRegistry, ThemeMode, ThemePalette, UiLanguage};
 use ide_designer::{
-    compute_layout_rects, resolve_grid_tracks, AlignOp, CanvasRect, DesignerDocument,
-    FormTemplateKind, Orientation, ResizeHandle, SnapGuide, WidgetKind, WidgetNode,
+    compute_layout_rects, resolve_grid_tracks, AlignOp, CanvasRect, ComponentLibrary,
+    DesignerDocument, FormTemplateKind, Orientation, ResizeHandle, SnapGuide, WidgetKind,
+    WidgetNode,
 };
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -69,6 +70,9 @@ pub struct DesignerAction {
     pub apply_template: Option<FormTemplateKind>,
     pub open_form_path: Option<PathBuf>,
     pub open_ai_prompt: bool,
+    pub open_live_preview: bool,
+    pub insert_component_idx: Option<usize>,
+    pub save_selected_as_component: bool,
     pub generate_code: bool,
     pub generate_and_open_stub: bool,
     pub notification_error: Option<String>,
@@ -159,6 +163,7 @@ pub fn render_designer_panel(
     state: &mut DesignerCanvasState,
     profiles: &ProfileRegistry,
     workspace_forms: &[PathBuf],
+    component_lib: &ComponentLibrary,
     theme_mode: ThemeMode,
     lang: UiLanguage,
     palette: &ThemePalette,
@@ -242,6 +247,45 @@ pub fn render_designer_panel(
             .clicked()
         {
             action.open_ai_prompt = true;
+        }
+        ui.menu_button(lang.t("Components ▾", "Bileşenler ▾"), |ui| {
+            for (idx, comp) in component_lib.components.iter().enumerate() {
+                if ui
+                    .button(&comp.name)
+                    .on_hover_text(&comp.description)
+                    .clicked()
+                {
+                    action.insert_component_idx = Some(idx);
+                    ui.close_menu();
+                }
+            }
+            ui.separator();
+            let can_save = doc
+                .selected_widget()
+                .is_some_and(|w| w.kind != WidgetKind::Window);
+            if ui
+                .add_enabled(
+                    can_save,
+                    egui::Button::new(lang.t(
+                        "+ Save Selected as Component",
+                        "+ Seçiliyi Bileşen Olarak Kaydet",
+                    )),
+                )
+                .clicked()
+            {
+                action.save_selected_as_component = true;
+                ui.close_menu();
+            }
+        });
+        if ui
+            .small_button(lang.t("▶ Preview", "▶ Önizle"))
+            .on_hover_text(lang.t(
+                "Open instant interactive Live Preview without compiling",
+                "Derlemeden anında etkileşimli Canlı Önizleme aç",
+            ))
+            .clicked()
+        {
+            action.open_live_preview = true;
         }
         if ui
             .small_button(lang.t("Save", "Kaydet"))

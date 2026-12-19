@@ -10,7 +10,9 @@ pub use events::{AppEvent, Notification, NotificationLevel};
 pub use profile::{
     normalize_extension, CommandSpec, LanguageProfile, ProfileLoadWarning, ProfileRegistry,
 };
-pub use settings::{AppSettings, IdeSettings, SyntaxPalette, ThemeMode, ThemePalette, UiLanguage};
+pub use settings::{
+    AiProvider, AppSettings, IdeSettings, SyntaxPalette, ThemeMode, ThemePalette, UiLanguage,
+};
 pub use state::{AppState, LayoutState, MAX_RECENT_WORKSPACES};
 pub use updater::{
     extract_sha256_for_asset, is_newer_version, parse_latest_release_for_asset,

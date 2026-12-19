@@ -18,6 +18,7 @@ pub struct GitPanelState {
     pub status: Option<GitStatus>,
     pub branches: Vec<GitBranch>,
     pub commit_message: String,
+    pub new_branch_name: String,
     pub busy: bool,
     pub active_diff: Option<GitDiff>,
 }
@@ -45,6 +46,9 @@ pub struct GitPanelAction {
     pub push: bool,
     pub pull: bool,
     pub checkout_branch: Option<String>,
+    pub create_branch: Option<String>,
+    pub stash_push: bool,
+    pub stash_pop: bool,
     pub open_diff: Option<(String, bool, bool)>,
 }
 
@@ -196,6 +200,38 @@ pub fn render_git_panel(
             .clicked()
         {
             action.push = true;
+        }
+    });
+
+    // Quick Create Branch + Stash / Pop bar.
+    ui.horizontal(|ui| {
+        ui.add(
+            egui::TextEdit::singleline(&mut state.new_branch_name)
+                .desired_width((ui.available_width() - 122.0).max(60.0))
+                .hint_text(lang.t("New branch...", "Yeni dal...")),
+        );
+        let can_branch = !state.busy && !state.new_branch_name.trim().is_empty();
+        if ui
+            .add_enabled(can_branch, egui::Button::new("+").small())
+            .on_hover_text(lang.t("Create & switch branch", "Yeni dal oluştur ve geç"))
+            .clicked()
+        {
+            action.create_branch = Some(state.new_branch_name.trim().to_string());
+            state.new_branch_name.clear();
+        }
+        if ui
+            .add_enabled(!state.busy, egui::Button::new("Stash").small())
+            .on_hover_text("git stash push -u")
+            .clicked()
+        {
+            action.stash_push = true;
+        }
+        if ui
+            .add_enabled(!state.busy, egui::Button::new("Pop").small())
+            .on_hover_text("git stash pop")
+            .clicked()
+        {
+            action.stash_pop = true;
         }
     });
 
