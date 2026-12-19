@@ -2,6 +2,7 @@ use crate::panels::designer::{render_designer_panel, DesignerCanvasState};
 use crate::panels::editor::{render_editor_panel, CenterMode, CompletionPopupState};
 use crate::panels::explorer::{render_left_panel, ExplorerPanelState, LeftPanelTab};
 use crate::panels::inspector::{render_inspector_panel, InspectorPanelState};
+use crate::panels::palette::{render_palette_overlay, CommandId, PaletteState};
 use crate::panels::status_bar::render_status_bar;
 use crate::panels::terminal::{
     render_bottom_panel, BottomPanelTab, OutputLineStyle, TerminalPanelState,
@@ -12,9 +13,12 @@ use crate::worker::{
 use crossbeam_channel::{unbounded, Receiver};
 use ide_codegen::{sanitize_project_name, ProjectTemplateKind};
 use ide_core::{IdeSettings, Notification, ProfileRegistry, ThemeMode, ThemePalette};
+use ide_dap::{
+    DapClient, DapCommand, DapEvent, DapLaunchConfig, DapStatus, StackFrameInfo, VariableInfo,
+};
 use ide_designer::DesignerDocument;
-use ide_editor::{TabId, TabManager, TextEditDelta};
-use ide_fs::{FsNode, WorkspaceWatcher};
+use ide_editor::{BreakpointStore, TabId, TabManager, TextEditDelta};
+use ide_fs::{FsNode, IndexedFile, WorkspaceWatcher};
 use ide_lsp::{
     char_index_to_utf8_offset, normalize_diagnostic_key, utf8_to_lsp_position, Diagnostic,
     LspEvent, LspManager, LspPosition, LspStatus,
@@ -49,8 +53,16 @@ pub struct FormixApp {
     suppress_next_open_notification: bool,
     process_runner: ProcessRunner,
     runner_rx: Receiver<RunnerEvent>,
+    dap_client: DapClient,
+    dap_rx: Receiver<DapEvent>,
+    dap_status: DapStatus,
+    dap_stack: Vec<StackFrameInfo>,
+    dap_locals: Vec<VariableInfo>,
+    breakpoints: BreakpointStore,
     watcher: Option<WorkspaceWatcher>,
     file_tree: Option<FsNode>,
+    indexed_files: Vec<IndexedFile>,
+    palette_state: PaletteState,
     tabs: TabManager,
     center_mode: CenterMode,
     designer_doc: DesignerDocument,
@@ -140,7 +152,11 @@ impl FormixApp {
         );
 
         let (runner_tx, runner_rx) = unbounded();
-        let process_runner = ProcessRunner::new(Arc::clone(&runtime), runner_tx, lsp_repaint);
+        let process_runner =
+            ProcessRunner::new(Arc::clone(&runtime), runner_tx, Arc::clone(&lsp_repaint));
+
+        let (dap_tx, dap_rx) = unbounded();
+        let dap_client = DapClient::new(Arc::clone(&runtime), dap_tx, lsp_repaint);
 
         let watcher = match WorkspaceWatcher::new(&workspace_root) {
             Ok(w) => Some(w),
@@ -189,8 +205,16 @@ impl FormixApp {
             suppress_next_open_notification: false,
             process_runner,
             runner_rx,
+            dap_client,
+            dap_rx,
+            dap_status: DapStatus::Idle,
+            dap_stack: Vec::new(),
+            dap_locals: Vec::new(),
+            breakpoints: BreakpointStore::new(),
             watcher,
             file_tree: None,
+            indexed_files: Vec::new(),
+            palette_state: PaletteState::default(),
             tabs: TabManager::new(),
             center_mode: CenterMode::Code,
             designer_doc: DesignerDocument::new_empty("MainForm"),
@@ -222,9 +246,14 @@ impl FormixApp {
         // 1. Filesystem background worker events.
         while let Ok(event) = self.worker.receiver().try_recv() {
             match event {
-                WorkerEvent::WorkspaceScanned { root, tree } => {
+                WorkerEvent::WorkspaceScanned {
+                    root,
+                    tree,
+                    indexed_files,
+                } => {
                     if root == self.workspace_root {
                         self.file_tree = Some(tree);
+                        self.indexed_files = indexed_files;
                     }
                 }
                 WorkerEvent::FileOpened { path, content } => {
@@ -395,6 +424,11 @@ impl FormixApp {
                         created.project_dir.display()
                     )));
                 }
+                WorkerEvent::SearchResults { matches, error } => {
+                    self.explorer_state.search_running = false;
+                    self.explorer_state.search_results = matches;
+                    self.explorer_state.search_error = error;
+                }
                 WorkerEvent::Notification(notif) => {
                     self.last_notification = Some(notif);
                 }
@@ -520,7 +554,61 @@ impl FormixApp {
             }
         }
 
-        // 6. Workspace file watcher.
+        // 6. DAP debugger events.
+        while let Ok(ev) = self.dap_rx.try_recv() {
+            match ev {
+                DapEvent::StatusChanged(status) => {
+                    if let DapStatus::Paused {
+                        file: Some(ref path),
+                        line,
+                        ..
+                    } = status
+                    {
+                        let pos = LspPosition {
+                            line: line.saturating_sub(1),
+                            character: 0,
+                        };
+                        if let Some(existing_id) = self.tabs.find_by_path(path) {
+                            self.tabs.set_active(existing_id);
+                            self.center_mode = CenterMode::Code;
+                            self.pending_jump_cursor = Some(pos);
+                        } else if path.is_file() {
+                            self.pending_jump_file = Some((path.clone(), pos));
+                            self.worker
+                                .dispatch(WorkerCommand::OpenFile { path: path.clone() });
+                        }
+                    }
+                    if let DapStatus::Unavailable(ref msg) = status {
+                        self.last_notification = Some(Notification::warning(msg.clone()));
+                    }
+                    self.dap_status = status;
+                }
+                DapEvent::Output { category, text } => {
+                    let style = if category == "stderr" {
+                        OutputLineStyle::Stderr
+                    } else {
+                        OutputLineStyle::Stdout
+                    };
+                    for line in text.lines() {
+                        self.terminal_state
+                            .push_styled_output(style, format!("[DAP] {line}"));
+                    }
+                }
+                DapEvent::StackTrace(frames) => {
+                    self.dap_stack = frames;
+                }
+                DapEvent::Locals(vars) => {
+                    self.dap_locals = vars;
+                }
+                DapEvent::Terminated => {
+                    self.dap_client.clear_terminated();
+                    self.dap_stack.clear();
+                    self.dap_locals.clear();
+                }
+            }
+        }
+
+        // 7. Workspace file watcher.
         if let Some(watcher) = &self.watcher {
             while watcher.receiver().try_recv().is_ok() {
                 self.pending_tree_refresh = true;
@@ -800,8 +888,72 @@ impl FormixApp {
     }
 
     fn stop_running_process(&mut self) {
+        if self.dap_client.is_active() {
+            self.dap_client.stop();
+            self.dap_status = DapStatus::Terminated;
+            self.dap_stack.clear();
+            self.dap_locals.clear();
+            self.last_notification = Some(Notification::info("Debug oturumu durduruldu."));
+            return;
+        }
         if self.process_runner.stop() {
             self.last_notification = Some(Notification::info("Çalışan süreç durduruluyor..."));
+        }
+    }
+
+    fn start_debug_session(&mut self) {
+        let active_path = self.tabs.active_tab().and_then(|t| t.path.clone());
+        let profile_opt = active_path
+            .as_deref()
+            .and_then(|p| self.profiles.find_for_path(p))
+            .cloned()
+            .or_else(|| {
+                self.profiles
+                    .profiles()
+                    .iter()
+                    .find(|p| p.dap_command.is_some())
+                    .cloned()
+            });
+
+        let Some(profile) = profile_opt else {
+            self.last_notification = Some(Notification::warning(
+                "Aktif dosya veya çalışma alanı için DAP destekli dil profili bulunamadı.",
+            ));
+            return;
+        };
+
+        let ctx = CommandContext::new(self.workspace_root.clone(), active_path.clone());
+        let program_path = active_path
+            .as_deref()
+            .and_then(|p| p.file_stem().and_then(|s| s.to_str()))
+            .map(|stem| {
+                self.workspace_root
+                    .join(format!("{stem}{}", ide_runner::default_exe_ext()))
+            })
+            .or_else(|| {
+                BuildTaskSpec::from_profile_run(&profile, &ctx)
+                    .ok()
+                    .map(|s| PathBuf::from(s.command.program))
+            })
+            .unwrap_or_else(|| self.workspace_root.clone());
+
+        match DapLaunchConfig::from_profile(
+            &profile,
+            program_path,
+            self.workspace_root.clone(),
+            self.breakpoints.all_map(),
+        ) {
+            Ok(cfg) => {
+                self.dap_stack.clear();
+                self.dap_locals.clear();
+                self.settings.show_bottom_terminal = true;
+                self.terminal_state.active_tab = BottomPanelTab::Debug;
+                self.dap_client.start(cfg);
+            }
+            Err(err) => {
+                self.dap_status = DapStatus::Unavailable(err.to_string());
+                self.last_notification = Some(Notification::warning(err.to_string()));
+            }
         }
     }
 
@@ -847,19 +999,59 @@ impl FormixApp {
     }
 
     fn handle_shortcuts(&mut self, ctx: &egui::Context) {
-        let (save, new_tab, undo, redo, build_key, run_key, stop_key) = ctx.input(|i| {
+        let (
+            cmd_palette,
+            quick_open,
+            search_ws,
+            save,
+            new_tab,
+            undo,
+            redo,
+            build_key,
+            debug_start_key,
+            run_key,
+            stop_key,
+            step_over_key,
+            step_in_key,
+            step_out_key,
+        ) = ctx.input(|i| {
             let cmd = i.modifiers.command;
             let shift = i.modifiers.shift;
             (
+                cmd && shift && i.key_pressed(egui::Key::P),
+                cmd && !shift && i.key_pressed(egui::Key::P),
+                cmd && shift && i.key_pressed(egui::Key::F),
                 cmd && i.key_pressed(egui::Key::S),
                 cmd && i.key_pressed(egui::Key::N),
                 cmd && !shift && i.key_pressed(egui::Key::Z),
                 cmd && (i.key_pressed(egui::Key::Y) || (shift && i.key_pressed(egui::Key::Z))),
                 i.key_pressed(egui::Key::F7),
-                !shift && i.key_pressed(egui::Key::F5),
+                cmd && !shift && i.key_pressed(egui::Key::F5),
+                !cmd && !shift && i.key_pressed(egui::Key::F5),
                 shift && i.key_pressed(egui::Key::F5),
+                i.key_pressed(egui::Key::F10),
+                !shift && i.key_pressed(egui::Key::F11),
+                shift && i.key_pressed(egui::Key::F11),
             )
         });
+
+        if cmd_palette {
+            self.palette_state.open_commands();
+            return;
+        }
+        if quick_open {
+            self.palette_state.open_quick_open();
+            return;
+        }
+        if search_ws {
+            self.explorer_state.active_tab = LeftPanelTab::Search;
+            self.explorer_state.search_focus = true;
+            return;
+        }
+
+        if self.palette_state.is_open() {
+            return;
+        }
 
         if save {
             match self.center_mode {
@@ -903,11 +1095,84 @@ impl FormixApp {
         if build_key {
             self.trigger_build(false);
         }
+        if debug_start_key {
+            self.start_debug_session();
+        }
         if run_key {
-            self.trigger_build(true);
+            if self.dap_client.is_active() {
+                self.dap_client.send(DapCommand::Continue);
+            } else {
+                self.trigger_build(true);
+            }
         }
         if stop_key {
             self.stop_running_process();
+        }
+        if self.dap_client.is_active() {
+            if step_over_key {
+                self.dap_client.send(DapCommand::StepOver);
+            }
+            if step_in_key {
+                self.dap_client.send(DapCommand::StepIn);
+            }
+            if step_out_key {
+                self.dap_client.send(DapCommand::StepOut);
+            }
+        }
+    }
+
+    fn execute_palette_command(&mut self, cmd: CommandId, ctx: &egui::Context) {
+        match cmd {
+            CommandId::NewProject => self.open_new_project_modal(),
+            CommandId::NewFile => self.open_new_file_modal(),
+            CommandId::NewForm => self.open_new_form_modal(),
+            CommandId::QuickOpen => self.palette_state.open_quick_open(),
+            CommandId::SearchWorkspace => {
+                self.explorer_state.active_tab = LeftPanelTab::Search;
+                self.explorer_state.search_focus = true;
+            }
+            CommandId::SaveActive => match self.center_mode {
+                CenterMode::Designer => self.save_active_design(),
+                CenterMode::Code => self.save_active_tab(),
+            },
+            CommandId::Build => self.trigger_build(false),
+            CommandId::Run => self.trigger_build(true),
+            CommandId::Stop => self.stop_running_process(),
+            CommandId::StartDebug => self.start_debug_session(),
+            CommandId::GenerateCode => self.trigger_codegen(false),
+            CommandId::ToggleDesignerCode => match self.center_mode {
+                CenterMode::Code => {
+                    self.sync_code_tab_to_designer();
+                    self.center_mode = CenterMode::Designer;
+                    self.explorer_state.active_tab = LeftPanelTab::Toolbox;
+                }
+                CenterMode::Designer => {
+                    self.sync_designer_to_code_tab();
+                    self.center_mode = CenterMode::Code;
+                }
+            },
+            CommandId::ToggleTerminal => {
+                self.settings.show_bottom_terminal = !self.settings.show_bottom_terminal;
+            }
+            CommandId::ToggleInspector => {
+                self.settings.show_right_inspector = !self.settings.show_right_inspector;
+            }
+            CommandId::ShowProblems => {
+                self.settings.show_bottom_terminal = true;
+                self.terminal_state.active_tab = BottomPanelTab::Problems;
+            }
+            CommandId::ToggleTheme => {
+                self.settings.theme = match self.settings.theme {
+                    ThemeMode::Dark => ThemeMode::Light,
+                    ThemeMode::Light => ThemeMode::Dark,
+                };
+                apply_theme(ctx, self.settings.theme);
+            }
+            CommandId::RefreshWorkspace => {
+                self.worker.dispatch(WorkerCommand::ScanWorkspace {
+                    root: self.workspace_root.clone(),
+                });
+            }
         }
     }
 
@@ -1163,6 +1428,7 @@ impl FormixApp {
 impl eframe::App for FormixApp {
     fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
         info!("Shutting down Formix IDE background servers and processes...");
+        self.dap_client.stop();
         self.process_runner.stop();
         self.lsp_manager.shutdown_all();
         self.terminal_session = None;
@@ -1271,27 +1537,55 @@ impl eframe::App for FormixApp {
                         .and_then(|t| t.path.as_deref())
                         .is_some();
                 let is_running = self.process_runner.is_running();
+                let is_debugging = self.dap_client.is_active();
 
                 if ui
                     .add_enabled(
-                        has_build_target && !is_running,
+                        has_build_target && !is_running && !is_debugging,
                         egui::Button::new("Derle (F7)").small(),
                     )
                     .clicked()
                 {
                     self.trigger_build(false);
                 }
-                if ui
-                    .add_enabled(
-                        has_build_target && !is_running,
-                        egui::Button::new("▶ Çalıştır (F5)").small(),
-                    )
-                    .clicked()
-                {
-                    self.trigger_build(true);
+                if !is_debugging {
+                    if ui
+                        .add_enabled(
+                            has_build_target && !is_running,
+                            egui::Button::new("▶ Çalıştır (F5)").small(),
+                        )
+                        .clicked()
+                    {
+                        self.trigger_build(true);
+                    }
+                    if ui
+                        .add_enabled(
+                            has_build_target && !is_running,
+                            egui::Button::new("Debug (Ctrl+F5)").small(),
+                        )
+                        .clicked()
+                    {
+                        self.start_debug_session();
+                    }
+                } else {
+                    if ui.small_button("▶ Devam (F5)").clicked() {
+                        self.dap_client.send(DapCommand::Continue);
+                    }
+                    if ui.small_button("Step Over (F10)").clicked() {
+                        self.dap_client.send(DapCommand::StepOver);
+                    }
+                    if ui.small_button("Step In (F11)").clicked() {
+                        self.dap_client.send(DapCommand::StepIn);
+                    }
+                    if ui.small_button("Step Out (Shift+F11)").clicked() {
+                        self.dap_client.send(DapCommand::StepOut);
+                    }
                 }
                 if ui
-                    .add_enabled(is_running, egui::Button::new("■ Durdur (Shift+F5)").small())
+                    .add_enabled(
+                        is_running || is_debugging,
+                        egui::Button::new("■ Durdur (Shift+F5)").small(),
+                    )
                     .clicked()
                 {
                     self.stop_running_process();
@@ -1310,6 +1604,7 @@ impl eframe::App for FormixApp {
                     &self.profiles,
                     self.tabs.active_tab(),
                     active_lsp.as_ref(),
+                    &self.dap_status,
                     self.last_notification.as_ref(),
                     &palette,
                 );
@@ -1330,6 +1625,9 @@ impl eframe::App for FormixApp {
                         &mut self.terminal_state,
                         &self.terminal_buffer,
                         &all_diags,
+                        &self.dap_status,
+                        &self.dap_locals,
+                        &self.dap_stack,
                         &self.terminal_shell_name,
                         self.terminal_running,
                         self.process_runner.is_running(),
@@ -1362,6 +1660,20 @@ impl eframe::App for FormixApp {
                 self.restart_terminal();
             }
             if let Some((file, pos)) = term_action.jump_to_problem {
+                if let Some(existing_id) = self.tabs.find_by_path(&file) {
+                    self.tabs.set_active(existing_id);
+                    self.center_mode = CenterMode::Code;
+                    self.pending_jump_cursor = Some(pos);
+                } else {
+                    self.pending_jump_file = Some((file.clone(), pos));
+                    self.worker.dispatch(WorkerCommand::OpenFile { path: file });
+                }
+            }
+            if let Some((file, line_1)) = term_action.jump_to_stack_frame {
+                let pos = LspPosition {
+                    line: line_1.saturating_sub(1),
+                    character: 0,
+                };
                 if let Some(existing_id) = self.tabs.find_by_path(&file) {
                     self.tabs.set_active(existing_id);
                     self.center_mode = CenterMode::Code;
@@ -1418,6 +1730,27 @@ impl eframe::App for FormixApp {
         if let Some(widget_id) = explorer_action.select_widget_id {
             self.center_mode = CenterMode::Designer;
             self.designer_doc.select(Some(widget_id));
+        }
+        if let Some((query, options)) = explorer_action.run_search {
+            self.worker.dispatch(WorkerCommand::SearchWorkspace {
+                root: self.workspace_root.clone(),
+                query,
+                options,
+            });
+        }
+        if let Some((path, line_1, col)) = explorer_action.jump_to_search_match {
+            let pos = LspPosition {
+                line: line_1.saturating_sub(1) as u32,
+                character: col as u32,
+            };
+            if let Some(existing_id) = self.tabs.find_by_path(&path) {
+                self.tabs.set_active(existing_id);
+                self.center_mode = CenterMode::Code;
+                self.pending_jump_cursor = Some(pos);
+            } else {
+                self.pending_jump_file = Some((path.clone(), pos));
+                self.worker.dispatch(WorkerCommand::OpenFile { path });
+            }
         }
         if explorer_action.refresh_tree {
             self.worker.dispatch(WorkerCommand::ScanWorkspace {
@@ -1505,6 +1838,26 @@ impl eframe::App for FormixApp {
                     .cloned()
                     .unwrap_or_default();
 
+                let active_breakpoints: Vec<u32> = active_path
+                    .as_deref()
+                    .map(|p| self.breakpoints.lines_for(p))
+                    .unwrap_or_default();
+                let paused_line: Option<u32> = match (&self.dap_status, active_path.as_deref()) {
+                    (
+                        DapStatus::Paused {
+                            file: Some(paused_file),
+                            line,
+                            ..
+                        },
+                        Some(cur_path),
+                    ) if normalize_diagnostic_key(paused_file)
+                        == normalize_diagnostic_key(cur_path) =>
+                    {
+                        Some(*line)
+                    }
+                    _ => None,
+                };
+
                 let editor_action = egui::CentralPanel::default()
                     .show(ctx, |ui| {
                         render_editor_panel(
@@ -1512,6 +1865,8 @@ impl eframe::App for FormixApp {
                             &mut self.tabs,
                             &self.profiles,
                             &active_diags,
+                            &active_breakpoints,
+                            paused_line,
                             &mut self.completion_popup,
                             &mut self.pending_jump_cursor,
                             &mut self.center_mode,
@@ -1566,6 +1921,16 @@ impl eframe::App for FormixApp {
                 if let Some((tab_id, delta)) = editor_action.text_edited {
                     self.on_tab_modified(tab_id, delta);
                 }
+                if let Some((bp_path, line_1)) = editor_action.toggle_breakpoint {
+                    self.breakpoints.toggle(&bp_path, line_1);
+                    if self.dap_client.is_active() {
+                        let lines = self.breakpoints.lines_for(&bp_path);
+                        self.dap_client.send(DapCommand::SetBreakpoints {
+                            file: bp_path,
+                            lines,
+                        });
+                    }
+                }
                 if let Some(cursor_char_idx) = editor_action.trigger_completion {
                     if let Some(tab) = self.tabs.active_tab() {
                         if let Some(path) = tab.path.clone() {
@@ -1597,6 +1962,24 @@ impl eframe::App for FormixApp {
 
         self.render_new_file_modal(ctx);
         self.render_new_project_modal(ctx);
+
+        let pal_action =
+            render_palette_overlay(ctx, &mut self.palette_state, &self.indexed_files, &palette);
+        if let Some(cmd) = pal_action.run_command {
+            self.execute_palette_command(cmd, ctx);
+        }
+        if let Some(path) = pal_action.open_file {
+            if let Some(existing_id) = self.tabs.find_by_path(&path) {
+                self.tabs.set_active(existing_id);
+                self.center_mode = if is_uidesign_file(&path) {
+                    CenterMode::Designer
+                } else {
+                    CenterMode::Code
+                };
+            } else {
+                self.worker.dispatch(WorkerCommand::OpenFile { path });
+            }
+        }
 
         // Periodic gentle repaint to flush debounced LSP edits and file watcher events.
         ctx.request_repaint_after(Duration::from_millis(120));

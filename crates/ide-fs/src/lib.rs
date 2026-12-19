@@ -1,10 +1,14 @@
 pub mod error;
 pub mod io;
+pub mod search;
 pub mod tree;
 pub mod watcher;
 
 pub use error::FsError;
 pub use io::{create_directory, create_file, read_file_to_string, write_string_to_file};
+pub use search::{
+    fuzzy_score, index_workspace_files, search_workspace, IndexedFile, SearchMatch, SearchOptions,
+};
 pub use tree::{scan_directory, FsNode, FsNodeKind, TreeOptions};
 pub use watcher::{FsWatchEvent, WorkspaceWatcher};
 

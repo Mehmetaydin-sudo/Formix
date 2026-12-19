@@ -1,5 +1,6 @@
 use egui::{Color32, RichText, Ui};
 use ide_core::{Notification, NotificationLevel, ProfileRegistry, ThemePalette};
+use ide_dap::DapStatus;
 use ide_editor::EditorTab;
 use ide_lsp::LspStatus;
 use std::path::Path;
@@ -11,6 +12,7 @@ pub fn render_status_bar(
     profiles: &ProfileRegistry,
     active_tab: Option<&EditorTab>,
     active_lsp_status: Option<&LspStatus>,
+    dap_status: &DapStatus,
     last_notification: Option<&Notification>,
     palette: &ThemePalette,
 ) {
@@ -67,6 +69,38 @@ pub fn render_status_bar(
                     ui.label(RichText::new("LSP: stopped").small().color(muted));
                 }
             }
+        }
+
+        match dap_status {
+            DapStatus::Running => {
+                ui.separator();
+                ui.label(RichText::new("DAP: Running").small().color(ok_color));
+            }
+            DapStatus::Paused { line, .. } => {
+                ui.separator();
+                ui.label(
+                    RichText::new(format!("DAP: Paused L{line}"))
+                        .small()
+                        .color(warn_color),
+                );
+            }
+            DapStatus::Starting(cmd) => {
+                ui.separator();
+                ui.label(
+                    RichText::new(format!("DAP: starting {cmd}..."))
+                        .small()
+                        .color(muted),
+                );
+            }
+            DapStatus::Unavailable(msg) => {
+                ui.separator();
+                ui.label(
+                    RichText::new(format!("⚠ DAP: {msg}"))
+                        .small()
+                        .color(warn_color),
+                );
+            }
+            DapStatus::Idle | DapStatus::Terminated => {}
         }
 
         if let Some(notif) = last_notification {

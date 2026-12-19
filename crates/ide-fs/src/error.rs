@@ -39,4 +39,7 @@ pub enum FsError {
 
     #[error("file watcher error: {0}")]
     Watcher(#[from] notify::Error),
+
+    #[error("invalid search regular expression: {0}")]
+    InvalidRegex(#[from] regex::Error),
 }

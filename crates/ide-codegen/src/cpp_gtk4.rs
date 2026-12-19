@@ -4,7 +4,7 @@ use crate::util::{
     AUTO_GENERATED_HEADER,
 };
 use crate::{CodeGenerator, GeneratedFile, GeneratedFiles, UiDocument};
-use ide_designer::{WidgetKind, WidgetNode};
+use ide_designer::{Orientation, WidgetKind, WidgetNode};
 use std::collections::BTreeSet;
 use std::fmt::Write as _;
 use std::path::PathBuf;
@@ -47,6 +47,7 @@ impl CodeGenerator for CppGtk4Generator {
 enum GtkCallbackKind {
     WidgetEvent,
     PropertyNotify,
+    ListRowSelected,
 }
 
 fn gtk_signal_binding(
@@ -62,6 +63,12 @@ fn gtk_signal_binding(
         }
         (WidgetKind::ComboBox, "on_selection_changed") => {
             Some(("notify::selected", GtkCallbackKind::PropertyNotify))
+        }
+        (WidgetKind::Slider, "on_value_changed") => {
+            Some(("value-changed", GtkCallbackKind::WidgetEvent))
+        }
+        (WidgetKind::ListBox, "on_selection_changed") => {
+            Some(("row-selected", GtkCallbackKind::ListRowSelected))
         }
         (WidgetKind::Window, "on_load") => Some(("show", GtkCallbackKind::WidgetEvent)),
         (WidgetKind::Window, "on_close") => Some(("destroy", GtkCallbackKind::WidgetEvent)),
@@ -93,6 +100,12 @@ fn render_ui_hpp(doc: &UiDocument, struct_name: &str) -> String {
                     let _ = writeln!(
                         out,
                         "void {cb}(GObject* object, GParamSpec* pspec, gpointer user_data);"
+                    );
+                }
+                GtkCallbackKind::ListRowSelected => {
+                    let _ = writeln!(
+                        out,
+                        "void {cb}(GtkListBox* box, GtkListBoxRow* row, gpointer user_data);"
                     );
                 }
             }
@@ -146,7 +159,7 @@ fn render_ui_hpp(doc: &UiDocument, struct_name: &str) -> String {
     let _ = writeln!(out);
 
     for child in &doc.root.children {
-        emit_widget_init_gtk(&mut out, child, "fixed_root");
+        emit_widget_init_gtk(&mut out, child, "fixed_root", WidgetKind::Window);
     }
 
     let _ = writeln!(out, "        gtk_window_present(GTK_WINDOW(window));");
@@ -156,13 +169,44 @@ fn render_ui_hpp(doc: &UiDocument, struct_name: &str) -> String {
     out
 }
 
-fn emit_widget_init_gtk(out: &mut String, widget: &WidgetNode, parent_fixed: &str) {
+fn emit_widget_init_gtk(
+    out: &mut String,
+    widget: &WidgetNode,
+    parent_var: &str,
+    parent_kind: WidgetKind,
+) {
     let field = sanitize_ident(&widget.id, "widget");
     let text_esc = escape_string_literal(&widget.text);
 
     match widget.kind {
         WidgetKind::Panel => {
             let _ = writeln!(out, "        {field} = gtk_fixed_new();");
+        }
+        WidgetKind::StackPanel => {
+            let sp = &widget.layout_props.stack_panel;
+            let orient = match sp.orientation {
+                Orientation::Vertical => "GTK_ORIENTATION_VERTICAL",
+                Orientation::Horizontal => "GTK_ORIENTATION_HORIZONTAL",
+            };
+            let _ = writeln!(
+                out,
+                "        {field} = gtk_box_new({orient}, {:.0});",
+                sp.spacing
+            );
+        }
+        WidgetKind::Grid => {
+            let gp = &widget.layout_props.grid;
+            let _ = writeln!(out, "        {field} = gtk_grid_new();");
+            let _ = writeln!(
+                out,
+                "        gtk_grid_set_row_spacing(GTK_GRID({field}), {:.0});",
+                gp.row_spacing
+            );
+            let _ = writeln!(
+                out,
+                "        gtk_grid_set_column_spacing(GTK_GRID({field}), {:.0});",
+                gp.col_spacing
+            );
         }
         WidgetKind::Button => {
             let _ = writeln!(
@@ -220,14 +264,41 @@ fn emit_widget_init_gtk(out: &mut String, widget: &WidgetNode, parent_fixed: &st
                 out,
                 "        {field} = gtk_drop_down_new_from_strings({field}_items);"
             );
+            let _ = writeln!(
+                out,
+                "        gtk_drop_down_set_selected(GTK_DROP_DOWN({field}), {});",
+                widget.selected_index
+            );
+        }
+        WidgetKind::Slider => {
+            let _ = writeln!(
+                out,
+                "        {field} = gtk_scale_new_with_range(GTK_ORIENTATION_HORIZONTAL, {:.1}, {:.1}, 1.0);",
+                widget.min_value, widget.max_value
+            );
+            let _ = writeln!(
+                out,
+                "        gtk_range_set_value(GTK_RANGE({field}), {:.1});",
+                widget.value
+            );
         }
         WidgetKind::ProgressBar => {
             let _ = writeln!(out, "        {field} = gtk_progress_bar_new();");
             let _ = writeln!(
                 out,
                 "        gtk_progress_bar_set_fraction(GTK_PROGRESS_BAR({field}), {:.2});",
-                widget.progress.clamp(0.0, 1.0)
+                widget.normalized_value_ratio()
             );
+        }
+        WidgetKind::ListBox => {
+            let _ = writeln!(out, "        {field} = gtk_list_box_new();");
+            for item in &widget.items {
+                let _ = writeln!(
+                    out,
+                    "        gtk_list_box_append(GTK_LIST_BOX({field}), gtk_label_new(\"{}\"));",
+                    escape_string_literal(item)
+                );
+            }
         }
         WidgetKind::Window => return,
     }
@@ -243,11 +314,29 @@ fn emit_widget_init_gtk(out: &mut String, widget: &WidgetNode, parent_fixed: &st
     if !widget.style.visible {
         let _ = writeln!(out, "        gtk_widget_set_visible({field}, FALSE);");
     }
-    let _ = writeln!(
-        out,
-        "        gtk_fixed_put(GTK_FIXED({parent_fixed}), {field}, {:.0}, {:.0});",
-        widget.x, widget.y
-    );
+
+    match parent_kind {
+        WidgetKind::StackPanel => {
+            let _ = writeln!(
+                out,
+                "        gtk_box_append(GTK_BOX({parent_var}), {field});"
+            );
+        }
+        WidgetKind::Grid => {
+            let _ = writeln!(
+                out,
+                "        gtk_grid_attach(GTK_GRID({parent_var}), {field}, {}, {}, 1, 1);",
+                widget.layout_props.grid_col, widget.layout_props.grid_row
+            );
+        }
+        _ => {
+            let _ = writeln!(
+                out,
+                "        gtk_fixed_put(GTK_FIXED({parent_var}), {field}, {:.0}, {:.0});",
+                widget.x, widget.y
+            );
+        }
+    }
 
     for (ev_name, handler_raw) in &widget.events {
         if let Some((sig, _)) = gtk_signal_binding(widget.kind, ev_name) {
@@ -260,7 +349,7 @@ fn emit_widget_init_gtk(out: &mut String, widget: &WidgetNode, parent_fixed: &st
     }
 
     for nested in &widget.children {
-        emit_widget_init_gtk(out, nested, &field);
+        emit_widget_init_gtk(out, nested, &field, widget.kind);
     }
     let _ = writeln!(out);
 }
@@ -298,6 +387,17 @@ fn render_user_stub_cpp(
                 let _ = writeln!(out, "    (void)pspec;");
                 let _ = writeln!(out, "    (void)user_data;");
                 let _ = writeln!(out, "    // TODO: Add selection changed logic");
+                let _ = writeln!(out, "}}");
+            }
+            GtkCallbackKind::ListRowSelected => {
+                let _ = writeln!(
+                    out,
+                    "void {cb}(GtkListBox* box, GtkListBoxRow* row, gpointer user_data) {{"
+                );
+                let _ = writeln!(out, "    (void)box;");
+                let _ = writeln!(out, "    (void)row;");
+                let _ = writeln!(out, "    (void)user_data;");
+                let _ = writeln!(out, "    // TODO: Add list selection logic");
                 let _ = writeln!(out, "}}");
             }
         }

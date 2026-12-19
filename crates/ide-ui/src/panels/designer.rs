@@ -3,7 +3,11 @@ use egui::{
     Stroke, StrokeKind, Ui, Vec2,
 };
 use ide_core::{ProfileRegistry, ThemeMode, ThemePalette};
-use ide_designer::{CanvasRect, DesignerDocument, ResizeHandle, SnapGuide, WidgetKind, WidgetNode};
+use ide_designer::{
+    compute_layout_rects, resolve_grid_tracks, AlignOp, CanvasRect, DesignerDocument, Orientation,
+    ResizeHandle, SnapGuide, WidgetKind, WidgetNode,
+};
+use std::collections::HashMap;
 
 const TITLE_BAR_HEIGHT: f32 = 28.0;
 const CANVAS_PADDING: f32 = 36.0;
@@ -14,9 +18,7 @@ pub enum DesignerDragMode {
     #[default]
     None,
     Moving {
-        id: String,
-        start_local_x: f32,
-        start_local_y: f32,
+        start_positions: Vec<(String, f32, f32)>,
         drag_origin_canvas: Pos2,
     },
     Resizing {
@@ -24,6 +26,10 @@ pub enum DesignerDragMode {
         handle: ResizeHandle,
         start_local_rect: CanvasRect,
         drag_origin_canvas: Pos2,
+    },
+    Marquee {
+        start_canvas: Pos2,
+        current_canvas: Pos2,
     },
 }
 
@@ -125,21 +131,26 @@ pub fn render_designer_panel(
             doc.redo();
         }
 
-        let has_child_selected = doc
-            .selected_id
-            .as_deref()
-            .is_some_and(|id| id != doc.design.root.id);
+        let sel_count = doc.selected_non_root_ids().len();
+        let has_child_selected = sel_count > 0;
 
         if ui
-            .add_enabled(has_child_selected, egui::Button::new("Duplicate").small())
-            .on_hover_text("Duplicate selected widget (Ctrl+D)")
+            .add_enabled(has_child_selected, egui::Button::new("Copy").small())
+            .on_hover_text("Copy selected (Ctrl+C)")
             .clicked()
         {
-            doc.duplicate_selected();
+            doc.copy_selected();
+        }
+        if ui
+            .add_enabled(doc.has_clipboard(), egui::Button::new("Paste").small())
+            .on_hover_text("Paste clipboard (Ctrl+V)")
+            .clicked()
+        {
+            doc.paste_clipboard();
         }
         if ui
             .add_enabled(has_child_selected, egui::Button::new("Delete").small())
-            .on_hover_text("Delete selected widget (Del)")
+            .on_hover_text("Delete selected (Del)")
             .clicked()
         {
             if let Err(err) = doc.delete_selected() {
@@ -149,11 +160,50 @@ pub fn render_designer_panel(
 
         ui.separator();
 
+        // Alignment toolbar
+        if ui
+            .add_enabled(has_child_selected, egui::Button::new("⫷").small())
+            .on_hover_text("Align Left")
+            .clicked()
+        {
+            doc.align_selected(AlignOp::Left);
+        }
+        if ui
+            .add_enabled(has_child_selected, egui::Button::new("⫶").small())
+            .on_hover_text("Align Center Horizontal")
+            .clicked()
+        {
+            doc.align_selected(AlignOp::CenterH);
+        }
+        if ui
+            .add_enabled(has_child_selected, egui::Button::new("⫸").small())
+            .on_hover_text("Align Right")
+            .clicked()
+        {
+            doc.align_selected(AlignOp::Right);
+        }
+        if ui
+            .add_enabled(sel_count >= 3, egui::Button::new("⇔").small())
+            .on_hover_text("Distribute Horizontally (3+ selected)")
+            .clicked()
+        {
+            doc.align_selected(AlignOp::DistributeH);
+        }
+        if ui
+            .add_enabled(sel_count >= 3, egui::Button::new("⇕").small())
+            .on_hover_text("Distribute Vertically (3+ selected)")
+            .clicked()
+        {
+            doc.align_selected(AlignOp::DistributeV);
+        }
+
+        ui.separator();
+
         ui.checkbox(&mut doc.show_grid, "Grid");
         ui.checkbox(&mut doc.design.snap_to_grid, "Snap");
 
         egui::ComboBox::from_id_salt("designer_grid_size")
-            .width(56.0)
+            .width(54.0)
             .selected_text(format!("{}px", doc.design.grid_size as i32))
             .show_ui(ui, |ui| {
                 for size in [4.0_f32, 8.0, 16.0] {
@@ -169,8 +219,6 @@ pub fn render_designer_panel(
                     }
                 }
             });
-
-        ui.separator();
 
         if ui.small_button("-").on_hover_text("Zoom out").clicked() {
             doc.zoom = (doc.zoom - 0.1).clamp(0.5, 1.5);
@@ -211,7 +259,7 @@ pub fn render_designer_panel(
             .unwrap_or_else(|| state.selected_codegen_target.clone());
 
         egui::ComboBox::from_id_salt("designer_codegen_target")
-            .width(155.0)
+            .width(150.0)
             .selected_text(current_target_label)
             .show_ui(ui, |ui| {
                 for (id, label) in &targets {
@@ -242,9 +290,11 @@ pub fn render_designer_panel(
 
     // Keyboard shortcuts when canvas does not have an inspector TextEdit focused.
     if !ui.ctx().wants_keyboard_input() {
-        let (delete_key, dup_key, arrow_delta) = ui.input(|i| {
+        let (delete_key, dup_key, copy_key, paste_key, arrow_delta) = ui.input(|i| {
             let del = i.key_pressed(egui::Key::Delete);
             let dup = i.modifiers.command && i.key_pressed(egui::Key::D);
+            let copy = i.modifiers.command && i.key_pressed(egui::Key::C);
+            let paste = i.modifiers.command && i.key_pressed(egui::Key::V);
             let step = if i.modifiers.shift {
                 1.0
             } else {
@@ -264,7 +314,7 @@ pub fn render_designer_panel(
             if i.key_pressed(egui::Key::ArrowDown) {
                 dy += step;
             }
-            (del, dup, (dx, dy))
+            (del, dup, copy, paste, (dx, dy))
         });
 
         if delete_key {
@@ -272,6 +322,12 @@ pub fn render_designer_panel(
         }
         if dup_key {
             doc.duplicate_selected();
+        }
+        if copy_key {
+            doc.copy_selected();
+        }
+        if paste_key {
+            doc.paste_clipboard();
         }
         if arrow_delta.0 != 0.0 || arrow_delta.1 != 0.0 {
             doc.nudge_selected(arrow_delta.0, arrow_delta.1);
@@ -367,6 +423,8 @@ fn render_interactive_canvas(
         Pos2::new((sp.x - form_origin.x) / zoom, (sp.y - form_origin.y) / zoom)
     };
 
+    let layout_rects = compute_layout_rects(&doc.design.root);
+
     // 1. Draw window drop shadow, title bar, and interior form surface.
     let shadow_rect = outer_window_rect.translate(Vec2::new(4.0, 6.0));
     painter.rect_filled(
@@ -395,7 +453,6 @@ fn render_interactive_canvas(
     painter.rect_filled(outer_window_rect, CornerRadius::same(4), surface_bg);
     painter.rect_filled(title_bar_rect, CornerRadius::same(4), title_bg);
 
-    // Title bar text + decorative window buttons
     painter.text(
         Pos2::new(
             title_bar_rect.min.x + 10.0 * zoom,
@@ -441,17 +498,15 @@ fn render_interactive_canvas(
         StrokeKind::Outside,
     );
 
-    // 3. Render widget hierarchy recursively.
-    let selected_id = doc.selected_id.as_deref();
+    // 3. Render widget hierarchy using the responsive layout rects.
     for child in &doc.design.root.children {
         paint_widget_recursive(
             &painter,
             child,
-            0.0,
-            0.0,
+            &layout_rects,
             zoom,
             &to_screen,
-            selected_id,
+            doc,
             theme_mode,
             palette,
         );
@@ -484,25 +539,30 @@ fn render_interactive_canvas(
         }
     }
 
-    // 5. Draw selection outline & 8 resize handles for selected widget (or Window).
+    // 5. Draw selection outlines for ALL selected widgets + 8 resize handles on primary selection.
     let accent = color32(palette.accent);
-    let selected_canvas_rect = doc
+    for sel_id in &doc.selected_ids {
+        if let Some(&r) = layout_rects.get(sel_id) {
+            let s_rect = Rect::from_min_max(to_screen(r.x, r.y), to_screen(r.right(), r.bottom()));
+            painter.rect_stroke(
+                s_rect,
+                CornerRadius::ZERO,
+                Stroke::new(1.5_f32, accent),
+                StrokeKind::Outside,
+            );
+        }
+    }
+
+    let primary_canvas_rect = doc
         .selected_id
         .as_deref()
-        .and_then(|id| doc.find_widget_canvas_rect(id));
+        .and_then(|id| layout_rects.get(id).copied());
 
-    if let Some(sel_rect) = selected_canvas_rect {
+    if let Some(sel_rect) = primary_canvas_rect {
         let sel_screen = Rect::from_min_max(
             to_screen(sel_rect.x, sel_rect.y),
             to_screen(sel_rect.right(), sel_rect.bottom()),
         );
-        painter.rect_stroke(
-            sel_screen,
-            CornerRadius::ZERO,
-            Stroke::new(1.5_f32, accent),
-            StrokeKind::Outside,
-        );
-
         let is_root = doc.selected_id.as_deref() == Some(doc.design.root.id.as_str());
         for handle in ResizeHandle::ALL {
             if is_root
@@ -523,8 +583,10 @@ fn render_interactive_canvas(
             );
         }
 
-        // Floating geometry readout badge during drag/resize.
-        if !matches!(state.drag_mode, DesignerDragMode::None) {
+        if matches!(
+            state.drag_mode,
+            DesignerDragMode::Moving { .. } | DesignerDragMode::Resizing { .. }
+        ) {
             let badge_text = format!(
                 "X: {:.0}, Y: {:.0}  |  {:.0} × {:.0}",
                 sel_rect.x, sel_rect.y, sel_rect.width, sel_rect.height
@@ -546,6 +608,34 @@ fn render_interactive_canvas(
             );
             painter.galley(badge_pos + Vec2::new(5.0, 2.0), galley, Color32::WHITE);
         }
+    }
+
+    // Draw active marquee multi-selection rectangle.
+    if let DesignerDragMode::Marquee {
+        start_canvas,
+        current_canvas,
+    } = state.drag_mode
+    {
+        let p1 = to_screen(
+            start_canvas.x.min(current_canvas.x),
+            start_canvas.y.min(current_canvas.y),
+        );
+        let p2 = to_screen(
+            start_canvas.x.max(current_canvas.x),
+            start_canvas.y.max(current_canvas.y),
+        );
+        let m_rect = Rect::from_min_max(p1, p2);
+        painter.rect_filled(
+            m_rect,
+            CornerRadius::ZERO,
+            Color32::from_rgba_unmultiplied(86, 156, 214, 40),
+        );
+        painter.rect_stroke(
+            m_rect,
+            CornerRadius::ZERO,
+            Stroke::new(1.0_f32, accent),
+            StrokeKind::Inside,
+        );
     }
 
     // 6. Handle Toolbox drag-and-drop ghost preview & drop onto canvas.
@@ -587,9 +677,9 @@ fn render_interactive_canvas(
         return false;
     }
 
-    // 7. Update hover cursor over resize handles or widgets.
+    // 7. Hover cursor over resize handles.
     if let Some(hover_pos) = response.hover_pos() {
-        if let Some(sel_rect) = selected_canvas_rect {
+        if let Some(sel_rect) = primary_canvas_rect {
             let sel_screen = Rect::from_min_max(
                 to_screen(sel_rect.x, sel_rect.y),
                 to_screen(sel_rect.right(), sel_rect.bottom()),
@@ -601,7 +691,7 @@ fn render_interactive_canvas(
         }
     }
 
-    // 8. Double-click on a widget -> auto-bind primary event (`<id>_Click` etc.) & jump to code!
+    // 8. Double-click on a widget -> auto-bind primary event & jump to code.
     if response.double_clicked() {
         if let Some(pointer) = response.interact_pointer_pos() {
             let canvas_pt = to_canvas(pointer);
@@ -632,13 +722,13 @@ fn render_interactive_canvas(
         }
     }
 
-    // 9. Pointer press -> select widget or start resize/move drag.
+    let shift_held = ui.input(|i| i.modifiers.shift);
+
+    // 9. Pointer press -> resize, select/toggle-select, group move, or marquee selection.
     if !double_click_generate && (response.drag_started() || response.clicked()) {
         if let Some(pointer) = response.interact_pointer_pos() {
-            // Check resize handles of the currently selected widget first.
             let mut started_resize = false;
-            if let (Some(sel_id), Some(sel_rect)) = (doc.selected_id.clone(), selected_canvas_rect)
-            {
+            if let (Some(sel_id), Some(sel_rect)) = (doc.selected_id.clone(), primary_canvas_rect) {
                 let sel_screen = Rect::from_min_max(
                     to_screen(sel_rect.x, sel_rect.y),
                     to_screen(sel_rect.right(), sel_rect.bottom()),
@@ -668,18 +758,51 @@ fn render_interactive_canvas(
                 if title_bar_rect.contains(pointer) {
                     doc.select(Some(doc.design.root.id.clone()));
                 } else if let Some(hit_id) = doc.hit_test(canvas_pt.x, canvas_pt.y) {
-                    doc.select(Some(hit_id.clone()));
-                    if response.drag_started() && hit_id != doc.design.root.id {
-                        if let Some((lx, ly)) = doc.find_widget(&hit_id).map(|w| (w.x, w.y)) {
-                            doc.push_undo_snapshot();
-                            state.drag_mode = DesignerDragMode::Moving {
-                                id: hit_id,
-                                start_local_x: lx,
-                                start_local_y: ly,
-                                drag_origin_canvas: canvas_pt,
+                    if hit_id == doc.design.root.id {
+                        if response.drag_started() {
+                            state.drag_mode = DesignerDragMode::Marquee {
+                                start_canvas: canvas_pt,
+                                current_canvas: canvas_pt,
                             };
+                        } else {
+                            doc.select(Some(doc.design.root.id.clone()));
+                        }
+                    } else {
+                        if shift_held {
+                            doc.toggle_select(hit_id.clone());
+                        } else if !doc.is_selected(&hit_id) {
+                            doc.select(Some(hit_id.clone()));
+                        }
+
+                        if response.drag_started() {
+                            let mut start_positions = Vec::new();
+                            // Put clicked widget first so it drives alignment snapping.
+                            if let Some((lx, ly)) = doc.find_widget(&hit_id).map(|w| (w.x, w.y)) {
+                                start_positions.push((hit_id.clone(), lx, ly));
+                            }
+                            for other_id in doc.selected_non_root_ids() {
+                                if other_id != hit_id {
+                                    if let Some((lx, ly)) =
+                                        doc.find_widget(&other_id).map(|w| (w.x, w.y))
+                                    {
+                                        start_positions.push((other_id, lx, ly));
+                                    }
+                                }
+                            }
+                            if !start_positions.is_empty() {
+                                doc.push_undo_snapshot();
+                                state.drag_mode = DesignerDragMode::Moving {
+                                    start_positions,
+                                    drag_origin_canvas: canvas_pt,
+                                };
+                            }
                         }
                     }
+                } else if response.drag_started() {
+                    state.drag_mode = DesignerDragMode::Marquee {
+                        start_canvas: canvas_pt,
+                        current_canvas: canvas_pt,
+                    };
                 } else {
                     doc.select(Some(doc.design.root.id.clone()));
                 }
@@ -687,22 +810,19 @@ fn render_interactive_canvas(
         }
     }
 
-    // 9. Active drag update.
+    // 10. Active drag update.
     if response.dragged() {
         if let Some(pointer) = response.interact_pointer_pos() {
             let current_canvas = to_canvas(pointer);
-            match &state.drag_mode {
+            match &mut state.drag_mode {
                 DesignerDragMode::Moving {
-                    id,
-                    start_local_x,
-                    start_local_y,
+                    start_positions,
                     drag_origin_canvas,
                 } => {
                     ui.ctx().set_cursor_icon(CursorIcon::Grabbing);
                     let dx = current_canvas.x - drag_origin_canvas.x;
                     let dy = current_canvas.y - drag_origin_canvas.y;
-                    state.active_guides =
-                        doc.move_widget_from(id, *start_local_x, *start_local_y, dx, dy);
+                    state.active_guides = doc.move_group_from(start_positions, dx, dy);
                 }
                 DesignerDragMode::Resizing {
                     id,
@@ -716,12 +836,33 @@ fn render_interactive_canvas(
                     doc.resize_widget_from(id, *start_local_rect, *handle, dx, dy);
                     state.active_guides.clear();
                 }
+                DesignerDragMode::Marquee {
+                    current_canvas: cur,
+                    ..
+                } => {
+                    *cur = current_canvas;
+                }
                 DesignerDragMode::None => {}
             }
         }
     }
 
     if response.drag_stopped() {
+        if let DesignerDragMode::Marquee {
+            start_canvas,
+            current_canvas,
+        } = state.drag_mode
+        {
+            let marquee = CanvasRect {
+                x: start_canvas.x.min(current_canvas.x),
+                y: start_canvas.y.min(current_canvas.y),
+                width: (current_canvas.x - start_canvas.x).abs(),
+                height: (current_canvas.y - start_canvas.y).abs(),
+            };
+            if marquee.width > 4.0 || marquee.height > 4.0 {
+                doc.select_in_rect(marquee);
+            }
+        }
         state.drag_mode = DesignerDragMode::None;
         state.active_guides.clear();
     }
@@ -729,33 +870,23 @@ fn render_interactive_canvas(
     double_click_generate
 }
 
-fn primary_event_for_kind(kind: WidgetKind) -> Option<(&'static str, &'static str)> {
-    match kind {
-        WidgetKind::Button | WidgetKind::Label | WidgetKind::Panel => Some(("on_click", "Click")),
-        WidgetKind::TextBox => Some(("on_text_changed", "TextChanged")),
-        WidgetKind::CheckBox => Some(("on_checked_changed", "CheckedChanged")),
-        WidgetKind::ComboBox => Some(("on_selection_changed", "SelectionChanged")),
-        WidgetKind::Window | WidgetKind::ProgressBar => None,
-    }
-}
-
 #[allow(clippy::too_many_arguments)]
 fn paint_widget_recursive(
     painter: &egui::Painter,
     node: &WidgetNode,
-    origin_x: f32,
-    origin_y: f32,
+    layout_rects: &HashMap<String, CanvasRect>,
     zoom: f32,
     to_screen: &dyn Fn(f32, f32) -> Pos2,
-    selected_id: Option<&str>,
+    doc: &DesignerDocument,
     theme_mode: ThemeMode,
     palette: &ThemePalette,
 ) {
-    let gx = origin_x + node.x;
-    let gy = origin_y + node.y;
+    let Some(&crect) = layout_rects.get(&node.id) else {
+        return;
+    };
     let rect = Rect::from_min_max(
-        to_screen(gx, gy),
-        to_screen(gx + node.width, gy + node.height),
+        to_screen(crect.x, crect.y),
+        to_screen(crect.right(), crect.bottom()),
     );
 
     let alpha_scale = if !node.style.visible {
@@ -804,6 +935,74 @@ fn paint_widget_recursive(
                     &node.text,
                     FontId::proportional((11.0 * zoom).clamp(8.0, 18.0)),
                     muted,
+                );
+            }
+        }
+        WidgetKind::StackPanel => {
+            let bg = apply_alpha(
+                node.style
+                    .background
+                    .map(color32)
+                    .unwrap_or_else(|| match theme_mode {
+                        ThemeMode::Dark => Color32::from_rgb(34, 44, 52),
+                        ThemeMode::Light => Color32::from_rgb(232, 242, 248),
+                    }),
+                alpha_scale,
+            );
+            painter.rect_filled(rect, CornerRadius::same(4), bg);
+            painter.rect_stroke(
+                rect,
+                CornerRadius::same(4),
+                Stroke::new(1.0_f32, Color32::from_rgb(86, 182, 194)),
+                StrokeKind::Inside,
+            );
+            let dir_tag = match node.layout_props.stack_panel.orientation {
+                Orientation::Vertical => "StackPanel (V)",
+                Orientation::Horizontal => "StackPanel (H)",
+            };
+            painter.text(
+                Pos2::new(rect.min.x + 5.0 * zoom, rect.min.y + 2.0 * zoom),
+                Align2::LEFT_TOP,
+                dir_tag,
+                FontId::proportional((10.0 * zoom).clamp(7.0, 14.0)),
+                muted,
+            );
+        }
+        WidgetKind::Grid => {
+            let bg = apply_alpha(
+                node.style
+                    .background
+                    .map(color32)
+                    .unwrap_or_else(|| match theme_mode {
+                        ThemeMode::Dark => Color32::from_rgb(42, 38, 54),
+                        ThemeMode::Light => Color32::from_rgb(240, 236, 248),
+                    }),
+                alpha_scale,
+            );
+            painter.rect_filled(rect, CornerRadius::same(4), bg);
+            let grid_stroke = Stroke::new(1.0_f32, Color32::from_rgb(160, 120, 200));
+            painter.rect_stroke(rect, CornerRadius::same(4), grid_stroke, StrokeKind::Inside);
+
+            // Draw visual cell dividers for the Grid tracks.
+            let gp = &node.layout_props.grid;
+            let row_tracks =
+                resolve_grid_tracks(&gp.rows, (crect.height - 12.0).max(20.0), gp.row_spacing);
+            let col_tracks =
+                resolve_grid_tracks(&gp.columns, (crect.width - 12.0).max(20.0), gp.col_spacing);
+            let cell_line =
+                Stroke::new(0.8_f32, Color32::from_rgba_unmultiplied(160, 120, 200, 90));
+            for &(ry, _) in row_tracks.iter().skip(1) {
+                let sy = to_screen(crect.x, crect.y + 6.0 + ry).y;
+                painter.line_segment(
+                    [Pos2::new(rect.min.x, sy), Pos2::new(rect.max.x, sy)],
+                    cell_line,
+                );
+            }
+            for &(cx, _) in col_tracks.iter().skip(1) {
+                let sx = to_screen(crect.x + 6.0 + cx, crect.y).x;
+                painter.line_segment(
+                    [Pos2::new(sx, rect.min.y), Pos2::new(sx, rect.max.y)],
+                    cell_line,
                 );
             }
         }
@@ -930,11 +1129,12 @@ fn paint_widget_recursive(
                 Stroke::new(1.0_f32, Color32::from_rgb(96, 106, 126)),
                 StrokeKind::Inside,
             );
-            let display = if !node.text.is_empty() {
-                node.text.as_str()
-            } else {
-                node.items.first().map(String::as_str).unwrap_or("")
-            };
+            let display = node
+                .items
+                .get(node.selected_index)
+                .map(String::as_str)
+                .or_else(|| node.items.first().map(String::as_str))
+                .unwrap_or(node.text.as_str());
             painter.text(
                 Pos2::new(rect.min.x + 7.0 * zoom, rect.center().y),
                 Align2::LEFT_CENTER,
@@ -950,6 +1150,30 @@ fn paint_widget_recursive(
                 muted,
             );
         }
+        WidgetKind::Slider => {
+            let cy = rect.center().y;
+            let track_h = (4.0 * zoom).clamp(2.0, 8.0);
+            let track = Rect::from_min_size(
+                Pos2::new(rect.min.x + 6.0 * zoom, cy - track_h * 0.5),
+                Vec2::new((rect.width() - 12.0 * zoom).max(8.0), track_h),
+            );
+            painter.rect_filled(track, CornerRadius::same(2), Color32::from_rgb(56, 62, 74));
+            let ratio = node.normalized_value_ratio();
+            let fill =
+                Rect::from_min_size(track.min, Vec2::new(track.width() * ratio, track.height()));
+            painter.rect_filled(fill, CornerRadius::same(2), accent);
+            let thumb_x = track.min.x + track.width() * ratio;
+            painter.circle_filled(
+                Pos2::new(thumb_x, cy),
+                (7.0 * zoom).clamp(4.0, 12.0),
+                Color32::WHITE,
+            );
+            painter.circle_stroke(
+                Pos2::new(thumb_x, cy),
+                (7.0 * zoom).clamp(4.0, 12.0),
+                Stroke::new(1.5_f32, accent),
+            );
+        }
         WidgetKind::ProgressBar => {
             let track_bg = match theme_mode {
                 ThemeMode::Dark => Color32::from_rgb(24, 28, 36),
@@ -960,7 +1184,7 @@ fn paint_widget_recursive(
                 CornerRadius::same(4),
                 apply_alpha(track_bg, alpha_scale),
             );
-            let fill_ratio = node.progress.clamp(0.0, 1.0);
+            let fill_ratio = node.normalized_value_ratio();
             if fill_ratio > 0.0 {
                 let fill_rect = Rect::from_min_size(
                     rect.min,
@@ -980,11 +1204,54 @@ fn paint_widget_recursive(
                 StrokeKind::Inside,
             );
         }
+        WidgetKind::ListBox => {
+            let bg = apply_alpha(
+                node.style
+                    .background
+                    .map(color32)
+                    .unwrap_or_else(|| match theme_mode {
+                        ThemeMode::Dark => Color32::from_rgb(20, 23, 30),
+                        ThemeMode::Light => Color32::WHITE,
+                    }),
+                alpha_scale,
+            );
+            painter.rect_filled(rect, CornerRadius::same(3), bg);
+            painter.rect_stroke(
+                rect,
+                CornerRadius::same(3),
+                Stroke::new(1.0_f32, Color32::from_rgb(96, 106, 126)),
+                StrokeKind::Inside,
+            );
+            let row_h = (20.0 * zoom).clamp(12.0, 32.0);
+            for (idx, item) in node.items.iter().enumerate() {
+                let y = rect.min.y + 4.0 * zoom + idx as f32 * row_h;
+                if y + row_h > rect.max.y {
+                    break;
+                }
+                if idx == node.selected_index {
+                    let row_r = Rect::from_min_size(
+                        Pos2::new(rect.min.x + 2.0, y),
+                        Vec2::new((rect.width() - 4.0).max(4.0), row_h),
+                    );
+                    painter.rect_filled(
+                        row_r,
+                        CornerRadius::same(2),
+                        Color32::from_rgba_unmultiplied(86, 156, 214, 60),
+                    );
+                }
+                painter.text(
+                    Pos2::new(rect.min.x + 8.0 * zoom, y + row_h * 0.5),
+                    Align2::LEFT_CENTER,
+                    item,
+                    FontId::proportional((12.0 * zoom).clamp(8.0, 20.0)),
+                    fg,
+                );
+            }
+        }
         WidgetKind::Window => {}
     }
 
-    // Subtle ID tag on top-left when selected
-    if selected_id == Some(node.id.as_str()) {
+    if doc.is_selected(&node.id) {
         painter.text(
             Pos2::new(rect.min.x, rect.min.y - 3.0),
             Align2::LEFT_BOTTOM,
@@ -998,11 +1265,10 @@ fn paint_widget_recursive(
         paint_widget_recursive(
             painter,
             child,
-            gx,
-            gy,
+            layout_rects,
             zoom,
             to_screen,
-            selected_id,
+            doc,
             theme_mode,
             palette,
         );
@@ -1044,6 +1310,23 @@ fn resize_cursor_icon(handle: ResizeHandle) -> CursorIcon {
         ResizeHandle::NorthEast | ResizeHandle::SouthWest => CursorIcon::ResizeNeSw,
         ResizeHandle::North | ResizeHandle::South => CursorIcon::ResizeVertical,
         ResizeHandle::East | ResizeHandle::West => CursorIcon::ResizeHorizontal,
+    }
+}
+
+fn primary_event_for_kind(kind: WidgetKind) -> Option<(&'static str, &'static str)> {
+    match kind {
+        WidgetKind::Button
+        | WidgetKind::Label
+        | WidgetKind::Panel
+        | WidgetKind::StackPanel
+        | WidgetKind::Grid => Some(("on_click", "Click")),
+        WidgetKind::TextBox => Some(("on_text_changed", "TextChanged")),
+        WidgetKind::CheckBox => Some(("on_checked_changed", "CheckedChanged")),
+        WidgetKind::ComboBox | WidgetKind::ListBox => {
+            Some(("on_selection_changed", "SelectionChanged"))
+        }
+        WidgetKind::Slider => Some(("on_value_changed", "ValueChanged")),
+        WidgetKind::Window | WidgetKind::ProgressBar => None,
     }
 }
 

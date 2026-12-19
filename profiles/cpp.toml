@@ -3,6 +3,8 @@ extensions = [".cpp", ".hpp", ".cc", ".cxx", ".hxx"]
 treesitter_grammar = "cpp"
 lsp_command = "clangd"
 lsp_args = ["--background-index"]
+dap_command = "lldb-dap"
+dap_args = []
 build_command = "g++ -std=c++20 -Wall -Wextra -g {file} -o {project_dir}/{file_stem}{exe_ext}"
 run_command = "{project_dir}/{file_stem}{exe_ext}"
 supports_designer = true

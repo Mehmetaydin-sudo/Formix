@@ -7,7 +7,8 @@ use ide_core::Notification;
 use ide_designer::FormDesign;
 use ide_editor::{HighlightSpan, TabId, TextEditDelta, TreeSitterHighlighter};
 use ide_fs::{
-    create_file, read_file_to_string, scan_directory, write_string_to_file, FsNode, TreeOptions,
+    create_file, index_workspace_files, read_file_to_string, scan_directory, search_workspace,
+    write_string_to_file, FsNode, IndexedFile, SearchMatch, SearchOptions, TreeOptions,
 };
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -42,6 +43,11 @@ pub enum WorkerCommand {
         project_name: String,
         template: ProjectTemplateKind,
     },
+    SearchWorkspace {
+        root: PathBuf,
+        query: String,
+        options: SearchOptions,
+    },
 }
 
 #[derive(Debug)]
@@ -49,6 +55,7 @@ pub enum WorkerEvent {
     WorkspaceScanned {
         root: PathBuf,
         tree: FsNode,
+        indexed_files: Vec<IndexedFile>,
     },
     FileOpened {
         path: PathBuf,
@@ -66,6 +73,10 @@ pub enum WorkerEvent {
         open_user_stub: bool,
     },
     ProjectCreated(CreatedProject),
+    SearchResults {
+        matches: Vec<SearchMatch>,
+        error: Option<String>,
+    },
     Notification(Notification),
 }
 
@@ -99,9 +110,15 @@ impl BackgroundWorker {
         self.runtime.spawn_blocking(move || {
             match cmd {
                 WorkerCommand::ScanWorkspace { root } => {
-                    match scan_directory(&root, &TreeOptions::default()) {
+                    let opts = TreeOptions::default();
+                    match scan_directory(&root, &opts) {
                         Ok(tree) => {
-                            let _ = tx.send(WorkerEvent::WorkspaceScanned { root, tree });
+                            let indexed_files = index_workspace_files(&root, &opts);
+                            let _ = tx.send(WorkerEvent::WorkspaceScanned {
+                                root,
+                                tree,
+                                indexed_files,
+                            });
                         }
                         Err(err) => {
                             warn!("Workspace scan failed: {}", err);
@@ -215,6 +232,24 @@ impl BackgroundWorker {
                         let _ = tx.send(WorkerEvent::Notification(Notification::error(format!(
                             "Proje oluşturulamadı: {err}"
                         ))));
+                    }
+                },
+                WorkerCommand::SearchWorkspace {
+                    root,
+                    query,
+                    options,
+                } => match search_workspace(&root, &query, &options, &TreeOptions::default()) {
+                    Ok(matches) => {
+                        let _ = tx.send(WorkerEvent::SearchResults {
+                            matches,
+                            error: None,
+                        });
+                    }
+                    Err(err) => {
+                        let _ = tx.send(WorkerEvent::SearchResults {
+                            matches: Vec::new(),
+                            error: Some(err.to_string()),
+                        });
                     }
                 },
             }

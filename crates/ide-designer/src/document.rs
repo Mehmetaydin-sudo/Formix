@@ -1,6 +1,8 @@
 use crate::error::DesignerError;
-use crate::schema::{is_valid_widget_id, snap_to_grid, FormDesign, WidgetKind, WidgetNode};
-use std::collections::{HashSet, VecDeque};
+use crate::schema::{
+    is_valid_widget_id, snap_to_grid, DockMode, FormDesign, Orientation, WidgetKind, WidgetNode,
+};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::PathBuf;
 
 const MAX_UNDO_HISTORY: usize = 100;
@@ -34,6 +36,13 @@ impl CanvasRect {
 
     pub fn contains(self, px: f32, py: f32) -> bool {
         px >= self.x && px <= self.right() && py >= self.y && py <= self.bottom()
+    }
+
+    pub fn intersects(self, other: Self) -> bool {
+        self.x <= other.right()
+            && self.right() >= other.x
+            && self.y <= other.bottom()
+            && self.bottom() >= other.y
     }
 }
 
@@ -77,6 +86,19 @@ impl ResizeHandle {
     }
 }
 
+/// Alignment and distribution actions offered in the Designer v2 toolbar.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AlignOp {
+    Left,
+    CenterH,
+    Right,
+    Top,
+    MiddleV,
+    Bottom,
+    DistributeH,
+    DistributeV,
+}
+
 /// Alignment guide rendered while dragging or resizing a widget.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum SnapGuide {
@@ -93,16 +115,250 @@ pub struct WidgetOutlineEntry {
     pub depth: usize,
 }
 
-/// Full UI-independent visual designer state machine with undo/redo, nested container support,
-/// hit testing, 8-handle resizing, and smart alignment guides.
+/// Computes the rendered canvas rectangle for every widget in `design` (handling nested
+/// `Panel`, `StackPanel`, `Grid`, and `DockMode` cleanly so rendering and hit-testing match).
+pub fn compute_layout_rects(root: &WidgetNode) -> HashMap<String, CanvasRect> {
+    let mut map = HashMap::new();
+    let root_rect = CanvasRect {
+        x: 0.0,
+        y: 0.0,
+        width: root.width,
+        height: root.height,
+    };
+    map.insert(root.id.clone(), root_rect);
+    layout_children_into(root, root_rect, &mut map);
+    map
+}
+
+fn layout_children_into(
+    parent: &WidgetNode,
+    parent_rect: CanvasRect,
+    out: &mut HashMap<String, CanvasRect>,
+) {
+    match parent.kind {
+        WidgetKind::StackPanel => {
+            let sp = &parent.layout_props.stack_panel;
+            let pad = sp.padding.max(0.0);
+            let spacing = sp.spacing.max(0.0);
+            let mut cursor_x = parent_rect.x + pad;
+            let mut cursor_y = parent_rect.y + pad;
+            let inner_w = (parent_rect.width - pad * 2.0).max(16.0);
+            let inner_h = (parent_rect.height - pad * 2.0).max(16.0);
+
+            for child in &parent.children {
+                let m = child.layout_props.margin;
+                let rect = match sp.orientation {
+                    Orientation::Vertical => {
+                        let w = (inner_w - m[0] - m[2]).min(child.width.max(inner_w - m[0] - m[2]));
+                        let h = child.height.max(16.0);
+                        let r = CanvasRect {
+                            x: cursor_x + m[0],
+                            y: cursor_y + m[1],
+                            width: w.max(20.0),
+                            height: h,
+                        };
+                        cursor_y += m[1] + h + m[3] + spacing;
+                        r
+                    }
+                    Orientation::Horizontal => {
+                        let w = child.width.max(20.0);
+                        let h =
+                            (inner_h - m[1] - m[3]).min(child.height.max(inner_h - m[1] - m[3]));
+                        let r = CanvasRect {
+                            x: cursor_x + m[0],
+                            y: cursor_y + m[1],
+                            width: w,
+                            height: h.max(16.0),
+                        };
+                        cursor_x += m[0] + w + m[2] + spacing;
+                        r
+                    }
+                };
+                out.insert(child.id.clone(), rect);
+                layout_children_into(child, rect, out);
+            }
+        }
+        WidgetKind::Grid => {
+            let gp = &parent.layout_props.grid;
+            let pad = 6.0;
+            let row_sp = gp.row_spacing.max(0.0);
+            let col_sp = gp.col_spacing.max(0.0);
+            let row_tracks =
+                resolve_grid_tracks(&gp.rows, (parent_rect.height - pad * 2.0).max(20.0), row_sp);
+            let col_tracks = resolve_grid_tracks(
+                &gp.columns,
+                (parent_rect.width - pad * 2.0).max(20.0),
+                col_sp,
+            );
+
+            for child in &parent.children {
+                let r_idx = child
+                    .layout_props
+                    .grid_row
+                    .min(row_tracks.len().saturating_sub(1));
+                let c_idx = child
+                    .layout_props
+                    .grid_col
+                    .min(col_tracks.len().saturating_sub(1));
+                let (ry, rh) = row_tracks
+                    .get(r_idx)
+                    .copied()
+                    .unwrap_or((0.0, child.height));
+                let (cx, cw) = col_tracks.get(c_idx).copied().unwrap_or((0.0, child.width));
+                let m = child.layout_props.margin;
+                let rect = CanvasRect {
+                    x: parent_rect.x + pad + cx + m[0],
+                    y: parent_rect.y + pad + ry + m[1],
+                    width: (cw - m[0] - m[2]).max(20.0),
+                    height: (rh - m[1] - m[3]).max(16.0),
+                };
+                out.insert(child.id.clone(), rect);
+                layout_children_into(child, rect, out);
+            }
+        }
+        WidgetKind::Window | WidgetKind::Panel => {
+            let mut rem = parent_rect;
+            for child in &parent.children {
+                let m = child.layout_props.margin;
+                let rect = match child.layout_props.dock {
+                    DockMode::None => CanvasRect {
+                        x: parent_rect.x + child.x,
+                        y: parent_rect.y + child.y,
+                        width: child.width,
+                        height: child.height,
+                    },
+                    DockMode::Top => {
+                        let h = child.height.min(rem.height).max(16.0);
+                        let r = CanvasRect {
+                            x: rem.x + m[0],
+                            y: rem.y + m[1],
+                            width: (rem.width - m[0] - m[2]).max(20.0),
+                            height: (h - m[1] - m[3]).max(16.0),
+                        };
+                        rem.y += h;
+                        rem.height = (rem.height - h).max(0.0);
+                        r
+                    }
+                    DockMode::Bottom => {
+                        let h = child.height.min(rem.height).max(16.0);
+                        let r = CanvasRect {
+                            x: rem.x + m[0],
+                            y: rem.bottom() - h + m[1],
+                            width: (rem.width - m[0] - m[2]).max(20.0),
+                            height: (h - m[1] - m[3]).max(16.0),
+                        };
+                        rem.height = (rem.height - h).max(0.0);
+                        r
+                    }
+                    DockMode::Left => {
+                        let w = child.width.min(rem.width).max(20.0);
+                        let r = CanvasRect {
+                            x: rem.x + m[0],
+                            y: rem.y + m[1],
+                            width: (w - m[0] - m[2]).max(20.0),
+                            height: (rem.height - m[1] - m[3]).max(16.0),
+                        };
+                        rem.x += w;
+                        rem.width = (rem.width - w).max(0.0);
+                        r
+                    }
+                    DockMode::Right => {
+                        let w = child.width.min(rem.width).max(20.0);
+                        let r = CanvasRect {
+                            x: rem.right() - w + m[0],
+                            y: rem.y + m[1],
+                            width: (w - m[0] - m[2]).max(20.0),
+                            height: (rem.height - m[1] - m[3]).max(16.0),
+                        };
+                        rem.width = (rem.width - w).max(0.0);
+                        r
+                    }
+                    DockMode::Fill => CanvasRect {
+                        x: rem.x + m[0],
+                        y: rem.y + m[1],
+                        width: (rem.width - m[0] - m[2]).max(20.0),
+                        height: (rem.height - m[1] - m[3]).max(16.0),
+                    },
+                };
+                out.insert(child.id.clone(), rect);
+                layout_children_into(child, rect, out);
+            }
+        }
+        _ => {}
+    }
+}
+
+/// Resolves Avalonia/CSS-style grid track definitions (`"Auto"`, `"*"`, `"2*"`, `"100"`, `"100px"`)
+/// into `(offset, size)` segments along one axis.
+pub fn resolve_grid_tracks(tracks: &[String], total: f32, spacing: f32) -> Vec<(f32, f32)> {
+    let count = tracks.len().max(1);
+    let total_spacing = spacing * (count.saturating_sub(1) as f32);
+    let usable = (total - total_spacing).max(20.0);
+
+    let mut fixed_sum = 0.0_f32;
+    let mut star_sum = 0.0_f32;
+    let mut parsed = Vec::with_capacity(count);
+
+    if tracks.is_empty() {
+        return vec![(0.0, usable)];
+    }
+
+    for raw in tracks {
+        let t = raw.trim();
+        if t.eq_ignore_ascii_case("auto") {
+            let px = 40.0_f32;
+            fixed_sum += px;
+            parsed.push((true, px));
+        } else if let Some(star_prefix) = t.strip_suffix('*') {
+            let weight = if star_prefix.is_empty() {
+                1.0
+            } else {
+                star_prefix.trim().parse::<f32>().unwrap_or(1.0).max(0.1)
+            };
+            star_sum += weight;
+            parsed.push((false, weight));
+        } else {
+            let num_str = t.strip_suffix("px").unwrap_or(t).trim();
+            let px = num_str.parse::<f32>().unwrap_or(60.0).max(16.0);
+            fixed_sum += px;
+            parsed.push((true, px));
+        }
+    }
+
+    let rem_for_stars = (usable - fixed_sum).max(0.0);
+    let mut out = Vec::with_capacity(count);
+    let mut cursor = 0.0_f32;
+
+    for (is_fixed, val) in parsed {
+        let size = if is_fixed {
+            val
+        } else if star_sum > 0.0 {
+            rem_for_stars * (val / star_sum)
+        } else {
+            usable / (count as f32)
+        };
+        let clamped = size.max(16.0);
+        out.push((cursor, clamped));
+        cursor += clamped + spacing;
+    }
+
+    out
+}
+
+/// Full UI-independent visual designer state machine with undo/redo, flexible containers,
+/// multi-selection, clipboard copy/paste, alignment toolbar, 8-handle resizing, and smart guides.
 #[derive(Debug, Clone)]
 pub struct DesignerDocument {
     pub design: FormDesign,
     pub file_path: Option<PathBuf>,
+    /// Primary selected widget ID (mirrors last entry of `selected_ids` for convenience).
     pub selected_id: Option<String>,
+    /// All currently selected widget IDs (supports multi-select via Shift+Click / marquee box).
+    pub selected_ids: Vec<String>,
     pub show_grid: bool,
     pub zoom: f32,
     dirty: bool,
+    clipboard: Vec<WidgetNode>,
     undo_stack: VecDeque<FormDesign>,
     redo_stack: Vec<FormDesign>,
 }
@@ -114,10 +370,12 @@ impl DesignerDocument {
         Self {
             design,
             file_path: None,
-            selected_id: Some(root_id),
+            selected_id: Some(root_id.clone()),
+            selected_ids: vec![root_id],
             show_grid: true,
             zoom: 1.0,
             dirty: false,
+            clipboard: Vec::new(),
             undo_stack: VecDeque::new(),
             redo_stack: Vec::new(),
         }
@@ -129,10 +387,12 @@ impl DesignerDocument {
         Ok(Self {
             design,
             file_path,
-            selected_id: Some(root_id),
+            selected_id: Some(root_id.clone()),
+            selected_ids: vec![root_id],
             show_grid: true,
             zoom: 1.0,
             dirty: false,
+            clipboard: Vec::new(),
             undo_stack: VecDeque::new(),
             redo_stack: Vec::new(),
         })
@@ -160,6 +420,10 @@ impl DesignerDocument {
 
     pub fn can_redo(&self) -> bool {
         !self.redo_stack.is_empty()
+    }
+
+    pub fn has_clipboard(&self) -> bool {
+        !self.clipboard.is_empty()
     }
 
     pub fn push_undo_snapshot(&mut self) {
@@ -197,15 +461,78 @@ impl DesignerDocument {
     }
 
     fn ensure_valid_selection(&mut self) {
-        if let Some(ref id) = self.selected_id {
-            if self.find_widget(id).is_none() {
-                self.selected_id = Some(self.design.root.id.clone());
-            }
+        let mut existing = HashSet::new();
+        collect_ids(&self.design.root, &mut existing);
+        self.selected_ids.retain(|id| existing.contains(id));
+        if self.selected_ids.is_empty() {
+            self.selected_ids.push(self.design.root.id.clone());
         }
+        self.selected_id = self.selected_ids.last().cloned();
     }
 
     pub fn select(&mut self, id: Option<String>) {
-        self.selected_id = id;
+        self.selected_ids.clear();
+        if let Some(id) = id {
+            self.selected_ids.push(id.clone());
+            self.selected_id = Some(id);
+        } else {
+            self.selected_id = None;
+        }
+    }
+
+    /// Toggles `id` in multi-selection (`Shift+Click`). Excludes root `Window` when mixing with children.
+    pub fn toggle_select(&mut self, id: String) {
+        if id == self.design.root.id {
+            self.select(Some(id));
+            return;
+        }
+        self.selected_ids.retain(|s| s != &self.design.root.id);
+        if let Some(pos) = self.selected_ids.iter().position(|s| s == &id) {
+            self.selected_ids.remove(pos);
+        } else {
+            self.selected_ids.push(id);
+        }
+        if self.selected_ids.is_empty() {
+            self.selected_ids.push(self.design.root.id.clone());
+        }
+        self.selected_id = self.selected_ids.last().cloned();
+    }
+
+    /// Selects all non-root widgets whose canvas rect intersects `marquee`.
+    pub fn select_in_rect(&mut self, marquee: CanvasRect) -> usize {
+        let rects = compute_layout_rects(&self.design.root);
+        let mut hits = Vec::new();
+        for entry in self.outline_entries() {
+            if entry.id == self.design.root.id {
+                continue;
+            }
+            if let Some(r) = rects.get(&entry.id) {
+                if r.intersects(marquee) {
+                    hits.push(entry.id);
+                }
+            }
+        }
+        if hits.is_empty() {
+            self.select(Some(self.design.root.id.clone()));
+            0
+        } else {
+            let count = hits.len();
+            self.selected_id = hits.last().cloned();
+            self.selected_ids = hits;
+            count
+        }
+    }
+
+    pub fn is_selected(&self, id: &str) -> bool {
+        self.selected_ids.iter().any(|s| s == id)
+    }
+
+    pub fn selected_non_root_ids(&self) -> Vec<String> {
+        self.selected_ids
+            .iter()
+            .filter(|id| id.as_str() != self.design.root.id.as_str())
+            .cloned()
+            .collect()
     }
 
     pub fn selected_widget(&self) -> Option<&WidgetNode> {
@@ -226,9 +553,9 @@ impl DesignerDocument {
         find_node_mut_recursive(&mut self.design.root, id)
     }
 
-    /// Computes a widget's rectangle in global canvas coordinates (offset by parent `Panel`s).
+    /// Computes a widget's rectangle in global canvas coordinates using the responsive layout solver.
     pub fn find_widget_canvas_rect(&self, id: &str) -> Option<CanvasRect> {
-        find_canvas_rect_recursive(&self.design.root, id, 0.0, 0.0)
+        compute_layout_rects(&self.design.root).get(id).copied()
     }
 
     /// Returns the parent's canvas origin `(px, py)` and interior size `(pw, ph)` for `id`.
@@ -236,7 +563,9 @@ impl DesignerDocument {
         if self.design.root.id == id {
             return None;
         }
-        find_parent_bounds_recursive(&self.design.root, id, 0.0, 0.0)
+        let rects = compute_layout_rects(&self.design.root);
+        let parent_id = find_parent_id_recursive(&self.design.root, id)?;
+        rects.get(&parent_id).copied()
     }
 
     /// Produces a depth-first outline list for the Document Outline tree panel.
@@ -263,65 +592,93 @@ impl DesignerDocument {
 
     /// Returns the topmost widget ID under `(canvas_x, canvas_y)`.
     pub fn hit_test(&self, canvas_x: f32, canvas_y: f32) -> Option<String> {
-        let root_rect = CanvasRect {
-            x: 0.0,
-            y: 0.0,
-            width: self.design.root.width,
-            height: self.design.root.height,
-        };
+        let rects = compute_layout_rects(&self.design.root);
+        let root_rect = rects.get(&self.design.root.id).copied()?;
         if !root_rect.contains(canvas_x, canvas_y) {
             return None;
         }
-        hit_test_children(&self.design.root, canvas_x, canvas_y, 0.0, 0.0)
+        hit_test_with_rects(&self.design.root, &rects, canvas_x, canvas_y)
             .or_else(|| Some(self.design.root.id.clone()))
     }
 
     /// Drops a new widget at canvas coordinates `(canvas_x, canvas_y)`, automatically nesting it
-    /// inside a `Panel` if dropped over one, snapping to grid, and selecting the new widget.
+    /// inside a `Panel` / `StackPanel` / `Grid` if dropped over one, snapping to grid, and selecting it.
     pub fn add_widget_at(&mut self, kind: WidgetKind, canvas_x: f32, canvas_y: f32) -> String {
         self.push_undo_snapshot();
 
         let id = self.next_unique_id(kind);
         let (def_w, def_h) = kind.default_size();
+        let rects = compute_layout_rects(&self.design.root);
 
-        // Find deepest container (Panel) under the drop point, defaulting to root Window.
-        let (container_id, parent_origin_x, parent_origin_y, parent_w, parent_h) =
-            find_container_at(&self.design.root, canvas_x, canvas_y, 0.0, 0.0).unwrap_or_else(
-                || {
+        let (container_id, container_rect, container_kind) =
+            find_container_with_rects(&self.design.root, &rects, canvas_x, canvas_y)
+                .unwrap_or_else(|| {
                     (
                         self.design.root.id.clone(),
-                        0.0,
-                        0.0,
-                        self.design.root.width,
-                        self.design.root.height,
+                        CanvasRect {
+                            x: 0.0,
+                            y: 0.0,
+                            width: self.design.root.width,
+                            height: self.design.root.height,
+                        },
+                        WidgetKind::Window,
                     )
-                },
-            );
+                });
 
-        let mut local_x = (canvas_x - parent_origin_x - def_w * 0.5).max(0.0);
-        let mut local_y = (canvas_y - parent_origin_y - def_h * 0.5).max(0.0);
+        let mut local_x = (canvas_x - container_rect.x - def_w * 0.5).max(0.0);
+        let mut local_y = (canvas_y - container_rect.y - def_h * 0.5).max(0.0);
 
         if self.design.snap_to_grid {
             local_x = snap_to_grid(local_x, self.design.grid_size);
             local_y = snap_to_grid(local_y, self.design.grid_size);
         }
 
-        local_x = local_x.clamp(0.0, (parent_w - def_w).max(0.0));
-        local_y = local_y.clamp(0.0, (parent_h - def_h).max(0.0));
+        local_x = local_x.clamp(0.0, (container_rect.width - def_w).max(0.0));
+        local_y = local_y.clamp(0.0, (container_rect.height - def_h).max(0.0));
 
-        let node = WidgetNode::new(id.clone(), kind, local_x, local_y);
+        let mut node = WidgetNode::new(id.clone(), kind, local_x, local_y);
+
+        // If dropped into a `Grid`, auto-assign the nearest `(grid_row, grid_col)` cell!
+        if container_kind == WidgetKind::Grid {
+            if let Some(grid_node) = self.find_widget(&container_id) {
+                let gp = &grid_node.layout_props.grid;
+                let row_tracks = resolve_grid_tracks(
+                    &gp.rows,
+                    (container_rect.height - 12.0).max(20.0),
+                    gp.row_spacing,
+                );
+                let col_tracks = resolve_grid_tracks(
+                    &gp.columns,
+                    (container_rect.width - 12.0).max(20.0),
+                    gp.col_spacing,
+                );
+                let rel_y = (canvas_y - container_rect.y - 6.0).max(0.0);
+                let rel_x = (canvas_x - container_rect.x - 6.0).max(0.0);
+                node.layout_props.grid_row = nearest_track(&row_tracks, rel_y);
+                node.layout_props.grid_col = nearest_track(&col_tracks, rel_x);
+            }
+        }
+
         if let Some(container) = self.find_widget_mut(&container_id) {
             container.children.push(node);
         } else {
             self.design.root.children.push(node);
         }
 
-        self.selected_id = Some(id.clone());
+        self.select(Some(id.clone()));
         id
     }
 
     /// Inserts a widget at a clean staggered position (used when double-clicking Toolbox items).
     pub fn quick_add_widget(&mut self, kind: WidgetKind) -> String {
+        // If a container (`Panel` / `StackPanel` / `Grid`) is currently selected, add directly inside it!
+        if let Some(sel) = self.selected_widget() {
+            if sel.kind.is_container() && sel.id != self.design.root.id {
+                if let Some(rect) = self.find_widget_canvas_rect(&sel.id) {
+                    return self.add_widget_at(kind, rect.center_x(), rect.center_y());
+                }
+            }
+        }
         let count = self.design.root.children.len() as f32;
         let step = self.design.grid_size.max(8.0) * 3.0;
         let (def_w, def_h) = kind.default_size();
@@ -344,38 +701,119 @@ impl DesignerDocument {
     }
 
     pub fn delete_selected(&mut self) -> Result<bool, DesignerError> {
-        let Some(id) = self.selected_id.clone() else {
+        let targets = self.selected_non_root_ids();
+        if targets.is_empty() {
+            if self.selected_id.as_deref() == Some(self.design.root.id.as_str()) {
+                return Err(DesignerError::CannotDeleteRoot);
+            }
             return Ok(false);
-        };
-        if id == self.design.root.id {
-            return Err(DesignerError::CannotDeleteRoot);
         }
-        self.delete_widget(&id)?;
+        self.push_undo_snapshot();
+        for id in targets {
+            remove_node_recursive(&mut self.design.root, &id);
+        }
+        self.ensure_valid_selection();
         Ok(true)
     }
 
-    /// Clones the selected non-root widget with fresh unique IDs, offset by `2 * grid_size`.
-    pub fn duplicate_selected(&mut self) -> Option<String> {
-        let id = self.selected_id.clone()?;
-        if id == self.design.root.id {
-            return None;
+    /// Copies all selected non-root widgets into the internal designer clipboard (`Ctrl+C`).
+    pub fn copy_selected(&mut self) -> usize {
+        let targets = self.selected_non_root_ids();
+        let mut copied = Vec::new();
+        for id in targets {
+            if let Some(node) = self.find_widget(&id) {
+                copied.push(node.clone());
+            }
         }
-        let mut cloned = self.find_widget(&id)?.clone();
-        let offset = (self.design.grid_size * 2.0).max(16.0);
-        cloned.x += offset;
-        cloned.y += offset;
+        let count = copied.len();
+        if count > 0 {
+            self.clipboard = copied;
+        }
+        count
+    }
+
+    /// Pastes clipboard widgets with fresh unique IDs and `+16px` offset (`Ctrl+V`).
+    pub fn paste_clipboard(&mut self) -> Vec<String> {
+        if self.clipboard.is_empty() {
+            return Vec::new();
+        }
+        self.push_undo_snapshot();
 
         let mut existing = HashSet::new();
         collect_ids(&self.design.root, &mut existing);
-        assign_unique_ids_recursive(&mut cloned, &mut existing);
-        let new_id = cloned.id.clone();
+        let offset = 16.0_f32;
+        let mut pasted_ids = Vec::new();
 
-        self.push_undo_snapshot();
-        if !insert_sibling_after(&mut self.design.root, &id, cloned) {
+        // Determine target container: selected container if any, else root Window.
+        let target_container_id = self
+            .selected_widget()
+            .filter(|w| w.kind.is_container())
+            .map(|w| w.id.clone())
+            .unwrap_or_else(|| self.design.root.id.clone());
+
+        for mut node in self.clipboard.clone() {
+            node.x += offset;
+            node.y += offset;
+            assign_unique_ids_recursive(&mut node, &mut existing);
+            let new_id = node.id.clone();
+            if let Some(container) = self.find_widget_mut(&target_container_id) {
+                container.children.push(node);
+            } else {
+                self.design.root.children.push(node);
+            }
+            pasted_ids.push(new_id);
+        }
+
+        // Shift clipboard so repeated Ctrl+V cascades neatly.
+        for item in &mut self.clipboard {
+            item.x += offset;
+            item.y += offset;
+        }
+
+        if !pasted_ids.is_empty() {
+            self.selected_id = pasted_ids.last().cloned();
+            self.selected_ids = pasted_ids.clone();
+        }
+        pasted_ids
+    }
+
+    /// Clones the selected non-root widget(s) with fresh unique IDs, offset by `2 * grid_size`.
+    pub fn duplicate_selected(&mut self) -> Option<String> {
+        let targets = self.selected_non_root_ids();
+        if targets.is_empty() {
             return None;
         }
-        self.selected_id = Some(new_id.clone());
-        Some(new_id)
+        let offset = (self.design.grid_size * 2.0).max(16.0);
+        let mut existing = HashSet::new();
+        collect_ids(&self.design.root, &mut existing);
+
+        let mut to_insert = Vec::new();
+        for id in &targets {
+            if let Some(mut cloned) = self.find_widget(id).cloned() {
+                cloned.x += offset;
+                cloned.y += offset;
+                assign_unique_ids_recursive(&mut cloned, &mut existing);
+                to_insert.push((id.clone(), cloned));
+            }
+        }
+        if to_insert.is_empty() {
+            return None;
+        }
+
+        self.push_undo_snapshot();
+        let mut new_ids = Vec::new();
+        for (orig_id, cloned) in to_insert {
+            let new_id = cloned.id.clone();
+            if insert_sibling_after(&mut self.design.root, &orig_id, cloned) {
+                new_ids.push(new_id);
+            }
+        }
+        let last = new_ids.last().cloned();
+        if !new_ids.is_empty() {
+            self.selected_ids = new_ids;
+            self.selected_id = last.clone();
+        }
+        last
     }
 
     pub fn rename_widget_id(&mut self, old_id: &str, new_id: &str) -> Result<(), DesignerError> {
@@ -397,14 +835,18 @@ impl DesignerDocument {
         if let Some(widget) = self.find_widget_mut(old_id) {
             widget.id = trimmed.to_string();
         }
+        for sel in &mut self.selected_ids {
+            if sel == old_id {
+                *sel = trimmed.to_string();
+            }
+        }
         if self.selected_id.as_deref() == Some(old_id) {
             self.selected_id = Some(trimmed.to_string());
         }
         Ok(())
     }
 
-    /// Moves a widget from a drag-start local position `(start_x, start_y)` by `(dx, dy)`,
-    /// applying smart sibling alignment guides and optional grid snapping.
+    /// Moves a single widget from drag-start `(start_local_x, start_local_y)` by `(dx, dy)`.
     pub fn move_widget_from(
         &mut self,
         id: &str,
@@ -413,27 +855,41 @@ impl DesignerDocument {
         dx: f32,
         dy: f32,
     ) -> Vec<SnapGuide> {
-        if id == self.design.root.id {
+        self.move_group_from(&[(id.to_string(), start_local_x, start_local_y)], dx, dy)
+    }
+
+    /// Moves one or more selected widgets together from their drag-start local positions.
+    pub fn move_group_from(
+        &mut self,
+        start_positions: &[(String, f32, f32)],
+        dx: f32,
+        dy: f32,
+    ) -> Vec<SnapGuide> {
+        let Some((primary_id, primary_sx, primary_sy)) = start_positions.first() else {
+            return Vec::new();
+        };
+        if primary_id == &self.design.root.id {
             return Vec::new();
         }
-
-        let Some(parent_bounds) = self.find_parent_bounds(id) else {
+        let Some(parent_bounds) = self.find_parent_bounds(primary_id) else {
             return Vec::new();
         };
-        let Some((w, h)) = self.find_widget(id).map(|n| (n.width, n.height)) else {
+        let Some((w, h)) = self.find_widget(primary_id).map(|n| (n.width, n.height)) else {
             return Vec::new();
         };
 
-        let mut target_x = start_local_x + dx;
-        let mut target_y = start_local_y + dy;
-
+        let mut target_x = primary_sx + dx;
+        let mut target_y = primary_sy + dy;
         if self.design.snap_to_grid {
             target_x = snap_to_grid(target_x, self.design.grid_size);
             target_y = snap_to_grid(target_y, self.design.grid_size);
         }
 
-        // Compute smart alignment guides against siblings in the same container.
-        let sibling_rects = self.sibling_local_rects(id);
+        let moving_set: HashSet<&str> = start_positions
+            .iter()
+            .map(|(id, _, _)| id.as_str())
+            .collect();
+        let sibling_rects = self.sibling_local_rects_excluding(primary_id, &moving_set);
         let (snapped_x, snapped_y, guides) = compute_alignment_snaps(
             target_x,
             target_y,
@@ -444,36 +900,186 @@ impl DesignerDocument {
             parent_bounds.y,
         );
 
-        let clamped_x = snapped_x.clamp(0.0, (parent_bounds.width - w).max(0.0));
-        let clamped_y = snapped_y.clamp(0.0, (parent_bounds.height - h).max(0.0));
+        let effective_dx = snapped_x - primary_sx;
+        let effective_dy = snapped_y - primary_sy;
 
-        if let Some(widget) = self.find_widget_mut(id) {
-            widget.x = clamped_x;
-            widget.y = clamped_y;
-            self.dirty = true;
+        for (id, sx, sy) in start_positions {
+            if let Some(p_bounds) = self.find_parent_bounds(id) {
+                if let Some(widget) = self.find_widget_mut(id) {
+                    widget.x =
+                        (sx + effective_dx).clamp(0.0, (p_bounds.width - widget.width).max(0.0));
+                    widget.y =
+                        (sy + effective_dy).clamp(0.0, (p_bounds.height - widget.height).max(0.0));
+                    self.dirty = true;
+                }
+            }
         }
 
         guides
     }
 
-    /// Nudges the selected non-root widget by `(dx, dy)` pixels (e.g. arrow keys).
+    /// Nudges all selected non-root widgets by `(dx, dy)` pixels (arrow keys).
     pub fn nudge_selected(&mut self, dx: f32, dy: f32) -> bool {
-        let Some(id) = self.selected_id.clone() else {
-            return false;
-        };
-        if id == self.design.root.id {
+        let targets = self.selected_non_root_ids();
+        if targets.is_empty() {
             return false;
         }
-        let Some(parent_bounds) = self.find_parent_bounds(&id) else {
-            return false;
-        };
         self.push_undo_snapshot();
-        if let Some(widget) = self.find_widget_mut(&id) {
-            widget.x = (widget.x + dx).clamp(0.0, (parent_bounds.width - widget.width).max(0.0));
-            widget.y = (widget.y + dy).clamp(0.0, (parent_bounds.height - widget.height).max(0.0));
-            return true;
+        let mut moved = false;
+        for id in targets {
+            if let Some(parent_bounds) = self.find_parent_bounds(&id) {
+                if let Some(widget) = self.find_widget_mut(&id) {
+                    widget.x =
+                        (widget.x + dx).clamp(0.0, (parent_bounds.width - widget.width).max(0.0));
+                    widget.y =
+                        (widget.y + dy).clamp(0.0, (parent_bounds.height - widget.height).max(0.0));
+                    moved = true;
+                }
+            }
         }
-        false
+        moved
+    }
+
+    /// Aligns or evenly distributes selected widgets (`AlignLeft`, `CenterH`, `Right`, `DistributeH`, etc.).
+    pub fn align_selected(&mut self, op: AlignOp) -> bool {
+        let targets = self.selected_non_root_ids();
+        if targets.is_empty() {
+            return false;
+        }
+
+        // Single-widget convenience: align relative to parent bounds.
+        if targets.len() == 1 {
+            let id = &targets[0];
+            let Some(parent) = self.find_parent_bounds(id) else {
+                return false;
+            };
+            let snap = self.design.snap_to_grid;
+            let grid = self.design.grid_size;
+            let snap_v = |v: f32| if snap { snap_to_grid(v, grid) } else { v };
+            self.push_undo_snapshot();
+            if let Some(w) = self.find_widget_mut(id) {
+                match op {
+                    AlignOp::Left => w.x = 0.0,
+                    AlignOp::CenterH => w.x = snap_v(((parent.width - w.width) * 0.5).max(0.0)),
+                    AlignOp::Right => w.x = (parent.width - w.width).max(0.0),
+                    AlignOp::Top => w.y = 0.0,
+                    AlignOp::MiddleV => w.y = snap_v(((parent.height - w.height) * 0.5).max(0.0)),
+                    AlignOp::Bottom => w.y = (parent.height - w.height).max(0.0),
+                    AlignOp::DistributeH | AlignOp::DistributeV => return false,
+                }
+                return true;
+            }
+            return false;
+        }
+
+        // Multi-widget alignment / distribution.
+        let mut items: Vec<(String, f32, f32, f32, f32)> = targets
+            .iter()
+            .filter_map(|id| {
+                let w = self.find_widget(id)?;
+                Some((id.clone(), w.x, w.y, w.width, w.height))
+            })
+            .collect();
+        if items.len() < 2 {
+            return false;
+        }
+
+        let min_x = items.iter().map(|i| i.1).fold(f32::INFINITY, f32::min);
+        let max_right = items
+            .iter()
+            .map(|i| i.1 + i.3)
+            .fold(f32::NEG_INFINITY, f32::max);
+        let center_x = (min_x + max_right) * 0.5;
+
+        let min_y = items.iter().map(|i| i.2).fold(f32::INFINITY, f32::min);
+        let max_bottom = items
+            .iter()
+            .map(|i| i.2 + i.4)
+            .fold(f32::NEG_INFINITY, f32::max);
+        let center_y = (min_y + max_bottom) * 0.5;
+
+        self.push_undo_snapshot();
+
+        match op {
+            AlignOp::Left => {
+                for (id, _, _, _, _) in &items {
+                    if let Some(w) = self.find_widget_mut(id) {
+                        w.x = min_x;
+                    }
+                }
+            }
+            AlignOp::CenterH => {
+                for (id, _, _, width, _) in &items {
+                    if let Some(w) = self.find_widget_mut(id) {
+                        w.x = (center_x - width * 0.5).max(0.0);
+                    }
+                }
+            }
+            AlignOp::Right => {
+                for (id, _, _, width, _) in &items {
+                    if let Some(w) = self.find_widget_mut(id) {
+                        w.x = (max_right - width).max(0.0);
+                    }
+                }
+            }
+            AlignOp::Top => {
+                for (id, _, _, _, _) in &items {
+                    if let Some(w) = self.find_widget_mut(id) {
+                        w.y = min_y;
+                    }
+                }
+            }
+            AlignOp::MiddleV => {
+                for (id, _, _, _, height) in &items {
+                    if let Some(w) = self.find_widget_mut(id) {
+                        w.y = (center_y - height * 0.5).max(0.0);
+                    }
+                }
+            }
+            AlignOp::Bottom => {
+                for (id, _, _, _, height) in &items {
+                    if let Some(w) = self.find_widget_mut(id) {
+                        w.y = (max_bottom - height).max(0.0);
+                    }
+                }
+            }
+            AlignOp::DistributeH => {
+                if items.len() < 3 {
+                    return false;
+                }
+                items.sort_by(|a, b| a.1.total_cmp(&b.1));
+                let first_x = items[0].1;
+                let last_right = items[items.len() - 1].1 + items[items.len() - 1].3;
+                let total_w: f32 = items.iter().map(|i| i.3).sum();
+                let gap = ((last_right - first_x) - total_w) / ((items.len() - 1) as f32);
+                let mut cursor = first_x;
+                for (id, _, _, width, _) in &items {
+                    if let Some(w) = self.find_widget_mut(id) {
+                        w.x = cursor.max(0.0);
+                    }
+                    cursor += width + gap;
+                }
+            }
+            AlignOp::DistributeV => {
+                if items.len() < 3 {
+                    return false;
+                }
+                items.sort_by(|a, b| a.2.total_cmp(&b.2));
+                let first_y = items[0].2;
+                let last_bottom = items[items.len() - 1].2 + items[items.len() - 1].4;
+                let total_h: f32 = items.iter().map(|i| i.4).sum();
+                let gap = ((last_bottom - first_y) - total_h) / ((items.len() - 1) as f32);
+                let mut cursor = first_y;
+                for (id, _, _, _, height) in &items {
+                    if let Some(w) = self.find_widget_mut(id) {
+                        w.y = cursor.max(0.0);
+                    }
+                    cursor += height + gap;
+                }
+            }
+        }
+
+        true
     }
 
     /// Resizes a widget (or the root `Window`) using any of the 8 resize handles from its
@@ -585,31 +1191,27 @@ impl DesignerDocument {
     }
 
     pub fn center_selected_horizontally(&mut self) -> bool {
-        let Some(id) = self.selected_id.clone() else {
-            return false;
-        };
-        let Some(parent) = self.find_parent_bounds(&id) else {
-            return false;
-        };
-        let snap = self.design.snap_to_grid;
-        let grid = self.design.grid_size;
-        self.push_undo_snapshot();
-        if let Some(widget) = self.find_widget_mut(&id) {
-            let mut target = ((parent.width - widget.width) * 0.5).max(0.0);
-            if snap {
-                target = snap_to_grid(target, grid);
-            }
-            widget.x = target;
-            return true;
-        }
-        false
+        self.align_selected(AlignOp::CenterH)
     }
 
-    fn sibling_local_rects(&self, id: &str) -> Vec<CanvasRect> {
+    fn sibling_local_rects_excluding(
+        &self,
+        id: &str,
+        excluding: &HashSet<&str>,
+    ) -> Vec<CanvasRect> {
         let mut out = Vec::new();
-        collect_sibling_rects(&self.design.root, id, &mut out);
+        collect_sibling_rects(&self.design.root, id, excluding, &mut out);
         out
     }
+}
+
+fn nearest_track(tracks: &[(f32, f32)], pos: f32) -> usize {
+    for (idx, &(start, size)) in tracks.iter().enumerate() {
+        if pos <= start + size {
+            return idx;
+        }
+    }
+    tracks.len().saturating_sub(1)
 }
 
 fn compute_alignment_snaps(
@@ -631,11 +1233,11 @@ fn compute_alignment_snaps(
 
     for sib in siblings {
         let x_candidates = [
-            (sib.x, sib.x),                             // left -> left
-            (sib.right() - w, sib.right()),             // right -> right
-            (sib.center_x() - w * 0.5, sib.center_x()), // center -> center
-            (sib.right(), sib.right()),                 // left -> sibling right
-            (sib.x - w, sib.x),                         // right -> sibling left
+            (sib.x, sib.x),
+            (sib.right() - w, sib.right()),
+            (sib.center_x() - w * 0.5, sib.center_x()),
+            (sib.right(), sib.right()),
+            (sib.x - w, sib.x),
         ];
         for (cand_x, line_x) in x_candidates {
             let diff = (cand_x - x).abs();
@@ -647,11 +1249,11 @@ fn compute_alignment_snaps(
         }
 
         let y_candidates = [
-            (sib.y, sib.y),                             // top -> top
-            (sib.bottom() - h, sib.bottom()),           // bottom -> bottom
-            (sib.center_y() - h * 0.5, sib.center_y()), // center -> center
-            (sib.bottom(), sib.bottom()),               // top -> sibling bottom
-            (sib.y - h, sib.y),                         // bottom -> sibling top
+            (sib.y, sib.y),
+            (sib.bottom() - h, sib.bottom()),
+            (sib.center_y() - h * 0.5, sib.center_y()),
+            (sib.bottom(), sib.bottom()),
+            (sib.y - h, sib.y),
         ];
         for (cand_y, line_y) in y_candidates {
             let diff = (cand_y - y).abs();
@@ -698,107 +1300,54 @@ fn find_node_mut_recursive<'a>(node: &'a mut WidgetNode, id: &str) -> Option<&'a
     None
 }
 
-fn find_canvas_rect_recursive(
-    node: &WidgetNode,
-    id: &str,
-    origin_x: f32,
-    origin_y: f32,
-) -> Option<CanvasRect> {
-    let rect = CanvasRect {
-        x: origin_x + node.x,
-        y: origin_y + node.y,
-        width: node.width,
-        height: node.height,
-    };
-    if node.id == id {
-        return Some(rect);
-    }
-    for child in &node.children {
-        if let Some(found) = find_canvas_rect_recursive(child, id, rect.x, rect.y) {
-            return Some(found);
-        }
-    }
-    None
-}
-
-fn find_parent_bounds_recursive(
-    parent: &WidgetNode,
-    target_id: &str,
-    origin_x: f32,
-    origin_y: f32,
-) -> Option<CanvasRect> {
-    let parent_origin_x = origin_x + parent.x;
-    let parent_origin_y = origin_y + parent.y;
-
+fn find_parent_id_recursive(parent: &WidgetNode, target_id: &str) -> Option<String> {
     for child in &parent.children {
         if child.id == target_id {
-            return Some(CanvasRect {
-                x: parent_origin_x,
-                y: parent_origin_y,
-                width: parent.width,
-                height: parent.height,
-            });
+            return Some(parent.id.clone());
         }
-        if let Some(found) =
-            find_parent_bounds_recursive(child, target_id, parent_origin_x, parent_origin_y)
-        {
+        if let Some(found) = find_parent_id_recursive(child, target_id) {
             return Some(found);
         }
     }
     None
 }
 
-fn hit_test_children(
+fn hit_test_with_rects(
     parent: &WidgetNode,
+    rects: &HashMap<String, CanvasRect>,
     px: f32,
     py: f32,
-    origin_x: f32,
-    origin_y: f32,
 ) -> Option<String> {
-    // Iterate in reverse so topmost (last drawn) children win hit-tests.
     for child in parent.children.iter().rev() {
-        let gx = origin_x + child.x;
-        let gy = origin_y + child.y;
-        let rect = CanvasRect {
-            x: gx,
-            y: gy,
-            width: child.width,
-            height: child.height,
-        };
-        if rect.contains(px, py) {
-            if let Some(nested) = hit_test_children(child, px, py, gx, gy) {
-                return Some(nested);
+        if let Some(&rect) = rects.get(&child.id) {
+            if rect.contains(px, py) {
+                if let Some(nested) = hit_test_with_rects(child, rects, px, py) {
+                    return Some(nested);
+                }
+                return Some(child.id.clone());
             }
-            return Some(child.id.clone());
         }
     }
     None
 }
 
-fn find_container_at(
+fn find_container_with_rects(
     parent: &WidgetNode,
+    rects: &HashMap<String, CanvasRect>,
     px: f32,
     py: f32,
-    origin_x: f32,
-    origin_y: f32,
-) -> Option<(String, f32, f32, f32, f32)> {
+) -> Option<(String, CanvasRect, WidgetKind)> {
     for child in parent.children.iter().rev() {
         if !child.kind.is_container() {
             continue;
         }
-        let gx = origin_x + child.x;
-        let gy = origin_y + child.y;
-        let rect = CanvasRect {
-            x: gx,
-            y: gy,
-            width: child.width,
-            height: child.height,
-        };
-        if rect.contains(px, py) {
-            if let Some(deeper) = find_container_at(child, px, py, gx, gy) {
-                return Some(deeper);
+        if let Some(&rect) = rects.get(&child.id) {
+            if rect.contains(px, py) {
+                if let Some(deeper) = find_container_with_rects(child, rects, px, py) {
+                    return Some(deeper);
+                }
+                return Some((child.id.clone(), rect, child.kind));
             }
-            return Some((child.id.clone(), gx, gy, child.width, child.height));
         }
     }
     None
@@ -884,10 +1433,15 @@ fn reorder_child_recursive(parent: &mut WidgetNode, id: &str, to_front: bool) ->
     false
 }
 
-fn collect_sibling_rects(parent: &WidgetNode, target_id: &str, out: &mut Vec<CanvasRect>) -> bool {
+fn collect_sibling_rects(
+    parent: &WidgetNode,
+    target_id: &str,
+    excluding: &HashSet<&str>,
+    out: &mut Vec<CanvasRect>,
+) -> bool {
     if parent.children.iter().any(|c| c.id == target_id) {
         for child in &parent.children {
-            if child.id != target_id {
+            if !excluding.contains(child.id.as_str()) {
                 out.push(CanvasRect {
                     x: child.x,
                     y: child.y,
@@ -899,7 +1453,7 @@ fn collect_sibling_rects(parent: &WidgetNode, target_id: &str, out: &mut Vec<Can
         return true;
     }
     for child in &parent.children {
-        if collect_sibling_rects(child, target_id, out) {
+        if collect_sibling_rects(child, target_id, excluding, out) {
             return true;
         }
     }

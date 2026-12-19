@@ -6,6 +6,7 @@ use ide_lsp::{
     char_index_to_utf8_offset, lsp_to_utf8_offset, utf8_offset_to_char_index, CompletionItem,
     Diagnostic, DiagnosticSeverity, LspPosition,
 };
+use std::path::PathBuf;
 use std::sync::Arc;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -56,6 +57,7 @@ pub struct EditorAction {
     pub redo: bool,
     pub text_edited: Option<(TabId, Option<TextEditDelta>)>,
     pub trigger_completion: Option<usize>,
+    pub toggle_breakpoint: Option<(PathBuf, u32)>,
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -64,6 +66,8 @@ pub fn render_editor_panel(
     tabs: &mut TabManager,
     profiles: &ProfileRegistry,
     active_diagnostics: &[Diagnostic],
+    active_breakpoints: &[u32],
+    paused_line: Option<u32>,
     completion_popup: &mut CompletionPopupState,
     pending_jump: &mut Option<LspPosition>,
     center_mode: &mut CenterMode,
@@ -238,6 +242,7 @@ pub fn render_editor_panel(
                 text,
                 &spans_snapshot,
                 &diags_snapshot,
+                paused_line,
                 font_size,
                 &syntax_palette,
                 err_color,
@@ -279,21 +284,56 @@ pub fn render_editor_panel(
                 ui.horizontal_top(|ui| {
                     if show_line_numbers {
                         let digits = line_count.to_string().len().max(3);
-                        let mut gutter = String::with_capacity(line_count * (digits + 2));
-                        for i in 1..=line_count {
-                            if i > 1 {
-                                gutter.push('\n');
-                            }
-                            gutter.push_str(&format!("{i:>digits$}"));
-                        }
-                        ui.add(
-                            egui::Label::new(
-                                RichText::new(gutter)
-                                    .font(FontId::monospace(font_size))
-                                    .color(muted),
-                            )
-                            .selectable(false),
+                        let tab_path = tab.path.clone();
+                        let row_h = ui.fonts(|f| f.row_height(&FontId::monospace(font_size)));
+                        let gutter_w = ((digits + 3) as f32 * font_size * 0.62).max(46.0);
+                        let gutter_h = (line_count as f32 * row_h).max(available_height.max(300.0));
+                        let (gutter_rect, gutter_resp) = ui.allocate_exact_size(
+                            egui::vec2(gutter_w, gutter_h),
+                            egui::Sense::click(),
                         );
+                        let g_painter = ui.painter_at(gutter_rect);
+                        for i in 1..=line_count {
+                            let line_1 = i as u32;
+                            let y = gutter_rect.min.y + (i - 1) as f32 * row_h;
+                            if y > gutter_rect.max.y {
+                                break;
+                            }
+                            if active_breakpoints.contains(&line_1) {
+                                g_painter.circle_filled(
+                                    Pos2::new(gutter_rect.min.x + 7.0, y + row_h * 0.5),
+                                    4.5,
+                                    err_color,
+                                );
+                            }
+                            if paused_line == Some(line_1) {
+                                g_painter.text(
+                                    Pos2::new(gutter_rect.min.x + 14.0, y + row_h * 0.5),
+                                    egui::Align2::LEFT_CENTER,
+                                    "▶",
+                                    FontId::monospace((font_size - 2.0).max(9.0)),
+                                    warn_color,
+                                );
+                            }
+                            g_painter.text(
+                                Pos2::new(gutter_rect.max.x - 4.0, y + row_h * 0.5),
+                                egui::Align2::RIGHT_CENTER,
+                                format!("{i:>digits$}"),
+                                FontId::monospace(font_size),
+                                muted,
+                            );
+                        }
+                        if gutter_resp.clicked() {
+                            if let (Some(click_pos), Some(path)) =
+                                (gutter_resp.interact_pointer_pos(), tab_path)
+                            {
+                                let rel_y = (click_pos.y - gutter_rect.min.y).max(0.0);
+                                let clicked_line = ((rel_y / row_h).floor() as usize + 1)
+                                    .clamp(1, line_count)
+                                    as u32;
+                                action.toggle_breakpoint = Some((path, clicked_line));
+                            }
+                        }
                         ui.separator();
                     }
 
@@ -485,6 +525,7 @@ fn build_highlighted_layout_job(
     text: &str,
     spans: &[HighlightSpan],
     diagnostics: &[Diagnostic],
+    paused_line: Option<u32>,
     font_size: f32,
     syntax: &SyntaxPalette,
     err_color: Color32,
@@ -497,6 +538,9 @@ fn build_highlighted_layout_job(
     if text.is_empty() {
         return job;
     }
+
+    let paused_byte_range = paused_line.and_then(|line_1| line_byte_range(text, line_1));
+    let paused_bg = Color32::from_rgba_unmultiplied(235, 190, 64, 65);
 
     // Precompute diagnostic byte spans with severity colors.
     let diag_ranges: Vec<(usize, usize, Color32)> = diagnostics
@@ -512,10 +556,15 @@ fn build_highlighted_layout_job(
         })
         .collect();
 
-    // Collect boundary cut points from both highlight spans and diagnostics.
-    let mut cuts = Vec::with_capacity(spans.len() * 2 + diag_ranges.len() * 2 + 2);
+    // Collect boundary cut points from highlight spans, diagnostics, and active paused line.
+    let mut cuts = Vec::with_capacity(spans.len() * 2 + diag_ranges.len() * 2 + 4);
     cuts.push(0usize);
     cuts.push(text.len());
+
+    if let Some((ps, pe)) = paused_byte_range {
+        cuts.push(clamp_char_boundary(text, ps));
+        cuts.push(clamp_char_boundary(text, pe));
+    }
 
     for span in spans {
         let s = clamp_char_boundary(text, span.start_byte);
@@ -560,6 +609,11 @@ fn build_highlighted_layout_job(
             .map(|&(_, _, col)| Stroke::new(1.5_f32, col))
             .unwrap_or(Stroke::NONE);
 
+        let background = paused_byte_range
+            .filter(|&(ps, pe)| ps <= start && pe >= end)
+            .map(|_| paused_bg)
+            .unwrap_or(Color32::TRANSPARENT);
+
         let fg = token_color(token_kind, syntax);
         job.append(
             &text[start..end],
@@ -567,6 +621,7 @@ fn build_highlighted_layout_job(
             TextFormat {
                 font_id: font_id.clone(),
                 color: fg,
+                background,
                 underline,
                 ..Default::default()
             },
@@ -574,6 +629,29 @@ fn build_highlighted_layout_job(
     }
 
     job
+}
+
+fn line_byte_range(text: &str, line_1: u32) -> Option<(usize, usize)> {
+    if line_1 == 0 {
+        return None;
+    }
+    let target = (line_1 - 1) as usize;
+    let mut cur_line = 0usize;
+    let mut start = 0usize;
+    for (idx, ch) in text.char_indices() {
+        if ch == '\n' {
+            if cur_line == target {
+                return Some((start, idx));
+            }
+            cur_line += 1;
+            start = idx + 1;
+        }
+    }
+    if cur_line == target {
+        Some((start, text.len()))
+    } else {
+        None
+    }
 }
 
 fn diagnostic_byte_span(text: &str, diag: &Diagnostic) -> (usize, usize) {

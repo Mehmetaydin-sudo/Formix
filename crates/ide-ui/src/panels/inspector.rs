@@ -1,7 +1,9 @@
 use crate::panels::editor::CenterMode;
 use egui::{Color32, RichText, ScrollArea, Ui};
 use ide_core::{ProfileRegistry, ThemePalette};
-use ide_designer::{default_event_handler_name, DesignerDocument, WidgetKind};
+use ide_designer::{
+    default_event_handler_name, DesignerDocument, DockMode, Orientation, WidgetKind,
+};
 use ide_editor::EditorTab;
 
 #[derive(Debug, Default)]
@@ -273,18 +275,38 @@ fn render_designer_properties(
                     ui.end_row();
                 }
 
-                if widget.kind == WidgetKind::ProgressBar {
-                    ui.label(RichText::new("Progress").small().color(muted));
+                if widget.kind == WidgetKind::ProgressBar || widget.kind == WidgetKind::Slider {
+                    ui.label(RichText::new("Min / Max").small().color(muted));
+                    ui.horizontal(|ui| {
+                        if ui
+                            .add(egui::DragValue::new(&mut widget.min_value).speed(1.0))
+                            .changed()
+                        {
+                            content_changed = true;
+                        }
+                        if ui
+                            .add(egui::DragValue::new(&mut widget.max_value).speed(1.0))
+                            .changed()
+                        {
+                            content_changed = true;
+                        }
+                    });
+                    ui.end_row();
+
+                    ui.label(RichText::new("Value").small().color(muted));
+                    let lo = widget.min_value;
+                    let hi = widget.max_value.max(lo + 1.0);
                     if ui
-                        .add(egui::Slider::new(&mut widget.progress, 0.0..=1.0).show_value(true))
+                        .add(egui::Slider::new(&mut widget.value, lo..=hi).show_value(true))
                         .changed()
                     {
+                        widget.progress = widget.normalized_value_ratio();
                         content_changed = true;
                     }
                     ui.end_row();
                 }
 
-                if widget.kind == WidgetKind::ComboBox {
+                if matches!(widget.kind, WidgetKind::ComboBox | WidgetKind::ListBox) {
                     ui.label(RichText::new("Items").small().color(muted));
                     let mut joined = widget.items.join(", ");
                     if ui
@@ -298,6 +320,154 @@ fn render_designer_properties(
                             .collect();
                         content_changed = true;
                     }
+                    ui.end_row();
+
+                    ui.label(RichText::new("Selected").small().color(muted));
+                    let max_idx = widget.items.len().saturating_sub(1);
+                    if ui
+                        .add(egui::DragValue::new(&mut widget.selected_index).range(0..=max_idx))
+                        .changed()
+                    {
+                        content_changed = true;
+                    }
+                    ui.end_row();
+                }
+
+                if widget.kind == WidgetKind::StackPanel {
+                    ui.label(RichText::new("Orientation").small().color(muted));
+                    ui.horizontal(|ui| {
+                        if ui
+                            .selectable_value(
+                                &mut widget.layout_props.stack_panel.orientation,
+                                Orientation::Vertical,
+                                "V",
+                            )
+                            .changed()
+                        {
+                            content_changed = true;
+                        }
+                        if ui
+                            .selectable_value(
+                                &mut widget.layout_props.stack_panel.orientation,
+                                Orientation::Horizontal,
+                                "H",
+                            )
+                            .changed()
+                        {
+                            content_changed = true;
+                        }
+                    });
+                    ui.end_row();
+
+                    ui.label(RichText::new("Spacing / Pad").small().color(muted));
+                    ui.horizontal(|ui| {
+                        if ui
+                            .add(
+                                egui::DragValue::new(&mut widget.layout_props.stack_panel.spacing)
+                                    .range(0.0..=64.0),
+                            )
+                            .changed()
+                        {
+                            content_changed = true;
+                        }
+                        if ui
+                            .add(
+                                egui::DragValue::new(&mut widget.layout_props.stack_panel.padding)
+                                    .range(0.0..=64.0),
+                            )
+                            .changed()
+                        {
+                            content_changed = true;
+                        }
+                    });
+                    ui.end_row();
+                }
+
+                if widget.kind == WidgetKind::Grid {
+                    ui.label(RichText::new("Rows").small().color(muted));
+                    let mut rows_str = widget.layout_props.grid.rows.join(", ");
+                    if ui
+                        .add(egui::TextEdit::singleline(&mut rows_str).desired_width(140.0))
+                        .changed()
+                    {
+                        widget.layout_props.grid.rows = rows_str
+                            .split(',')
+                            .map(|s| s.trim().to_string())
+                            .filter(|s| !s.is_empty())
+                            .collect();
+                        content_changed = true;
+                    }
+                    ui.end_row();
+
+                    ui.label(RichText::new("Columns").small().color(muted));
+                    let mut cols_str = widget.layout_props.grid.columns.join(", ");
+                    if ui
+                        .add(egui::TextEdit::singleline(&mut cols_str).desired_width(140.0))
+                        .changed()
+                    {
+                        widget.layout_props.grid.columns = cols_str
+                            .split(',')
+                            .map(|s| s.trim().to_string())
+                            .filter(|s| !s.is_empty())
+                            .collect();
+                        content_changed = true;
+                    }
+                    ui.end_row();
+                }
+
+                if !is_root {
+                    ui.label(RichText::new("Dock").small().color(muted));
+                    egui::ComboBox::from_id_salt("widget_dock_combo")
+                        .width(100.0)
+                        .selected_text(widget.layout_props.dock.label())
+                        .show_ui(ui, |ui| {
+                            for mode in DockMode::ALL {
+                                if ui
+                                    .selectable_value(
+                                        &mut widget.layout_props.dock,
+                                        mode,
+                                        mode.label(),
+                                    )
+                                    .changed()
+                                {
+                                    content_changed = true;
+                                }
+                            }
+                        });
+                    ui.end_row();
+
+                    ui.label(RichText::new("Anchor").small().color(muted));
+                    ui.horizontal(|ui| {
+                        content_changed |= ui
+                            .checkbox(&mut widget.layout_props.anchor.left, "L")
+                            .changed();
+                        content_changed |= ui
+                            .checkbox(&mut widget.layout_props.anchor.top, "T")
+                            .changed();
+                        content_changed |= ui
+                            .checkbox(&mut widget.layout_props.anchor.right, "R")
+                            .changed();
+                        content_changed |= ui
+                            .checkbox(&mut widget.layout_props.anchor.bottom, "B")
+                            .changed();
+                    });
+                    ui.end_row();
+
+                    ui.label(RichText::new("Grid Row/Col").small().color(muted));
+                    ui.horizontal(|ui| {
+                        content_changed |= ui
+                            .add(
+                                egui::DragValue::new(&mut widget.layout_props.grid_row)
+                                    .range(0..=16),
+                            )
+                            .changed();
+                        content_changed |= ui
+                            .add(
+                                egui::DragValue::new(&mut widget.layout_props.grid_col)
+                                    .range(0..=16),
+                            )
+                            .changed();
+                    });
                     ui.end_row();
                 }
 

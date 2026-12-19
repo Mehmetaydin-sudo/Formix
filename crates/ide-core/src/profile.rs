@@ -40,6 +40,10 @@ pub struct LanguageProfile {
     pub lsp_command: String,
     #[serde(default)]
     pub lsp_args: Vec<String>,
+    #[serde(default)]
+    pub dap_command: Option<String>,
+    #[serde(default)]
+    pub dap_args: Vec<String>,
     pub build_command: CommandSpec,
     pub run_command: CommandSpec,
     #[serde(default)]

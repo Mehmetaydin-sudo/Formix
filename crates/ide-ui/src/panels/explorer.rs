@@ -1,12 +1,13 @@
 use egui::{Color32, RichText, ScrollArea, Sense, Ui};
 use ide_core::ThemePalette;
 use ide_designer::{DesignerDocument, WidgetKind};
-use ide_fs::FsNode;
+use ide_fs::{FsNode, SearchMatch, SearchOptions};
 use std::path::{Path, PathBuf};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LeftPanelTab {
     Explorer,
+    Search,
     Toolbox,
 }
 
@@ -19,6 +20,8 @@ pub struct ExplorerAction {
     pub start_toolbox_drag: Option<WidgetKind>,
     pub quick_add_widget: Option<WidgetKind>,
     pub select_widget_id: Option<String>,
+    pub run_search: Option<(String, SearchOptions)>,
+    pub jump_to_search_match: Option<(PathBuf, usize, usize)>,
 }
 
 pub struct ExplorerPanelState {
@@ -26,6 +29,13 @@ pub struct ExplorerPanelState {
     pub workspace_input: String,
     pub new_file_input: String,
     pub show_new_file_row: bool,
+    pub search_query: String,
+    pub search_case_sensitive: bool,
+    pub search_use_regex: bool,
+    pub search_focus: bool,
+    pub search_results: Vec<SearchMatch>,
+    pub search_error: Option<String>,
+    pub search_running: bool,
 }
 
 impl ExplorerPanelState {
@@ -35,6 +45,13 @@ impl ExplorerPanelState {
             workspace_input: workspace_root.display().to_string(),
             new_file_input: String::new(),
             show_new_file_row: false,
+            search_query: String::new(),
+            search_case_sensitive: false,
+            search_use_regex: false,
+            search_focus: false,
+            search_results: Vec::new(),
+            search_error: None,
+            search_running: false,
         }
     }
 }
@@ -57,11 +74,100 @@ pub fn render_left_panel(
 
     ui.horizontal(|ui| {
         ui.selectable_value(&mut state.active_tab, LeftPanelTab::Explorer, "Explorer");
+        ui.selectable_value(&mut state.active_tab, LeftPanelTab::Search, "Arama");
         ui.selectable_value(&mut state.active_tab, LeftPanelTab::Toolbox, "Toolbox");
     });
     ui.separator();
 
     match state.active_tab {
+        LeftPanelTab::Search => {
+            let err_col = Color32::from_rgb(
+                palette.error_color[0],
+                palette.error_color[1],
+                palette.error_color[2],
+            );
+            ui.label(
+                RichText::new("Proje Geneli Arama (Ctrl+Shift+F)")
+                    .strong()
+                    .small(),
+            );
+            ui.add_space(4.0);
+
+            ui.horizontal(|ui| {
+                let input_w = (ui.available_width() - 56.0).max(60.0);
+                let resp = ui.add(
+                    egui::TextEdit::singleline(&mut state.search_query)
+                        .desired_width(input_w)
+                        .hint_text("Metin veya Regex..."),
+                );
+                if state.search_focus {
+                    resp.request_focus();
+                    state.search_focus = false;
+                }
+                let enter = resp.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+                if ui.small_button("Ara").clicked() || enter {
+                    state.search_running = true;
+                    state.search_error = None;
+                    action.run_search = Some((
+                        state.search_query.clone(),
+                        SearchOptions {
+                            case_sensitive: state.search_case_sensitive,
+                            use_regex: state.search_use_regex,
+                            max_results: 400,
+                        },
+                    ));
+                }
+            });
+
+            ui.horizontal(|ui| {
+                ui.checkbox(&mut state.search_case_sensitive, "Aa")
+                    .on_hover_text("Büyük/Küçük Harf Duyarlı");
+                ui.checkbox(&mut state.search_use_regex, ".*")
+                    .on_hover_text("Regex Kullan");
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    let status = if state.search_running {
+                        "Aranıyor...".to_string()
+                    } else {
+                        format!("{} sonuç", state.search_results.len())
+                    };
+                    ui.label(RichText::new(status).small().color(muted));
+                });
+            });
+
+            if let Some(err) = &state.search_error {
+                ui.label(RichText::new(err).small().color(err_col));
+            }
+
+            ui.separator();
+
+            ScrollArea::both()
+                .id_salt("workspace_search_results_scroll")
+                .auto_shrink([false, false])
+                .show(ui, |ui| {
+                    if state.search_results.is_empty() && !state.search_running {
+                        ui.label(
+                            RichText::new("Sonuç yok. Aramak için yazıp Enter'a basın.")
+                                .small()
+                                .italics()
+                                .color(muted),
+                        );
+                    } else {
+                        for m in &state.search_results {
+                            let label = format!(
+                                "{}:{} — {}",
+                                m.relative_path, m.line_number, m.line_preview
+                            );
+                            if ui
+                                .selectable_label(false, RichText::new(label).small())
+                                .clicked()
+                            {
+                                action.jump_to_search_match =
+                                    Some((m.path.clone(), m.line_number, m.column));
+                            }
+                        }
+                    }
+                });
+        }
         LeftPanelTab::Explorer => {
             ui.horizontal(|ui| {
                 ui.label(RichText::new("Workspace").small().color(muted));

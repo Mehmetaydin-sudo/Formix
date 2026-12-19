@@ -4,7 +4,7 @@ use crate::util::{
     AUTO_GENERATED_HEADER,
 };
 use crate::{CodeGenerator, GeneratedFile, GeneratedFiles, UiDocument};
-use ide_designer::{WidgetKind, WidgetNode};
+use ide_designer::{Orientation, WidgetKind, WidgetNode};
 use std::collections::BTreeSet;
 use std::fmt::Write as _;
 use std::path::PathBuf;
@@ -44,12 +44,16 @@ fn avalonia_control_type(kind: WidgetKind) -> &'static str {
     match kind {
         WidgetKind::Window => "Window",
         WidgetKind::Panel => "Canvas",
+        WidgetKind::StackPanel => "StackPanel",
+        WidgetKind::Grid => "Grid",
         WidgetKind::Button => "Button",
         WidgetKind::Label => "TextBlock",
         WidgetKind::TextBox => "TextBox",
         WidgetKind::CheckBox => "CheckBox",
         WidgetKind::ComboBox => "ComboBox",
+        WidgetKind::Slider => "Slider",
         WidgetKind::ProgressBar => "ProgressBar",
+        WidgetKind::ListBox => "ListBox",
     }
 }
 
@@ -59,17 +63,22 @@ fn avalonia_event_binding(
 ) -> Option<(&'static str, &'static str)> {
     match (kind, event_name) {
         (WidgetKind::Button, "on_click") => Some(("Click", "RoutedEventArgs")),
-        (WidgetKind::Panel | WidgetKind::Label, "on_click") => {
-            Some(("PointerPressed", "Avalonia.Input.PointerPressedEventArgs"))
-        }
+        (
+            WidgetKind::Panel | WidgetKind::StackPanel | WidgetKind::Grid | WidgetKind::Label,
+            "on_click",
+        ) => Some(("PointerPressed", "Avalonia.Input.PointerPressedEventArgs")),
         (WidgetKind::TextBox, "on_text_changed") => Some(("TextChanged", "TextChangedEventArgs")),
         (WidgetKind::TextBox, "on_submit") => Some(("KeyDown", "Avalonia.Input.KeyEventArgs")),
         (WidgetKind::CheckBox, "on_checked_changed") => {
             Some(("IsCheckedChanged", "RoutedEventArgs"))
         }
-        (WidgetKind::ComboBox, "on_selection_changed") => {
+        (WidgetKind::ComboBox | WidgetKind::ListBox, "on_selection_changed") => {
             Some(("SelectionChanged", "SelectionChangedEventArgs"))
         }
+        (WidgetKind::Slider, "on_value_changed") => Some((
+            "ValueChanged",
+            "Avalonia.Controls.Primitives.RangeBaseValueChangedEventArgs",
+        )),
         (WidgetKind::Window, "on_load") => Some(("Opened", "EventArgs")),
         (WidgetKind::Window, "on_close") => Some(("Closed", "EventArgs")),
         _ => None,
@@ -111,7 +120,6 @@ fn render_designer_cs(doc: &UiDocument, class_name: &str) -> String {
     let _ = writeln!(out, "        Width = {:.0};", doc.root.width);
     let _ = writeln!(out, "        Height = {:.0};", doc.root.height);
 
-    // Root window events
     for (ev_name, handler_raw) in &doc.root.events {
         if let Some((av_event, _)) = avalonia_event_binding(WidgetKind::Window, ev_name) {
             let handler = sanitize_ident(handler_raw, "OnWindowEvent");
@@ -124,7 +132,7 @@ fn render_designer_cs(doc: &UiDocument, class_name: &str) -> String {
     let _ = writeln!(out);
 
     for child in &doc.root.children {
-        emit_widget_init_cs(&mut out, child, "_rootCanvas");
+        emit_widget_init_cs(&mut out, child, "_rootCanvas", WidgetKind::Window);
     }
 
     let _ = writeln!(out, "        Content = _rootCanvas;");
@@ -134,18 +142,71 @@ fn render_designer_cs(doc: &UiDocument, class_name: &str) -> String {
     out
 }
 
-fn emit_widget_init_cs(out: &mut String, widget: &WidgetNode, parent_canvas: &str) {
+fn emit_widget_init_cs(
+    out: &mut String,
+    widget: &WidgetNode,
+    parent_var: &str,
+    parent_kind: WidgetKind,
+) {
     let field = sanitize_ident(&widget.id, "control");
     let ty = avalonia_control_type(widget.kind);
 
     let _ = writeln!(out, "        {field} = new {ty}");
     let _ = writeln!(out, "        {{");
-    let _ = writeln!(out, "            Width = {:.0},", widget.width);
-    let _ = writeln!(out, "            Height = {:.0},", widget.height);
+
+    if !matches!(parent_kind, WidgetKind::Grid) {
+        let _ = writeln!(out, "            Width = {:.0},", widget.width);
+    }
+    if !matches!(parent_kind, WidgetKind::Grid) || widget.kind != WidgetKind::Label {
+        let _ = writeln!(out, "            Height = {:.0},", widget.height);
+    }
     let _ = writeln!(out, "            IsEnabled = {},", widget.style.enabled);
     let _ = writeln!(out, "            IsVisible = {},", widget.style.visible);
 
+    let m = widget.layout_props.margin;
+    if m.iter().any(|&v| v.abs() > f32::EPSILON) {
+        let _ = writeln!(
+            out,
+            "            Margin = new Thickness({:.0}, {:.0}, {:.0}, {:.0}),",
+            m[0], m[1], m[2], m[3]
+        );
+    }
+
     match widget.kind {
+        WidgetKind::StackPanel => {
+            let sp = &widget.layout_props.stack_panel;
+            let orient = match sp.orientation {
+                Orientation::Vertical => "Avalonia.Layout.Orientation.Vertical",
+                Orientation::Horizontal => "Avalonia.Layout.Orientation.Horizontal",
+            };
+            let _ = writeln!(out, "            Orientation = {orient},");
+            let _ = writeln!(out, "            Spacing = {:.1},", sp.spacing);
+        }
+        WidgetKind::Grid => {
+            let gp = &widget.layout_props.grid;
+            let rows_spec = if gp.rows.is_empty() {
+                "*".to_string()
+            } else {
+                gp.rows.join(", ")
+            };
+            let cols_spec = if gp.columns.is_empty() {
+                "*".to_string()
+            } else {
+                gp.columns.join(", ")
+            };
+            let _ = writeln!(
+                out,
+                "            RowDefinitions = RowDefinitions.Parse(\"{}\"),",
+                escape_string_literal(&rows_spec)
+            );
+            let _ = writeln!(
+                out,
+                "            ColumnDefinitions = ColumnDefinitions.Parse(\"{}\"),",
+                escape_string_literal(&cols_spec)
+            );
+            let _ = writeln!(out, "            RowSpacing = {:.1},", gp.row_spacing);
+            let _ = writeln!(out, "            ColumnSpacing = {:.1},", gp.col_spacing);
+        }
         WidgetKind::Button => {
             let _ = writeln!(
                 out,
@@ -189,16 +250,25 @@ fn emit_widget_init_cs(out: &mut String, widget: &WidgetNode, parent_canvas: &st
             let _ = writeln!(out, "            FontSize = {:.1},", widget.style.font_size);
         }
         WidgetKind::ComboBox => {
-            let _ = writeln!(out, "            FontSize = {:.1},", widget.style.font_size);
-        }
-        WidgetKind::ProgressBar => {
-            let _ = writeln!(out, "            Minimum = 0,");
-            let _ = writeln!(out, "            Maximum = 100,");
             let _ = writeln!(
                 out,
-                "            Value = {:.1},",
-                (widget.progress.clamp(0.0, 1.0)) * 100.0
+                "            SelectedIndex = {},",
+                widget.selected_index
             );
+            let _ = writeln!(out, "            FontSize = {:.1},", widget.style.font_size);
+        }
+        WidgetKind::Slider => {
+            let _ = writeln!(out, "            Minimum = {:.1},", widget.min_value);
+            let _ = writeln!(out, "            Maximum = {:.1},", widget.max_value);
+            let _ = writeln!(out, "            Value = {:.1},", widget.value);
+        }
+        WidgetKind::ProgressBar => {
+            let _ = writeln!(out, "            Minimum = {:.1},", widget.min_value);
+            let _ = writeln!(out, "            Maximum = {:.1},", widget.max_value);
+            let _ = writeln!(out, "            Value = {:.1},", widget.value);
+        }
+        WidgetKind::ListBox => {
+            let _ = writeln!(out, "            FontSize = {:.1},", widget.style.font_size);
         }
         WidgetKind::Panel | WidgetKind::Window => {}
     }
@@ -210,7 +280,10 @@ fn emit_widget_init_cs(out: &mut String, widget: &WidgetNode, parent_canvas: &st
         );
     }
     if let Some([r, g, b]) = widget.style.foreground {
-        if !matches!(widget.kind, WidgetKind::Panel | WidgetKind::Window) {
+        if !matches!(
+            widget.kind,
+            WidgetKind::Panel | WidgetKind::StackPanel | WidgetKind::Grid | WidgetKind::Window
+        ) {
             let _ = writeln!(
                 out,
                 "            Foreground = new SolidColorBrush(Color.FromRgb({r}, {g}, {b})),"
@@ -220,7 +293,8 @@ fn emit_widget_init_cs(out: &mut String, widget: &WidgetNode, parent_canvas: &st
 
     let _ = writeln!(out, "        }};");
 
-    if widget.kind == WidgetKind::ComboBox && !widget.items.is_empty() {
+    if matches!(widget.kind, WidgetKind::ComboBox | WidgetKind::ListBox) && !widget.items.is_empty()
+    {
         let quoted: Vec<String> = widget
             .items
             .iter()
@@ -233,8 +307,25 @@ fn emit_widget_init_cs(out: &mut String, widget: &WidgetNode, parent_canvas: &st
         );
     }
 
-    let _ = writeln!(out, "        Canvas.SetLeft({field}, {:.0});", widget.x);
-    let _ = writeln!(out, "        Canvas.SetTop({field}, {:.0});", widget.y);
+    match parent_kind {
+        WidgetKind::Grid => {
+            let _ = writeln!(
+                out,
+                "        Grid.SetRow({field}, {});",
+                widget.layout_props.grid_row
+            );
+            let _ = writeln!(
+                out,
+                "        Grid.SetColumn({field}, {});",
+                widget.layout_props.grid_col
+            );
+        }
+        WidgetKind::StackPanel => {}
+        _ => {
+            let _ = writeln!(out, "        Canvas.SetLeft({field}, {:.0});", widget.x);
+            let _ = writeln!(out, "        Canvas.SetTop({field}, {:.0});", widget.y);
+        }
+    }
 
     for (ev_name, handler_raw) in &widget.events {
         if let Some((av_event, _)) = avalonia_event_binding(widget.kind, ev_name) {
@@ -244,10 +335,10 @@ fn emit_widget_init_cs(out: &mut String, widget: &WidgetNode, parent_canvas: &st
     }
 
     for nested in &widget.children {
-        emit_widget_init_cs(out, nested, &field);
+        emit_widget_init_cs(out, nested, &field, widget.kind);
     }
 
-    let _ = writeln!(out, "        {parent_canvas}.Children.Add({field});");
+    let _ = writeln!(out, "        {parent_var}.Children.Add({field});");
     let _ = writeln!(out);
 }
 

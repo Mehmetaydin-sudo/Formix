@@ -2,10 +2,14 @@ pub mod document;
 pub mod error;
 pub mod schema;
 
-pub use document::{CanvasRect, DesignerDocument, ResizeHandle, SnapGuide, WidgetOutlineEntry};
+pub use document::{
+    compute_layout_rects, resolve_grid_tracks, AlignOp, CanvasRect, DesignerDocument, ResizeHandle,
+    SnapGuide, WidgetOutlineEntry,
+};
 pub use error::DesignerError;
 pub use schema::{
-    default_event_handler_name, is_valid_widget_id, snap_to_grid, FormDesign, WidgetKind,
+    default_event_handler_name, is_valid_widget_id, snap_to_grid, AnchorFlags, DockMode,
+    FormDesign, GridProps, LayoutProps, Orientation, StackPanelProps, UiNode, WidgetKind,
     WidgetNode, WidgetStyle,
 };
 
@@ -38,17 +42,118 @@ mod tests {
     }
 
     #[test]
+    fn loads_legacy_phase1_schema_with_defaults_and_round_trips_stackpanel_grid_widgets() {
+        // Minimal Phase 1 JSON missing `layout_props`, `selected_index`, `min_value`, `max_value`, `value`.
+        let legacy_json = r#"{
+            "schema_version": 1,
+            "name": "LegacyForm",
+            "root": {
+                "id": "main_window",
+                "type": "Window",
+                "x": 0.0,
+                "y": 0.0,
+                "width": 600.0,
+                "height": 400.0,
+                "text": "Legacy",
+                "events": {},
+                "children": [
+                    {
+                        "id": "btn_old",
+                        "type": "Button",
+                        "x": 16.0,
+                        "y": 16.0,
+                        "width": 100.0,
+                        "height": 32.0,
+                        "text": "Old"
+                    }
+                ]
+            }
+        }"#;
+
+        let legacy = FormDesign::from_json(legacy_json).expect("legacy json should parse");
+        assert_eq!(legacy.name, "LegacyForm");
+        assert_eq!(legacy.root.children.len(), 1);
+        assert_eq!(legacy.root.children[0].layout_props.dock, DockMode::None);
+
+        // Phase 6 flexible containers + new controls round-trip.
+        let mut form = FormDesign::new_empty("ResponsiveForm");
+        let mut stack = WidgetNode::new("stack_1", WidgetKind::StackPanel, 16.0, 16.0);
+        stack.layout_props.stack_panel.orientation = Orientation::Vertical;
+        stack.layout_props.stack_panel.spacing = 12.0;
+        stack
+            .children
+            .push(WidgetNode::new("sld_1", WidgetKind::Slider, 0.0, 0.0));
+        stack
+            .children
+            .push(WidgetNode::new("lst_1", WidgetKind::ListBox, 0.0, 0.0));
+
+        let mut grid = WidgetNode::new("grid_1", WidgetKind::Grid, 300.0, 16.0);
+        grid.layout_props.grid.rows = vec!["Auto".into(), "*".into()];
+        grid.layout_props.grid.columns = vec!["*".into(), "2*".into()];
+        let mut cmb = WidgetNode::new("cmb_1", WidgetKind::ComboBox, 0.0, 0.0);
+        cmb.selected_index = 1;
+        cmb.layout_props.grid_row = 1;
+        cmb.layout_props.grid_col = 1;
+        grid.children.push(cmb);
+
+        form.root.children.push(stack);
+        form.root.children.push(grid);
+
+        let serialized = form.to_json_pretty().expect("serialize v2");
+        let round_tripped = FormDesign::from_json(&serialized).expect("deserialize v2");
+        assert_eq!(form, round_tripped);
+
+        // Verify StackPanel layout solver places children without overlapping!
+        let rects = compute_layout_rects(&round_tripped.root);
+        let sld_rect = rects["sld_1"];
+        let lst_rect = rects["lst_1"];
+        assert!(lst_rect.y >= sld_rect.bottom());
+    }
+
+    #[test]
+    fn supports_multi_select_copy_paste_group_move_and_alignment() {
+        let mut doc = DesignerDocument::new_empty("MultiTest");
+        doc.design.snap_to_grid = false;
+        let b1 = doc.add_widget_at(WidgetKind::Button, 100.0, 80.0);
+        let b2 = doc.add_widget_at(WidgetKind::Button, 260.0, 150.0);
+        let b3 = doc.add_widget_at(WidgetKind::Button, 420.0, 220.0);
+
+        // Multi-select b1, b2, b3 via marquee box covering the whole window
+        let count = doc.select_in_rect(CanvasRect {
+            x: 0.0,
+            y: 0.0,
+            width: 640.0,
+            height: 420.0,
+        });
+        assert_eq!(count, 3);
+        assert!(doc.is_selected(&b1) && doc.is_selected(&b2) && doc.is_selected(&b3));
+
+        // Align all selected left -> all should share the same X
+        assert!(doc.align_selected(AlignOp::Left));
+        let x1 = doc.find_widget(&b1).expect("b1").x;
+        let x2 = doc.find_widget(&b2).expect("b2").x;
+        let x3 = doc.find_widget(&b3).expect("b3").x;
+        assert!((x1 - x2).abs() < 0.01 && (x2 - x3).abs() < 0.01);
+
+        // Copy & Paste 3 selected widgets -> 3 new unique IDs with +16px offset
+        assert_eq!(doc.copy_selected(), 3);
+        let pasted = doc.paste_clipboard();
+        assert_eq!(pasted.len(), 3);
+        assert_eq!(doc.design.root.children.len(), 6);
+        let p0 = doc.find_widget(&pasted[0]).expect("pasted 0");
+        assert!((p0.x - (x1 + 16.0)).abs() < 0.01);
+    }
+
+    #[test]
     fn adds_nests_in_panel_hit_tests_moves_resizes_and_supports_undo_redo() {
         let mut doc = DesignerDocument::new_empty("LoginForm");
 
-        // Drop a Panel centered at (150, 110)
         let panel_id = doc.add_widget_at(WidgetKind::Panel, 150.0, 110.0);
         assert_eq!(panel_id, "panel_1");
         let panel_rect = doc
             .find_widget_canvas_rect(&panel_id)
             .expect("panel canvas rect");
 
-        // Drop a Button inside the Panel -> should nest as child of panel_1
         let btn_id = doc.add_widget_at(
             WidgetKind::Button,
             panel_rect.center_x(),
@@ -57,7 +162,6 @@ mod tests {
         assert_eq!(btn_id, "btn_1");
         assert_eq!(doc.find_widget(&panel_id).expect("panel").children.len(), 1);
 
-        // Hit-test over the button should return btn_1 (topmost child), not panel_1 or root.
         let btn_rect = doc
             .find_widget_canvas_rect(&btn_id)
             .expect("btn canvas rect");
@@ -66,7 +170,6 @@ mod tests {
             Some(btn_id.clone())
         );
 
-        // Resize btn_1 SouthEast with snap-to-grid
         let local_start = {
             let b = doc.find_widget(&btn_id).expect("btn");
             CanvasRect {
@@ -82,11 +185,10 @@ mod tests {
         assert!(resized.width > local_start.width);
         assert!(resized.height > local_start.height);
 
-        // Duplicate & Delete + Undo/Redo
         let dup_id = doc.duplicate_selected().expect("duplicate");
         assert_eq!(dup_id, "btn_2");
         assert!(doc.rename_widget_id(&dup_id, "btn_cancel").is_ok());
-        assert!(doc.rename_widget_id("btn_cancel", "btn_1").is_err()); // duplicate
+        assert!(doc.rename_widget_id("btn_cancel", "btn_1").is_err());
         assert!(doc.rename_widget_id("btn_cancel", "123invalid").is_err());
 
         doc.delete_widget("btn_cancel").expect("delete");
@@ -111,7 +213,6 @@ mod tests {
             (w.x, w.y)
         };
 
-        // Drag b2 so its X is within 2px of b1's X -> should snap exactly to b1_x and emit Vertical guide.
         let guides =
             doc.move_widget_from(&b2, b2_start.0, b2_start.1, (b1_x - b2_start.0) + 2.0, 0.0);
         let b2_after = doc.find_widget(&b2).expect("b2");

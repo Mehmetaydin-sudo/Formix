@@ -354,6 +354,7 @@ struct GtkFixed {};
 struct GtkEditable {};
 struct GtkEntry {};
 struct GtkCheckButton {};
+struct GtkDropDown {};
 struct GtkProgressBar {};
 struct GtkApplication {};
 struct GObject {};
@@ -369,6 +370,7 @@ typedef void (*GCallback)(void);
 #define GTK_EDITABLE(x) ((GtkEditable*)(x))
 #define GTK_ENTRY(x) ((GtkEntry*)(x))
 #define GTK_CHECK_BUTTON(x) ((GtkCheckButton*)(x))
+#define GTK_DROP_DOWN(x) ((GtkDropDown*)(x))
 #define GTK_PROGRESS_BAR(x) ((GtkProgressBar*)(x))
 #define G_APPLICATION(x) ((GApplication*)(x))
 #define G_CALLBACK(f) ((GCallback)(f))
@@ -386,6 +388,7 @@ void gtk_entry_set_placeholder_text(GtkEntry*, const char*);
 GtkWidget* gtk_check_button_new_with_label(const char*);
 void gtk_check_button_set_active(GtkCheckButton*, int);
 GtkWidget* gtk_drop_down_new_from_strings(const char* const*);
+void gtk_drop_down_set_selected(GtkDropDown*, unsigned int);
 GtkWidget* gtk_progress_bar_new(void);
 void gtk_progress_bar_set_fraction(GtkProgressBar*, double);
 void gtk_widget_set_size_request(GtkWidget*, int, int);
@@ -422,5 +425,68 @@ void g_object_unref(void*);
                 String::from_utf8_lossy(&status.stderr)
             );
         }
+    }
+
+    #[test]
+    fn generates_stackpanel_grid_slider_listbox_for_csharp_and_cpp() {
+        let mut form = FormDesign::new_empty("DashboardForm");
+
+        let mut stack = WidgetNode::new("stack_nav", WidgetKind::StackPanel, 16.0, 16.0);
+        stack.layout_props.stack_panel.orientation = ide_designer::Orientation::Horizontal;
+        stack.layout_props.stack_panel.spacing = 10.0;
+        let mut sld = WidgetNode::new("sld_vol", WidgetKind::Slider, 0.0, 0.0);
+        sld.min_value = 0.0;
+        sld.max_value = 100.0;
+        sld.value = 60.0;
+        sld.events.insert(
+            "on_value_changed".to_string(),
+            "sld_vol_Changed".to_string(),
+        );
+        stack.children.push(sld);
+
+        let mut grid = WidgetNode::new("grid_body", WidgetKind::Grid, 16.0, 100.0);
+        grid.layout_props.grid.rows = vec!["Auto".into(), "*".into()];
+        grid.layout_props.grid.columns = vec!["*".into(), "2*".into()];
+        let mut lst = WidgetNode::new("lst_items", WidgetKind::ListBox, 0.0, 0.0);
+        lst.items = vec!["Alpha".into(), "Beta".into()];
+        lst.layout_props.grid_row = 1;
+        lst.layout_props.grid_col = 1;
+        lst.events.insert(
+            "on_selection_changed".to_string(),
+            "lst_items_Selected".to_string(),
+        );
+        grid.children.push(lst);
+
+        form.root.children.push(stack);
+        form.root.children.push(grid);
+
+        let reg = CodegenRegistry::with_builtin_generators();
+
+        let cs = reg
+            .generate("csharp_avalonia", &form, "DashboardForm")
+            .expect("cs dashboard");
+        let cs_code = &cs.designer_file.content;
+        assert!(cs_code.contains("private StackPanel stack_nav = null!;"));
+        assert!(cs_code.contains("Orientation = Avalonia.Layout.Orientation.Horizontal"));
+        assert!(cs_code.contains("private Grid grid_body = null!;"));
+        assert!(cs_code.contains("RowDefinitions.Parse(\"Auto, *\")"));
+        assert!(cs_code.contains("Grid.SetRow(lst_items, 1);"));
+        assert!(cs_code.contains("Grid.SetColumn(lst_items, 1);"));
+        assert!(cs_code.contains("private Slider sld_vol = null!;"));
+        assert!(cs_code.contains("private ListBox lst_items = null!;"));
+
+        let cpp = reg
+            .generate("cpp_gtk4", &form, "DashboardForm")
+            .expect("cpp dashboard");
+        let hpp = &cpp.designer_file.content;
+        assert!(hpp.contains("gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 10)"));
+        assert!(hpp.contains("gtk_box_append(GTK_BOX(stack_nav), sld_vol);"));
+        assert!(
+            hpp.contains("gtk_scale_new_with_range(GTK_ORIENTATION_HORIZONTAL, 0.0, 100.0, 1.0)")
+        );
+        assert!(hpp.contains("gtk_grid_new()"));
+        assert!(hpp.contains("gtk_grid_attach(GTK_GRID(grid_body), lst_items, 1, 1, 1, 1);"));
+        assert!(hpp.contains("gtk_list_box_new()"));
+        assert!(hpp.contains("gtk_list_box_append(GTK_LIST_BOX(lst_items)"));
     }
 }

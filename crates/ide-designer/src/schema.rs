@@ -7,12 +7,16 @@ use std::collections::BTreeMap;
 pub enum WidgetKind {
     Window,
     Panel,
+    StackPanel,
+    Grid,
     Button,
     Label,
     TextBox,
     CheckBox,
     ComboBox,
+    Slider,
     ProgressBar,
+    ListBox,
 }
 
 impl WidgetKind {
@@ -20,12 +24,16 @@ impl WidgetKind {
     pub const fn toolbox_items() -> &'static [Self] {
         &[
             Self::Panel,
+            Self::StackPanel,
+            Self::Grid,
             Self::Button,
             Self::Label,
             Self::TextBox,
             Self::CheckBox,
             Self::ComboBox,
+            Self::Slider,
             Self::ProgressBar,
+            Self::ListBox,
         ]
     }
 
@@ -33,68 +41,89 @@ impl WidgetKind {
         match self {
             Self::Window => "Window",
             Self::Panel => "Panel",
+            Self::StackPanel => "StackPanel",
+            Self::Grid => "Grid",
             Self::Button => "Button",
             Self::Label => "Label",
             Self::TextBox => "TextBox",
             Self::CheckBox => "CheckBox",
             Self::ComboBox => "ComboBox",
+            Self::Slider => "Slider",
             Self::ProgressBar => "ProgressBar",
+            Self::ListBox => "ListBox",
         }
     }
 
     pub const fn description(self) -> &'static str {
         match self {
             Self::Window => "Top-level form window",
-            Self::Panel => "Nested layout container",
+            Self::Panel => "Absolute-positioned container",
+            Self::StackPanel => "Flexible horizontal/vertical stack",
+            Self::Grid => "Responsive row/column grid layout",
             Self::Button => "Clickable push button",
             Self::Label => "Static text label",
             Self::TextBox => "Single-line text input",
             Self::CheckBox => "Boolean toggle checkbox",
             Self::ComboBox => "Dropdown selection list",
+            Self::Slider => "Numeric range slider",
             Self::ProgressBar => "Horizontal progress indicator",
+            Self::ListBox => "Scrollable item list",
         }
     }
 
     pub const fn is_container(self) -> bool {
-        matches!(self, Self::Window | Self::Panel)
+        matches!(
+            self,
+            Self::Window | Self::Panel | Self::StackPanel | Self::Grid
+        )
     }
 
     pub const fn id_prefix(self) -> &'static str {
         match self {
             Self::Window => "window",
             Self::Panel => "panel",
+            Self::StackPanel => "stack",
+            Self::Grid => "grid",
             Self::Button => "btn",
             Self::Label => "lbl",
             Self::TextBox => "txt",
             Self::CheckBox => "chk",
             Self::ComboBox => "cmb",
+            Self::Slider => "sld",
             Self::ProgressBar => "prg",
+            Self::ListBox => "lst",
         }
     }
 
     pub const fn default_size(self) -> (f32, f32) {
         match self {
             Self::Window => (640.0, 420.0),
-            Self::Panel => (220.0, 140.0),
+            Self::Panel => (240.0, 160.0),
+            Self::StackPanel => (260.0, 180.0),
+            Self::Grid => (320.0, 200.0),
             Self::Button => (120.0, 34.0),
             Self::Label => (120.0, 24.0),
             Self::TextBox => (180.0, 30.0),
             Self::CheckBox => (140.0, 26.0),
             Self::ComboBox => (160.0, 30.0),
+            Self::Slider => (180.0, 28.0),
             Self::ProgressBar => (180.0, 22.0),
+            Self::ListBox => (180.0, 110.0),
         }
     }
 
     pub const fn min_size(self) -> (f32, f32) {
         match self {
             Self::Window => (240.0, 160.0),
-            Self::Panel => (60.0, 48.0),
+            Self::Panel | Self::StackPanel | Self::Grid => (80.0, 60.0),
             Self::Button => (40.0, 22.0),
             Self::Label => (24.0, 18.0),
             Self::TextBox => (48.0, 22.0),
             Self::CheckBox => (40.0, 20.0),
             Self::ComboBox => (56.0, 22.0),
+            Self::Slider => (60.0, 20.0),
             Self::ProgressBar => (48.0, 14.0),
+            Self::ListBox => (80.0, 48.0),
         }
     }
 
@@ -102,12 +131,16 @@ impl WidgetKind {
         match self {
             Self::Window => "MainForm",
             Self::Panel => "Panel",
+            Self::StackPanel => "StackPanel",
+            Self::Grid => "Grid",
             Self::Button => "Button",
             Self::Label => "Label",
             Self::TextBox => "",
             Self::CheckBox => "CheckBox",
             Self::ComboBox => "Option 1",
+            Self::Slider => "",
             Self::ProgressBar => "",
+            Self::ListBox => "",
         }
     }
 
@@ -115,13 +148,155 @@ impl WidgetKind {
     pub const fn supported_events(self) -> &'static [&'static str] {
         match self {
             Self::Window => &["on_load", "on_close"],
-            Self::Panel => &["on_click"],
+            Self::Panel | Self::StackPanel | Self::Grid => &["on_click"],
             Self::Button => &["on_click"],
             Self::Label => &["on_click"],
             Self::TextBox => &["on_text_changed", "on_submit"],
             Self::CheckBox => &["on_checked_changed"],
             Self::ComboBox => &["on_selection_changed"],
+            Self::Slider => &["on_value_changed"],
             Self::ProgressBar => &[],
+            Self::ListBox => &["on_selection_changed"],
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub enum Orientation {
+    #[default]
+    Vertical,
+    Horizontal,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub enum DockMode {
+    #[default]
+    None,
+    Top,
+    Bottom,
+    Left,
+    Right,
+    Fill,
+}
+
+impl DockMode {
+    pub const ALL: [Self; 6] = [
+        Self::None,
+        Self::Top,
+        Self::Bottom,
+        Self::Left,
+        Self::Right,
+        Self::Fill,
+    ];
+
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::None => "None",
+            Self::Top => "Top",
+            Self::Bottom => "Bottom",
+            Self::Left => "Left",
+            Self::Right => "Right",
+            Self::Fill => "Fill",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AnchorFlags {
+    #[serde(default = "default_true")]
+    pub left: bool,
+    #[serde(default = "default_true")]
+    pub top: bool,
+    #[serde(default)]
+    pub right: bool,
+    #[serde(default)]
+    pub bottom: bool,
+}
+
+impl Default for AnchorFlags {
+    fn default() -> Self {
+        Self {
+            left: true,
+            top: true,
+            right: false,
+            bottom: false,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct StackPanelProps {
+    #[serde(default)]
+    pub orientation: Orientation,
+    #[serde(default = "default_spacing")]
+    pub spacing: f32,
+    #[serde(default = "default_spacing")]
+    pub padding: f32,
+}
+
+impl Default for StackPanelProps {
+    fn default() -> Self {
+        Self {
+            orientation: Orientation::Vertical,
+            spacing: default_spacing(),
+            padding: default_spacing(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct GridProps {
+    #[serde(default = "default_grid_tracks")]
+    pub rows: Vec<String>,
+    #[serde(default = "default_grid_tracks")]
+    pub columns: Vec<String>,
+    #[serde(default = "default_spacing")]
+    pub row_spacing: f32,
+    #[serde(default = "default_spacing")]
+    pub col_spacing: f32,
+}
+
+impl Default for GridProps {
+    fn default() -> Self {
+        Self {
+            rows: default_grid_tracks(),
+            columns: default_grid_tracks(),
+            row_spacing: default_spacing(),
+            col_spacing: default_spacing(),
+        }
+    }
+}
+
+/// Responsive layout properties attached to every `UiNode` (backward-compatible via `#[serde(default)]`).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct LayoutProps {
+    #[serde(default)]
+    pub anchor: AnchorFlags,
+    #[serde(default)]
+    pub dock: DockMode,
+    #[serde(default)]
+    pub grid_row: usize,
+    #[serde(default)]
+    pub grid_col: usize,
+    /// `[left, top, right, bottom]` margin in logical pixels.
+    #[serde(default)]
+    pub margin: [f32; 4],
+    #[serde(default)]
+    pub stack_panel: StackPanelProps,
+    #[serde(default)]
+    pub grid: GridProps,
+}
+
+impl Default for LayoutProps {
+    fn default() -> Self {
+        Self {
+            anchor: AnchorFlags::default(),
+            dock: DockMode::None,
+            grid_row: 0,
+            grid_col: 0,
+            margin: [0.0; 4],
+            stack_panel: StackPanelProps::default(),
+            grid: GridProps::default(),
         }
     }
 }
@@ -165,8 +340,24 @@ fn default_grid_size() -> f32 {
     8.0
 }
 
+fn default_spacing() -> f32 {
+    8.0
+}
+
+fn default_grid_tracks() -> Vec<String> {
+    vec!["*".to_string(), "*".to_string()]
+}
+
 fn default_progress() -> f32 {
     0.45
+}
+
+fn default_max_value() -> f32 {
+    100.0
+}
+
+fn default_value() -> f32 {
+    45.0
 }
 
 /// Language-agnostic UI node stored inside `.uidesign.json`.
@@ -190,12 +381,25 @@ pub struct WidgetNode {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub items: Vec<String>,
     #[serde(default)]
+    pub selected_index: usize,
+    #[serde(default)]
+    pub min_value: f32,
+    #[serde(default = "default_max_value")]
+    pub max_value: f32,
+    #[serde(default = "default_value")]
+    pub value: f32,
+    #[serde(default)]
+    pub layout_props: LayoutProps,
+    #[serde(default)]
     pub style: WidgetStyle,
     #[serde(default)]
     pub events: BTreeMap<String, String>,
     #[serde(default)]
     pub children: Vec<WidgetNode>,
 }
+
+/// Ergonomic alias for `WidgetNode`.
+pub type UiNode = WidgetNode;
 
 fn is_false(v: &bool) -> bool {
     !*v
@@ -209,14 +413,18 @@ impl WidgetNode {
         } else {
             String::new()
         };
-        let items = if kind == WidgetKind::ComboBox {
-            vec![
+        let items = match kind {
+            WidgetKind::ComboBox => vec![
                 "Option 1".to_string(),
                 "Option 2".to_string(),
                 "Option 3".to_string(),
-            ]
-        } else {
-            Vec::new()
+            ],
+            WidgetKind::ListBox => vec![
+                "Item 1".to_string(),
+                "Item 2".to_string(),
+                "Item 3".to_string(),
+            ],
+            _ => Vec::new(),
         };
 
         Self {
@@ -231,9 +439,25 @@ impl WidgetNode {
             checked: false,
             progress: default_progress(),
             items,
+            selected_index: 0,
+            min_value: 0.0,
+            max_value: default_max_value(),
+            value: default_value(),
+            layout_props: LayoutProps::default(),
             style: WidgetStyle::default(),
             events: BTreeMap::new(),
             children: Vec::new(),
+        }
+    }
+
+    /// Normalized `[0.0..=1.0]` fill ratio for `ProgressBar` / `Slider`, compatible with both
+    /// legacy `progress` and Phase 6 `min_value`/`max_value`/`value`.
+    pub fn normalized_value_ratio(&self) -> f32 {
+        let span = self.max_value - self.min_value;
+        if span.abs() > f32::EPSILON {
+            ((self.value - self.min_value) / span).clamp(0.0, 1.0)
+        } else {
+            self.progress.clamp(0.0, 1.0)
         }
     }
 }
@@ -256,7 +480,7 @@ impl FormDesign {
         let mut root = WidgetNode::new("main_window", WidgetKind::Window, 0.0, 0.0);
         root.text = form_name.clone();
         Self {
-            schema_version: 1,
+            schema_version: 2,
             name: form_name,
             grid_size: default_grid_size(),
             snap_to_grid: true,

@@ -3,6 +3,8 @@ extensions = [".cs", ".csproj"]
 treesitter_grammar = "csharp"
 lsp_command = "csharp-ls"
 lsp_args = []
+dap_command = "netcoredbg"
+dap_args = ["--interpreter=vscode"]
 build_command = "dotnet build {project_dir}"
 run_command = "dotnet run --project {project_dir}"
 supports_designer = true

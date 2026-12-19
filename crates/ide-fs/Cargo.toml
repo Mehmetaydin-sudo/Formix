@@ -7,5 +7,6 @@ license.workspace = true
 [dependencies]
 crossbeam-channel.workspace = true
 notify.workspace = true
+regex.workspace = true
 thiserror.workspace = true
 tracing.workspace = true

@@ -1,5 +1,6 @@
 use egui::{Color32, FontId, RichText, ScrollArea, Ui};
 use ide_core::ThemePalette;
+use ide_dap::{DapStatus, StackFrameInfo, VariableInfo};
 use ide_lsp::{Diagnostic, DiagnosticSeverity, LspPosition};
 use ide_runner::{OutputStreamKind, TerminalBuffer};
 use std::path::PathBuf;
@@ -9,6 +10,7 @@ pub enum BottomPanelTab {
     Terminal,
     Output,
     Problems,
+    Debug,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -34,6 +36,7 @@ pub struct TerminalAction {
     pub restart_shell: bool,
     pub clear_output: bool,
     pub jump_to_problem: Option<(PathBuf, LspPosition)>,
+    pub jump_to_stack_frame: Option<(PathBuf, u32)>,
 }
 
 pub struct TerminalPanelState {
@@ -80,6 +83,9 @@ pub fn render_bottom_panel(
     state: &mut TerminalPanelState,
     buffer: &TerminalBuffer,
     diagnostics: &[Diagnostic],
+    dap_status: &DapStatus,
+    dap_locals: &[VariableInfo],
+    dap_stack: &[StackFrameInfo],
     shell_label: &str,
     terminal_running: bool,
     runner_running: bool,
@@ -143,6 +149,7 @@ pub fn render_bottom_panel(
             BottomPanelTab::Problems,
             problems_label,
         );
+        ui.selectable_value(&mut state.active_tab, BottomPanelTab::Debug, "Debug");
 
         ui.separator();
         if state.active_tab == BottomPanelTab::Terminal {
@@ -182,7 +189,7 @@ pub fn render_bottom_panel(
                         action.clear_output = true;
                     }
                 }
-                BottomPanelTab::Problems => {}
+                BottomPanelTab::Problems | BottomPanelTab::Debug => {}
             },
         );
     });
@@ -364,6 +371,108 @@ pub fn render_bottom_panel(
                         }
                     }
                 });
+        }
+        BottomPanelTab::Debug => {
+            let scroll_height = (ui.available_height() - 10.0).max(50.0);
+            let status_text = match dap_status {
+                DapStatus::Idle => {
+                    "Hazır (Debug başlatmak için Ctrl+F5 veya araç çubuğunu kullanın)".to_string()
+                }
+                DapStatus::Starting(cmd) => format!("Başlatılıyor: {cmd}..."),
+                DapStatus::Running => "Çalışıyor (Breakpoint bekleniyor...)".to_string(),
+                DapStatus::Paused { line, .. } => format!("Duraklatıldı — Satır {line}"),
+                DapStatus::Unavailable(msg) => format!("⚠ {msg}"),
+                DapStatus::Terminated => "Debug oturumu sonlandı.".to_string(),
+            };
+            let status_col = match dap_status {
+                DapStatus::Unavailable(_) | DapStatus::Paused { .. } => warn_color,
+                DapStatus::Running => ok_color,
+                _ => muted,
+            };
+            ui.label(RichText::new(status_text).small().color(status_col));
+            ui.separator();
+
+            ui.columns(2, |cols| {
+                cols[0].label(RichText::new("Yerel Değişkenler (Locals)").strong().small());
+                ScrollArea::vertical()
+                    .id_salt("dap_locals_scroll")
+                    .max_height((scroll_height - 26.0).max(40.0))
+                    .auto_shrink([false, false])
+                    .show(&mut cols[0], |ui| {
+                        if dap_locals.is_empty() {
+                            ui.label(
+                                RichText::new(
+                                    "Duraklatıldığında yerel değişkenler burada görünür.",
+                                )
+                                .small()
+                                .italics()
+                                .color(muted),
+                            );
+                        } else {
+                            egui::Grid::new("dap_locals_grid")
+                                .num_columns(3)
+                                .spacing([12.0, 3.0])
+                                .show(ui, |ui| {
+                                    for var in dap_locals {
+                                        ui.label(
+                                            RichText::new(&var.name)
+                                                .font(FontId::monospace(font_size - 1.0))
+                                                .color(accent),
+                                        );
+                                        ui.label(
+                                            RichText::new(var.var_type.as_deref().unwrap_or(""))
+                                                .font(FontId::monospace(font_size - 1.0))
+                                                .color(muted),
+                                        );
+                                        ui.label(
+                                            RichText::new(&var.value)
+                                                .font(FontId::monospace(font_size - 1.0))
+                                                .color(text_primary),
+                                        );
+                                        ui.end_row();
+                                    }
+                                });
+                        }
+                    });
+
+                cols[1].label(RichText::new("Çağrı Yığını (Call Stack)").strong().small());
+                ScrollArea::vertical()
+                    .id_salt("dap_stack_scroll")
+                    .max_height((scroll_height - 26.0).max(40.0))
+                    .auto_shrink([false, false])
+                    .show(&mut cols[1], |ui| {
+                        if dap_stack.is_empty() {
+                            ui.label(
+                                RichText::new("Çağrı yığını boş.")
+                                    .small()
+                                    .italics()
+                                    .color(muted),
+                            );
+                        } else {
+                            for frame in dap_stack {
+                                let loc = frame
+                                    .file
+                                    .as_ref()
+                                    .and_then(|p| p.file_name())
+                                    .and_then(|n| n.to_str())
+                                    .unwrap_or("<unknown>");
+                                let row = format!("{}  ({}:{})", frame.name, loc, frame.line);
+                                if ui
+                                    .selectable_label(
+                                        false,
+                                        RichText::new(row).font(FontId::monospace(font_size - 1.0)),
+                                    )
+                                    .clicked()
+                                {
+                                    if let Some(path) = &frame.file {
+                                        action.jump_to_stack_frame =
+                                            Some((path.clone(), frame.line));
+                                    }
+                                }
+                            }
+                        }
+                    });
+            });
         }
     }
 

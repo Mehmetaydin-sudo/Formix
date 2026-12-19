@@ -1529,6 +1529,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "ide-dap"
+version = "0.1.0"
+dependencies = [
+ "crossbeam-channel",
+ "ide-core",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+ "tokio",
+ "tracing",
+]
+
+[[package]]
 name = "ide-designer"
 version = "0.1.0"
 dependencies = [
@@ -1555,6 +1568,7 @@ version = "0.1.0"
 dependencies = [
  "crossbeam-channel",
  "notify",
+ "regex",
  "thiserror 2.0.21",
  "tracing",
 ]
@@ -1594,6 +1608,7 @@ dependencies = [
  "egui",
  "ide-codegen",
  "ide-core",
+ "ide-dap",
  "ide-designer",
  "ide-editor",
  "ide-fs",
