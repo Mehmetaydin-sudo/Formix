@@ -1,0 +1,338 @@
+use crate::error::CodegenError;
+use crate::util::{
+    collect_descendants, escape_string_literal, sanitize_ident, to_pascal_ident, to_snake_case,
+    AUTO_GENERATED_HEADER,
+};
+use crate::{CodeGenerator, GeneratedFile, GeneratedFiles, UiDocument};
+use ide_designer::{WidgetKind, WidgetNode};
+use std::collections::BTreeSet;
+use std::fmt::Write as _;
+use std::path::PathBuf;
+
+/// Code generator targeting **C++17/20 with GTK4** (`form_name_ui.hpp` + `form_name.cpp`).
+#[derive(Debug, Default)]
+pub struct CppGtk4Generator;
+
+impl CodeGenerator for CppGtk4Generator {
+    fn target_id(&self) -> &str {
+        "cpp_gtk4"
+    }
+
+    fn display_name(&self) -> &str {
+        "C++ (GTK4)"
+    }
+
+    fn generate(&self, doc: &UiDocument, form_name: &str) -> Result<GeneratedFiles, CodegenError> {
+        let snake = to_snake_case(form_name, "main_form");
+        let struct_name = format!("{}Ui", to_pascal_ident(form_name, "MainForm"));
+        let header_name = format!("{snake}_ui.hpp");
+
+        let header_content = render_ui_hpp(doc, &struct_name);
+        let cpp_content = render_user_stub_cpp(doc, &struct_name, &header_name);
+
+        Ok(GeneratedFiles {
+            designer_file: GeneratedFile {
+                relative_path: PathBuf::from(header_name),
+                content: header_content,
+            },
+            user_stub_file: GeneratedFile {
+                relative_path: PathBuf::from(format!("{snake}.cpp")),
+                content: cpp_content,
+            },
+        })
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum GtkCallbackKind {
+    WidgetEvent,
+    PropertyNotify,
+}
+
+fn gtk_signal_binding(
+    kind: WidgetKind,
+    event_name: &str,
+) -> Option<(&'static str, GtkCallbackKind)> {
+    match (kind, event_name) {
+        (WidgetKind::Button, "on_click") => Some(("clicked", GtkCallbackKind::WidgetEvent)),
+        (WidgetKind::TextBox, "on_text_changed") => Some(("changed", GtkCallbackKind::WidgetEvent)),
+        (WidgetKind::TextBox, "on_submit") => Some(("activate", GtkCallbackKind::WidgetEvent)),
+        (WidgetKind::CheckBox, "on_checked_changed") => {
+            Some(("toggled", GtkCallbackKind::WidgetEvent))
+        }
+        (WidgetKind::ComboBox, "on_selection_changed") => {
+            Some(("notify::selected", GtkCallbackKind::PropertyNotify))
+        }
+        (WidgetKind::Window, "on_load") => Some(("show", GtkCallbackKind::WidgetEvent)),
+        (WidgetKind::Window, "on_close") => Some(("destroy", GtkCallbackKind::WidgetEvent)),
+        _ => None,
+    }
+}
+
+fn render_ui_hpp(doc: &UiDocument, struct_name: &str) -> String {
+    let mut out = String::new();
+    let mut descendants = Vec::new();
+    collect_descendants(&doc.root, &mut descendants);
+
+    let mut callbacks = BTreeSet::new();
+    collect_callbacks_gtk(&doc.root, &mut callbacks);
+
+    let _ = writeln!(out, "{AUTO_GENERATED_HEADER}");
+    let _ = writeln!(out, "#pragma once");
+    let _ = writeln!(out);
+    let _ = writeln!(out, "#include <gtk/gtk.h>");
+    let _ = writeln!(out);
+
+    if !callbacks.is_empty() {
+        for (cb, cb_kind) in &callbacks {
+            match cb_kind {
+                GtkCallbackKind::WidgetEvent => {
+                    let _ = writeln!(out, "void {cb}(GtkWidget* widget, gpointer user_data);");
+                }
+                GtkCallbackKind::PropertyNotify => {
+                    let _ = writeln!(
+                        out,
+                        "void {cb}(GObject* object, GParamSpec* pspec, gpointer user_data);"
+                    );
+                }
+            }
+        }
+        let _ = writeln!(out);
+    }
+
+    let _ = writeln!(out, "struct {struct_name} {{");
+    let _ = writeln!(out, "    GtkWidget* window = nullptr;");
+    let _ = writeln!(out, "    GtkWidget* fixed_root = nullptr;");
+
+    for widget in &descendants {
+        let field = sanitize_ident(&widget.id, "widget");
+        let _ = writeln!(out, "    GtkWidget* {field} = nullptr;");
+    }
+
+    let _ = writeln!(out);
+    let _ = writeln!(
+        out,
+        "    inline void build(GtkApplication* app, gpointer user_data = nullptr) {{"
+    );
+    let _ = writeln!(out, "        (void)user_data;");
+    let _ = writeln!(out, "        window = gtk_application_window_new(app);");
+    let _ = writeln!(
+        out,
+        "        gtk_window_set_title(GTK_WINDOW(window), \"{}\");",
+        escape_string_literal(&doc.root.text)
+    );
+    let _ = writeln!(
+        out,
+        "        gtk_window_set_default_size(GTK_WINDOW(window), {:.0}, {:.0});",
+        doc.root.width, doc.root.height
+    );
+
+    for (ev_name, handler_raw) in &doc.root.events {
+        if let Some((sig, _)) = gtk_signal_binding(WidgetKind::Window, ev_name) {
+            let handler = sanitize_ident(handler_raw, "on_window_event");
+            let _ = writeln!(
+                out,
+                "        g_signal_connect(window, \"{sig}\", G_CALLBACK({handler}), user_data);"
+            );
+        }
+    }
+
+    let _ = writeln!(out);
+    let _ = writeln!(out, "        fixed_root = gtk_fixed_new();");
+    let _ = writeln!(
+        out,
+        "        gtk_window_set_child(GTK_WINDOW(window), fixed_root);"
+    );
+    let _ = writeln!(out);
+
+    for child in &doc.root.children {
+        emit_widget_init_gtk(&mut out, child, "fixed_root");
+    }
+
+    let _ = writeln!(out, "        gtk_window_present(GTK_WINDOW(window));");
+    let _ = writeln!(out, "    }}");
+    let _ = writeln!(out, "}};");
+
+    out
+}
+
+fn emit_widget_init_gtk(out: &mut String, widget: &WidgetNode, parent_fixed: &str) {
+    let field = sanitize_ident(&widget.id, "widget");
+    let text_esc = escape_string_literal(&widget.text);
+
+    match widget.kind {
+        WidgetKind::Panel => {
+            let _ = writeln!(out, "        {field} = gtk_fixed_new();");
+        }
+        WidgetKind::Button => {
+            let _ = writeln!(
+                out,
+                "        {field} = gtk_button_new_with_label(\"{text_esc}\");"
+            );
+        }
+        WidgetKind::Label => {
+            let _ = writeln!(out, "        {field} = gtk_label_new(\"{text_esc}\");");
+        }
+        WidgetKind::TextBox => {
+            let _ = writeln!(out, "        {field} = gtk_entry_new();");
+            if !widget.text.is_empty() {
+                let _ = writeln!(
+                    out,
+                    "        gtk_editable_set_text(GTK_EDITABLE({field}), \"{text_esc}\");"
+                );
+            }
+            if !widget.placeholder.is_empty() {
+                let ph = escape_string_literal(&widget.placeholder);
+                let _ = writeln!(
+                    out,
+                    "        gtk_entry_set_placeholder_text(GTK_ENTRY({field}), \"{ph}\");"
+                );
+            }
+        }
+        WidgetKind::CheckBox => {
+            let _ = writeln!(
+                out,
+                "        {field} = gtk_check_button_new_with_label(\"{text_esc}\");"
+            );
+            if widget.checked {
+                let _ = writeln!(
+                    out,
+                    "        gtk_check_button_set_active(GTK_CHECK_BUTTON({field}), TRUE);"
+                );
+            }
+        }
+        WidgetKind::ComboBox => {
+            let items: Vec<String> = widget
+                .items
+                .iter()
+                .map(|s| format!("\"{}\"", escape_string_literal(s)))
+                .collect();
+            let _ = writeln!(
+                out,
+                "        static const char* const {field}_items[] = {{ {}, nullptr }};",
+                if items.is_empty() {
+                    "\"Option 1\"".to_string()
+                } else {
+                    items.join(", ")
+                }
+            );
+            let _ = writeln!(
+                out,
+                "        {field} = gtk_drop_down_new_from_strings({field}_items);"
+            );
+        }
+        WidgetKind::ProgressBar => {
+            let _ = writeln!(out, "        {field} = gtk_progress_bar_new();");
+            let _ = writeln!(
+                out,
+                "        gtk_progress_bar_set_fraction(GTK_PROGRESS_BAR({field}), {:.2});",
+                widget.progress.clamp(0.0, 1.0)
+            );
+        }
+        WidgetKind::Window => return,
+    }
+
+    let _ = writeln!(
+        out,
+        "        gtk_widget_set_size_request({field}, {:.0}, {:.0});",
+        widget.width, widget.height
+    );
+    if !widget.style.enabled {
+        let _ = writeln!(out, "        gtk_widget_set_sensitive({field}, FALSE);");
+    }
+    if !widget.style.visible {
+        let _ = writeln!(out, "        gtk_widget_set_visible({field}, FALSE);");
+    }
+    let _ = writeln!(
+        out,
+        "        gtk_fixed_put(GTK_FIXED({parent_fixed}), {field}, {:.0}, {:.0});",
+        widget.x, widget.y
+    );
+
+    for (ev_name, handler_raw) in &widget.events {
+        if let Some((sig, _)) = gtk_signal_binding(widget.kind, ev_name) {
+            let handler = sanitize_ident(handler_raw, "on_event");
+            let _ = writeln!(
+                out,
+                "        g_signal_connect({field}, \"{sig}\", G_CALLBACK({handler}), user_data);"
+            );
+        }
+    }
+
+    for nested in &widget.children {
+        emit_widget_init_gtk(out, nested, &field);
+    }
+    let _ = writeln!(out);
+}
+
+fn render_user_stub_cpp(doc: &UiDocument, struct_name: &str, header_name: &str) -> String {
+    let mut out = String::new();
+    let mut callbacks = BTreeSet::new();
+    collect_callbacks_gtk(&doc.root, &mut callbacks);
+
+    let _ = writeln!(out, "#include \"{header_name}\"");
+    let _ = writeln!(out);
+    let _ = writeln!(out, "static {struct_name} g_ui;");
+    let _ = writeln!(out);
+
+    for (cb, cb_kind) in &callbacks {
+        match cb_kind {
+            GtkCallbackKind::WidgetEvent => {
+                let _ = writeln!(out, "void {cb}(GtkWidget* widget, gpointer user_data) {{");
+                let _ = writeln!(out, "    (void)widget;");
+                let _ = writeln!(out, "    (void)user_data;");
+                let _ = writeln!(out, "    // TODO: Add event logic");
+                let _ = writeln!(out, "}}");
+            }
+            GtkCallbackKind::PropertyNotify => {
+                let _ = writeln!(
+                    out,
+                    "void {cb}(GObject* object, GParamSpec* pspec, gpointer user_data) {{"
+                );
+                let _ = writeln!(out, "    (void)object;");
+                let _ = writeln!(out, "    (void)pspec;");
+                let _ = writeln!(out, "    (void)user_data;");
+                let _ = writeln!(out, "    // TODO: Add selection changed logic");
+                let _ = writeln!(out, "}}");
+            }
+        }
+        let _ = writeln!(out);
+    }
+
+    let _ = writeln!(
+        out,
+        "static void on_activate(GtkApplication* app, gpointer user_data) {{"
+    );
+    let _ = writeln!(out, "    g_ui.build(app, user_data);");
+    let _ = writeln!(out, "}}");
+    let _ = writeln!(out);
+    let _ = writeln!(out, "int main(int argc, char** argv) {{");
+    let _ = writeln!(
+        out,
+        "    GtkApplication* app = gtk_application_new(\"com.formix.app\", G_APPLICATION_DEFAULT_FLAGS);"
+    );
+    let _ = writeln!(
+        out,
+        "    g_signal_connect(app, \"activate\", G_CALLBACK(on_activate), nullptr);"
+    );
+    let _ = writeln!(
+        out,
+        "    int status = g_application_run(G_APPLICATION(app), argc, argv);"
+    );
+    let _ = writeln!(out, "    g_object_unref(app);");
+    let _ = writeln!(out, "    return status;");
+    let _ = writeln!(out, "}}");
+
+    out
+}
+
+fn collect_callbacks_gtk(node: &WidgetNode, out: &mut BTreeSet<(String, GtkCallbackKind)>) {
+    for (ev_name, handler_raw) in &node.events {
+        if let Some((_, cb_kind)) = gtk_signal_binding(node.kind, ev_name) {
+            out.insert((sanitize_ident(handler_raw, "on_event"), cb_kind));
+        }
+    }
+    for child in &node.children {
+        collect_callbacks_gtk(child, out);
+    }
+}

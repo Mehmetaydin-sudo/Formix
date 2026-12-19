@@ -43,3 +43,4 @@ ide-editor = { path = "crates/ide-editor" }
 ide-lsp = { path = "crates/ide-lsp" }
 ide-runner = { path = "crates/ide-runner" }
 ide-designer = { path = "crates/ide-designer" }
+ide-codegen = { path = "crates/ide-codegen" }

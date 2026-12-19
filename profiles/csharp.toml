@@ -6,4 +6,4 @@ lsp_args = []
 build_command = "dotnet build {project_dir}"
 run_command = "dotnet run --project {project_dir}"
 supports_designer = true
-codegen_target = "csharp-avalonia"
+codegen_target = "csharp_avalonia"

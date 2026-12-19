@@ -2,7 +2,7 @@ use egui::{
     Align2, Color32, CornerRadius, CursorIcon, FontId, Pos2, Rect, RichText, ScrollArea, Sense,
     Stroke, StrokeKind, Ui, Vec2,
 };
-use ide_core::{ThemeMode, ThemePalette};
+use ide_core::{ProfileRegistry, ThemeMode, ThemePalette};
 use ide_designer::{CanvasRect, DesignerDocument, ResizeHandle, SnapGuide, WidgetKind, WidgetNode};
 
 const TITLE_BAR_HEIGHT: f32 = 28.0;
@@ -27,12 +27,27 @@ pub enum DesignerDragMode {
     },
 }
 
-#[derive(Debug, Default)]
+#[derive(Debug)]
 pub struct DesignerCanvasState {
     pub drag_mode: DesignerDragMode,
     pub active_guides: Vec<SnapGuide>,
     pub dragging_toolbox_kind: Option<WidgetKind>,
     pub show_json_preview: bool,
+    pub selected_codegen_target: String,
+    pub auto_generate_on_save: bool,
+}
+
+impl Default for DesignerCanvasState {
+    fn default() -> Self {
+        Self {
+            drag_mode: DesignerDragMode::None,
+            active_guides: Vec::new(),
+            dragging_toolbox_kind: None,
+            show_json_preview: false,
+            selected_codegen_target: "csharp_avalonia".to_string(),
+            auto_generate_on_save: true,
+        }
+    }
 }
 
 #[derive(Debug, Default)]
@@ -40,6 +55,8 @@ pub struct DesignerAction {
     pub switch_to_code: bool,
     pub save_design: bool,
     pub new_form: bool,
+    pub generate_code: bool,
+    pub generate_and_open_stub: bool,
     pub notification_error: Option<String>,
 }
 
@@ -47,6 +64,7 @@ pub fn render_designer_panel(
     ui: &mut Ui,
     doc: &mut DesignerDocument,
     state: &mut DesignerCanvasState,
+    profiles: &ProfileRegistry,
     theme_mode: ThemeMode,
     palette: &ThemePalette,
 ) -> DesignerAction {
@@ -171,6 +189,46 @@ pub fn render_designer_panel(
         ui.separator();
         ui.toggle_value(&mut state.show_json_preview, "JSON");
 
+        ui.separator();
+
+        // Data-driven codegen target selector from loaded TOML profiles.
+        let targets: Vec<(String, String)> = profiles
+            .profiles()
+            .iter()
+            .filter(|p| p.supports_designer && !p.codegen_target.eq_ignore_ascii_case("none"))
+            .map(|p| {
+                (
+                    p.codegen_target.clone(),
+                    format!("{} ({})", p.name, p.codegen_target),
+                )
+            })
+            .collect();
+
+        let current_target_label = targets
+            .iter()
+            .find(|(id, _)| id.eq_ignore_ascii_case(&state.selected_codegen_target))
+            .map(|(_, label)| label.clone())
+            .unwrap_or_else(|| state.selected_codegen_target.clone());
+
+        egui::ComboBox::from_id_salt("designer_codegen_target")
+            .width(155.0)
+            .selected_text(current_target_label)
+            .show_ui(ui, |ui| {
+                for (id, label) in &targets {
+                    ui.selectable_value(&mut state.selected_codegen_target, id.clone(), label);
+                }
+            });
+
+        if ui
+            .small_button("Kod Üret")
+            .on_hover_text("Generate designer & user stub code from .uidesign.json")
+            .clicked()
+        {
+            action.generate_code = true;
+        }
+        ui.checkbox(&mut state.auto_generate_on_save, "Otomatik Üret")
+            .on_hover_text("Kaydederken Otomatik Üret (Auto-Generate on Save)");
+
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             let mut is_designer = true;
             ui.selectable_value(&mut is_designer, true, "Designer");
@@ -260,20 +318,24 @@ pub fn render_designer_panel(
             .id_salt("formix_designer_canvas_scroll")
             .auto_shrink([false, false])
             .show(ui, |ui| {
-                render_interactive_canvas(ui, doc, state, theme_mode, palette);
+                if render_interactive_canvas(ui, doc, state, theme_mode, palette) {
+                    action.generate_and_open_stub = true;
+                }
             });
     });
 
     action
 }
 
+/// Returns `true` when the user double-clicked a widget to jump directly to its event handler code.
 fn render_interactive_canvas(
     ui: &mut Ui,
     doc: &mut DesignerDocument,
     state: &mut DesignerCanvasState,
     theme_mode: ThemeMode,
     palette: &ThemePalette,
-) {
+) -> bool {
+    let mut double_click_generate = false;
     let zoom = doc.zoom;
     let form_w = doc.design.root.width * zoom;
     let form_h = doc.design.root.height * zoom;
@@ -522,7 +584,7 @@ fn render_interactive_canvas(
         } else if !ui.input(|i| i.pointer.any_down()) {
             state.dragging_toolbox_kind = None;
         }
-        return;
+        return false;
     }
 
     // 7. Update hover cursor over resize handles or widgets.
@@ -539,8 +601,39 @@ fn render_interactive_canvas(
         }
     }
 
-    // 8. Pointer press -> select widget or start resize/move drag.
-    if response.drag_started() || response.clicked() {
+    // 8. Double-click on a widget -> auto-bind primary event (`<id>_Click` etc.) & jump to code!
+    if response.double_clicked() {
+        if let Some(pointer) = response.interact_pointer_pos() {
+            let canvas_pt = to_canvas(pointer);
+            if let Some(hit_id) = doc.hit_test(canvas_pt.x, canvas_pt.y) {
+                if hit_id != doc.design.root.id {
+                    doc.select(Some(hit_id.clone()));
+                    if let Some(kind) = doc.find_widget(&hit_id).map(|w| w.kind) {
+                        if let Some((ev_key, suffix)) = primary_event_for_kind(kind) {
+                            let already_bound = doc
+                                .find_widget(&hit_id)
+                                .is_some_and(|w| w.events.contains_key(ev_key));
+                            if !already_bound {
+                                doc.push_undo_snapshot();
+                                if let Some(widget) = doc.find_widget_mut(&hit_id) {
+                                    widget.events.insert(
+                                        ev_key.to_string(),
+                                        format!("{}_{suffix}", widget.id),
+                                    );
+                                }
+                            }
+                            double_click_generate = true;
+                            state.drag_mode = DesignerDragMode::None;
+                            state.active_guides.clear();
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // 9. Pointer press -> select widget or start resize/move drag.
+    if !double_click_generate && (response.drag_started() || response.clicked()) {
         if let Some(pointer) = response.interact_pointer_pos() {
             // Check resize handles of the currently selected widget first.
             let mut started_resize = false;
@@ -631,6 +724,18 @@ fn render_interactive_canvas(
     if response.drag_stopped() {
         state.drag_mode = DesignerDragMode::None;
         state.active_guides.clear();
+    }
+
+    double_click_generate
+}
+
+fn primary_event_for_kind(kind: WidgetKind) -> Option<(&'static str, &'static str)> {
+    match kind {
+        WidgetKind::Button | WidgetKind::Label | WidgetKind::Panel => Some(("on_click", "Click")),
+        WidgetKind::TextBox => Some(("on_text_changed", "TextChanged")),
+        WidgetKind::CheckBox => Some(("on_checked_changed", "CheckedChanged")),
+        WidgetKind::ComboBox => Some(("on_selection_changed", "SelectionChanged")),
+        WidgetKind::Window | WidgetKind::ProgressBar => None,
     }
 }
 

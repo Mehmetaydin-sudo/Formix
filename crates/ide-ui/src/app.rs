@@ -45,6 +45,7 @@ pub struct FormixApp {
     completion_popup: CompletionPopupState,
     pending_jump_file: Option<(PathBuf, LspPosition)>,
     pending_jump_cursor: Option<LspPosition>,
+    suppress_next_open_notification: bool,
     process_runner: ProcessRunner,
     runner_rx: Receiver<RunnerEvent>,
     watcher: Option<WorkspaceWatcher>,
@@ -150,6 +151,17 @@ impl FormixApp {
         settings.profiles_dir = profiles_dir;
         let explorer_state = ExplorerPanelState::new(&workspace_root);
 
+        let default_codegen_target = profiles
+            .profiles()
+            .iter()
+            .find(|p| p.supports_designer && !p.codegen_target.eq_ignore_ascii_case("none"))
+            .map(|p| p.codegen_target.clone())
+            .unwrap_or_else(|| "csharp_avalonia".to_string());
+        let designer_canvas = DesignerCanvasState {
+            selected_codegen_target: default_codegen_target,
+            ..DesignerCanvasState::default()
+        };
+
         Self {
             workspace_root,
             settings,
@@ -164,6 +176,7 @@ impl FormixApp {
             completion_popup: CompletionPopupState::default(),
             pending_jump_file: None,
             pending_jump_cursor: None,
+            suppress_next_open_notification: false,
             process_runner,
             runner_rx,
             watcher,
@@ -171,7 +184,7 @@ impl FormixApp {
             tabs: TabManager::new(),
             center_mode: CenterMode::Code,
             designer_doc: DesignerDocument::new_empty("MainForm"),
-            designer_canvas: DesignerCanvasState::default(),
+            designer_canvas,
             inspector_state: InspectorPanelState::default(),
             explorer_state,
             terminal_state: TerminalPanelState::default(),
@@ -254,8 +267,12 @@ impl FormixApp {
                         }
                     }
 
-                    self.last_notification =
-                        Some(Notification::info(format!("Opened {}", path.display())));
+                    if self.suppress_next_open_notification {
+                        self.suppress_next_open_notification = false;
+                    } else {
+                        self.last_notification =
+                            Some(Notification::info(format!("Opened {}", path.display())));
+                    }
                 }
                 WorkerEvent::FileSaved { path } => {
                     self.tabs.mark_saved_by_path(&path);
@@ -283,6 +300,72 @@ impl FormixApp {
                         root: self.workspace_root.clone(),
                     });
                     self.worker.dispatch(WorkerCommand::OpenFile { path });
+                }
+                WorkerEvent::CodeGenerated {
+                    report,
+                    designer_content,
+                    open_user_stub,
+                } => {
+                    // Refresh any open editor tab for the regenerated designer file so memory stays in sync with disk.
+                    if let Some(designer_tab_id) = self.tabs.find_by_path(&report.designer_path) {
+                        if let Some(tab) = self.tabs.tab_mut(designer_tab_id) {
+                            tab.edit_cache = designer_content.clone();
+                            let delta = tab.commit_cache_to_buffer();
+                            tab.buffer.mark_saved();
+                            let rev = tab.buffer.revision();
+                            let version = tab.lsp_version;
+                            if let Some(grammar) = tab.grammar_name.clone() {
+                                self.highlighter.request_parse(
+                                    designer_tab_id,
+                                    grammar,
+                                    rev,
+                                    designer_content.clone(),
+                                    delta,
+                                );
+                            }
+                            if let Some(profile) =
+                                self.profiles.find_for_path(&report.designer_path).cloned()
+                            {
+                                self.lsp_manager.did_change(
+                                    &profile,
+                                    report.designer_path.clone(),
+                                    designer_content,
+                                    version,
+                                );
+                            }
+                        }
+                    }
+
+                    let stub_note = if report.user_stub_created {
+                        format!(
+                            " (+ {} oluşturuldu)",
+                            report
+                                .user_stub_path
+                                .file_name()
+                                .and_then(|n| n.to_str())
+                                .unwrap_or("stub")
+                        )
+                    } else {
+                        " (kullanıcı kodu korundu)".to_string()
+                    };
+                    self.last_notification = Some(Notification::info(format!(
+                        "Kod üretildi: {}{stub_note}",
+                        report.designer_path.display()
+                    )));
+                    self.worker.dispatch(WorkerCommand::ScanWorkspace {
+                        root: self.workspace_root.clone(),
+                    });
+                    if open_user_stub {
+                        let stub_path = report.user_stub_path;
+                        if let Some(existing_id) = self.tabs.find_by_path(&stub_path) {
+                            self.tabs.set_active(existing_id);
+                            self.center_mode = CenterMode::Code;
+                        } else {
+                            self.suppress_next_open_notification = true;
+                            self.worker
+                                .dispatch(WorkerCommand::OpenFile { path: stub_path });
+                        }
+                    }
                 }
                 WorkerEvent::Notification(notif) => {
                     self.last_notification = Some(notif);
@@ -483,6 +566,9 @@ impl FormixApp {
                     path,
                     content: json,
                 });
+                if self.designer_canvas.auto_generate_on_save {
+                    self.trigger_codegen(false);
+                }
             }
             Err(err) => {
                 self.last_notification = Some(Notification::error(format!(
@@ -490,6 +576,31 @@ impl FormixApp {
                 )));
             }
         }
+    }
+
+    fn trigger_codegen(&mut self, open_user_stub: bool) {
+        let output_dir = self
+            .designer_doc
+            .file_path
+            .as_deref()
+            .and_then(Path::parent)
+            .filter(|p| !p.as_os_str().is_empty())
+            .map(Path::to_path_buf)
+            .unwrap_or_else(|| self.workspace_root.clone());
+
+        let form_name = if self.designer_doc.design.name.trim().is_empty() {
+            "MainForm".to_string()
+        } else {
+            self.designer_doc.design.name.clone()
+        };
+
+        self.worker.dispatch(WorkerCommand::GenerateCode {
+            target_id: self.designer_canvas.selected_codegen_target.clone(),
+            form_name,
+            design: Box::new(self.designer_doc.design.clone()),
+            output_dir,
+            open_user_stub,
+        });
     }
 
     fn sync_designer_to_code_tab(&mut self) {
@@ -1154,6 +1265,7 @@ impl eframe::App for FormixApp {
                             ui,
                             &mut self.designer_doc,
                             &mut self.designer_canvas,
+                            &self.profiles,
                             self.settings.theme,
                             &palette,
                         )
@@ -1169,6 +1281,20 @@ impl eframe::App for FormixApp {
                 }
                 if designer_action.new_form {
                     self.open_new_form_modal();
+                }
+                if designer_action.generate_code {
+                    self.trigger_codegen(false);
+                }
+                if designer_action.generate_and_open_stub {
+                    if let Some(path) = self.designer_doc.file_path.clone() {
+                        if let Ok(json) = self.designer_doc.to_json_pretty() {
+                            self.worker.dispatch(WorkerCommand::SaveFile {
+                                path,
+                                content: json,
+                            });
+                        }
+                    }
+                    self.trigger_codegen(true);
                 }
                 if let Some(err) = designer_action.notification_error {
                     self.last_notification = Some(Notification::warning(err));

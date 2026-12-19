@@ -1592,6 +1592,7 @@ dependencies = [
  "crossbeam-channel",
  "eframe",
  "egui",
+ "ide-codegen",
  "ide-core",
  "ide-designer",
  "ide-editor",

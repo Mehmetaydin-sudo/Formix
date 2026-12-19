@@ -6,4 +6,4 @@ lsp_args = ["--background-index"]
 build_command = "g++ -std=c++20 -Wall -Wextra -g {file} -o {project_dir}/{file_stem}{exe_ext}"
 run_command = "{project_dir}/{file_stem}{exe_ext}"
 supports_designer = true
-codegen_target = "cpp-gtk4"
+codegen_target = "cpp_gtk4"

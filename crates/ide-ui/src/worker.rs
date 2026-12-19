@@ -1,5 +1,7 @@
 use crossbeam_channel::{unbounded, Receiver, Sender};
+use ide_codegen::{write_generated_files, CodegenRegistry, WriteReport};
 use ide_core::Notification;
+use ide_designer::FormDesign;
 use ide_editor::{HighlightSpan, TabId, TextEditDelta, TreeSitterHighlighter};
 use ide_fs::{
     create_file, read_file_to_string, scan_directory, write_string_to_file, FsNode, TreeOptions,
@@ -12,18 +14,49 @@ use tracing::warn;
 
 #[derive(Debug)]
 pub enum WorkerCommand {
-    ScanWorkspace { root: PathBuf },
-    OpenFile { path: PathBuf },
-    SaveFile { path: PathBuf, content: String },
-    CreateFile { path: PathBuf },
+    ScanWorkspace {
+        root: PathBuf,
+    },
+    OpenFile {
+        path: PathBuf,
+    },
+    SaveFile {
+        path: PathBuf,
+        content: String,
+    },
+    CreateFile {
+        path: PathBuf,
+    },
+    GenerateCode {
+        target_id: String,
+        form_name: String,
+        design: Box<FormDesign>,
+        output_dir: PathBuf,
+        open_user_stub: bool,
+    },
 }
 
 #[derive(Debug)]
 pub enum WorkerEvent {
-    WorkspaceScanned { root: PathBuf, tree: FsNode },
-    FileOpened { path: PathBuf, content: String },
-    FileSaved { path: PathBuf },
-    FileCreated { path: PathBuf },
+    WorkspaceScanned {
+        root: PathBuf,
+        tree: FsNode,
+    },
+    FileOpened {
+        path: PathBuf,
+        content: String,
+    },
+    FileSaved {
+        path: PathBuf,
+    },
+    FileCreated {
+        path: PathBuf,
+    },
+    CodeGenerated {
+        report: WriteReport,
+        designer_content: String,
+        open_user_stub: bool,
+    },
     Notification(Notification),
 }
 
@@ -117,6 +150,45 @@ impl BackgroundWorker {
                             warn!("Failed to create {:?}: {}", path, err);
                             let _ = tx.send(WorkerEvent::Notification(Notification::error(
                                 format!("Could not create '{}': {err}", path.display()),
+                            )));
+                        }
+                    }
+                }
+                WorkerCommand::GenerateCode {
+                    target_id,
+                    form_name,
+                    design,
+                    output_dir,
+                    open_user_stub,
+                } => {
+                    let registry = CodegenRegistry::with_builtin_generators();
+                    match registry.generate(&target_id, &design, &form_name) {
+                        Ok(files) => {
+                            let designer_content = files.designer_file.content.clone();
+                            match write_generated_files(&output_dir, &files) {
+                                Ok(report) => {
+                                    let _ = tx.send(WorkerEvent::CodeGenerated {
+                                        report,
+                                        designer_content,
+                                        open_user_stub,
+                                    });
+                                }
+                                Err(err) => {
+                                    warn!(
+                                        "Codegen write failed for target '{}': {}",
+                                        target_id, err
+                                    );
+                                    let _ =
+                                        tx.send(WorkerEvent::Notification(Notification::error(
+                                            format!("Kod dosyası yazılamadı: {err}"),
+                                        )));
+                                }
+                            }
+                        }
+                        Err(err) => {
+                            warn!("Codegen failed for target '{}': {}", target_id, err);
+                            let _ = tx.send(WorkerEvent::Notification(Notification::error(
+                                format!("Kod üretimi başarısız: {err}"),
                             )));
                         }
                     }

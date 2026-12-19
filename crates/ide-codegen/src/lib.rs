@@ -1,32 +1,47 @@
+pub mod cpp_gtk4;
+pub mod csharp_avalonia;
+pub mod error;
+pub mod util;
+pub mod writer;
+
+pub use cpp_gtk4::CppGtk4Generator;
+pub use csharp_avalonia::CSharpAvaloniaGenerator;
+pub use error::CodegenError;
+pub use util::AUTO_GENERATED_HEADER;
+pub use writer::{write_generated_files, WriteReport};
+
 use ide_designer::FormDesign;
 use std::collections::HashMap;
 use std::path::PathBuf;
-use thiserror::Error;
 
-#[derive(Debug, Error)]
-pub enum CodegenError {
-    #[error("no code generator registered for target '{0}'")]
-    UnsupportedTarget(String),
+/// Language-agnostic UI intermediate document consumed by code generators.
+pub type UiDocument = FormDesign;
 
-    #[error("invalid form design '{form}': {reason}")]
-    InvalidDesign { form: String, reason: String },
-}
-
-/// Output artifact emitted by a language-specific code generator.
-/// Kept strictly separate from user-authored logic files.
+/// Single output file produced by a code generator.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct GeneratedFile {
     pub relative_path: PathBuf,
     pub content: String,
 }
 
-/// Extension point implemented per UI framework target (e.g. `csharp-avalonia`, `cpp-gtk4`).
-pub trait CodeGenerator: Send + Sync {
-    fn target_id(&self) -> &str;
-    fn generate(&self, design: &FormDesign) -> Result<GeneratedFile, CodegenError>;
+/// Pair of generated artifacts enforcing strict separation between designer-owned code
+/// and user-authored business logic.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GeneratedFiles {
+    /// Always overwritten on regeneration (contains auto-generated warning header).
+    pub designer_file: GeneratedFile,
+    /// Created ONLY when absent on disk; never overwrites user code.
+    pub user_stub_file: GeneratedFile,
 }
 
-/// Registry mapping `LanguageProfile::codegen_target` names to concrete transpilers.
+/// Extension point implemented per UI framework target (e.g. `csharp_avalonia`, `cpp_gtk4`).
+pub trait CodeGenerator: Send + Sync {
+    fn target_id(&self) -> &str;
+    fn display_name(&self) -> &str;
+    fn generate(&self, doc: &UiDocument, form_name: &str) -> Result<GeneratedFiles, CodegenError>;
+}
+
+/// Registry mapping `LanguageProfile::codegen_target` names to concrete code generators.
 #[derive(Default)]
 pub struct CodegenRegistry {
     generators: HashMap<String, Box<dyn CodeGenerator>>,
@@ -37,61 +52,371 @@ impl CodegenRegistry {
         Self::default()
     }
 
+    /// Creates a registry pre-populated with all built-in targets (`csharp_avalonia`, `cpp_gtk4`).
+    pub fn with_builtin_generators() -> Self {
+        let mut reg = Self::new();
+        reg.register(Box::new(CSharpAvaloniaGenerator));
+        reg.register(Box::new(CppGtk4Generator));
+        reg
+    }
+
     pub fn register(&mut self, generator: Box<dyn CodeGenerator>) {
-        self.generators
-            .insert(generator.target_id().to_ascii_lowercase(), generator);
+        let key = normalize_target_key(generator.target_id());
+        self.generators.insert(key, generator);
     }
 
     pub fn supports(&self, target_id: &str) -> bool {
         self.generators
-            .contains_key(&target_id.to_ascii_lowercase())
+            .contains_key(&normalize_target_key(target_id))
+    }
+
+    pub fn available_targets(&self) -> Vec<(&str, &str)> {
+        let mut list: Vec<(&str, &str)> = self
+            .generators
+            .values()
+            .map(|g| (g.target_id(), g.display_name()))
+            .collect();
+        list.sort_by_key(|(id, _)| *id);
+        list
     }
 
     pub fn generate(
         &self,
         target_id: &str,
-        design: &FormDesign,
-    ) -> Result<GeneratedFile, CodegenError> {
-        let key = target_id.to_ascii_lowercase();
+        doc: &UiDocument,
+        form_name: &str,
+    ) -> Result<GeneratedFiles, CodegenError> {
+        let key = normalize_target_key(target_id);
         let generator = self
             .generators
             .get(&key)
             .ok_or_else(|| CodegenError::UnsupportedTarget(target_id.to_string()))?;
-        generator.generate(design)
+        generator.generate(doc, form_name)
     }
+}
+
+/// Normalizes target IDs so both `csharp_avalonia` and `csharp-avalonia` resolve identically.
+fn normalize_target_key(id: &str) -> String {
+    id.trim().to_ascii_lowercase().replace('-', "_")
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use ide_designer::{WidgetKind, WidgetNode};
+    use std::fs;
+    use std::time::{SystemTime, UNIX_EPOCH};
 
-    struct DummyGenerator;
+    fn sample_login_form() -> UiDocument {
+        let mut form = FormDesign::new_empty("LoginForm");
 
-    impl CodeGenerator for DummyGenerator {
-        fn target_id(&self) -> &str {
-            "dummy-ui"
-        }
+        let mut lbl = WidgetNode::new("lbl_user", WidgetKind::Label, 24.0, 24.0);
+        lbl.text = "Kullanıcı Adı".to_string();
 
-        fn generate(&self, design: &FormDesign) -> Result<GeneratedFile, CodegenError> {
-            Ok(GeneratedFile {
-                relative_path: PathBuf::from(format!("{}.designer.txt", design.name)),
-                content: format!("// Auto-generated for {}\n", design.name),
-            })
-        }
+        let mut txt = WidgetNode::new("txt_user", WidgetKind::TextBox, 24.0, 56.0);
+        txt.placeholder = "Adınızı girin".to_string();
+
+        let mut chk = WidgetNode::new("chk_remember", WidgetKind::CheckBox, 24.0, 96.0);
+        chk.text = "Beni Hatırla".to_string();
+        chk.checked = true;
+
+        let mut btn = WidgetNode::new("btn_login", WidgetKind::Button, 24.0, 136.0);
+        btn.text = "Giriş Yap".to_string();
+        btn.events
+            .insert("on_click".to_string(), "btn_login_Click".to_string());
+
+        form.root.children.push(lbl);
+        form.root.children.push(txt);
+        form.root.children.push(chk);
+        form.root.children.push(btn);
+        form
     }
 
     #[test]
-    fn resolves_registered_generator_case_insensitively() {
-        let mut reg = CodegenRegistry::new();
-        reg.register(Box::new(DummyGenerator));
-        assert!(reg.supports("DUMMY-UI"));
+    fn generates_valid_csharp_avalonia_designer_and_stub() {
+        let reg = CodegenRegistry::with_builtin_generators();
+        assert!(reg.supports("csharp_avalonia"));
+        assert!(reg.supports("csharp-avalonia"));
 
-        let form = FormDesign::new_empty("LoginForm");
-        let generated = reg.generate("dummy-ui", &form).expect("generate");
+        let doc = sample_login_form();
+        let files = reg
+            .generate("csharp_avalonia", &doc, "LoginForm")
+            .expect("csharp codegen");
+
         assert_eq!(
-            generated.relative_path,
-            PathBuf::from("LoginForm.designer.txt")
+            files.designer_file.relative_path,
+            PathBuf::from("LoginForm.designer.cs")
         );
-        assert!(generated.content.contains("LoginForm"));
+        assert_eq!(
+            files.user_stub_file.relative_path,
+            PathBuf::from("LoginForm.cs")
+        );
+
+        let designer = &files.designer_file.content;
+        assert!(designer.starts_with(AUTO_GENERATED_HEADER));
+        assert!(designer.contains("public partial class LoginForm : Window"));
+        assert!(designer.contains("private TextBlock lbl_user = null!;"));
+        assert!(designer.contains("private TextBox txt_user = null!;"));
+        assert!(designer.contains("private CheckBox chk_remember = null!;"));
+        assert!(designer.contains("private Button btn_login = null!;"));
+        assert!(designer.contains("Canvas.SetLeft(btn_login, 24);"));
+        assert!(designer.contains("Canvas.SetTop(btn_login, 136);"));
+        assert!(designer.contains("btn_login.Click += btn_login_Click;"));
+
+        let stub = &files.user_stub_file.content;
+        assert!(stub.contains("public partial class LoginForm : Window"));
+        assert!(stub.contains("InitializeComponent();"));
+        assert!(stub.contains("private void btn_login_Click(object? sender, RoutedEventArgs e)"));
+    }
+
+    #[test]
+    fn generates_valid_cpp_gtk4_header_and_stub() {
+        let reg = CodegenRegistry::with_builtin_generators();
+        assert!(reg.supports("cpp_gtk4"));
+
+        let doc = sample_login_form();
+        let files = reg
+            .generate("cpp_gtk4", &doc, "LoginForm")
+            .expect("cpp gtk4 codegen");
+
+        assert_eq!(
+            files.designer_file.relative_path,
+            PathBuf::from("login_form_ui.hpp")
+        );
+        assert_eq!(
+            files.user_stub_file.relative_path,
+            PathBuf::from("login_form.cpp")
+        );
+
+        let hpp = &files.designer_file.content;
+        assert!(hpp.starts_with(AUTO_GENERATED_HEADER));
+        assert!(hpp.contains("gtk_fixed_new()"));
+        assert!(hpp.contains("gtk_label_new(\"Kullanıcı Adı\")"));
+        assert!(hpp.contains("gtk_entry_new()"));
+        assert!(hpp.contains("gtk_check_button_new_with_label(\"Beni Hatırla\")"));
+        assert!(hpp.contains("gtk_button_new_with_label(\"Giriş Yap\")"));
+        assert!(hpp.contains("gtk_fixed_put(GTK_FIXED(fixed_root), btn_login, 24, 136);"));
+        assert!(hpp.contains(
+            "g_signal_connect(btn_login, \"clicked\", G_CALLBACK(btn_login_Click), user_data);"
+        ));
+
+        let cpp = &files.user_stub_file.content;
+        assert!(cpp.contains("#include \"login_form_ui.hpp\""));
+        assert!(cpp.contains("void btn_login_Click(GtkWidget* widget, gpointer user_data)"));
+    }
+
+    #[test]
+    fn protects_existing_user_stub_file_while_updating_designer_file() {
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0);
+        let dir = std::env::temp_dir().join(format!("formix_codegen_protect_{nanos}"));
+        let _ = fs::create_dir_all(&dir);
+
+        let reg = CodegenRegistry::with_builtin_generators();
+        let mut doc = sample_login_form();
+
+        // First generation creates both files.
+        let gen1 = reg
+            .generate("csharp_avalonia", &doc, "MainForm")
+            .expect("gen1");
+        let report1 = write_generated_files(&dir, &gen1).expect("write1");
+        assert!(report1.user_stub_created);
+        assert!(report1.designer_path.exists());
+        assert!(report1.user_stub_path.exists());
+
+        // User writes custom business logic into MainForm.cs.
+        let custom_user_code = "// USER BUSINESS LOGIC — MUST NEVER BE OVERWRITTEN\npublic partial class MainForm { int secret = 42; }\n";
+        fs::write(&report1.user_stub_path, custom_user_code).expect("write user code");
+
+        // User adds a new button in the designer and regenerates.
+        let mut btn2 = WidgetNode::new("btn_extra", WidgetKind::Button, 200.0, 136.0);
+        btn2.text = "İptal".to_string();
+        doc.root.children.push(btn2);
+
+        let gen2 = reg
+            .generate("csharp_avalonia", &doc, "MainForm")
+            .expect("gen2");
+        let report2 = write_generated_files(&dir, &gen2).expect("write2");
+
+        // Designer file MUST be updated, user stub MUST be completely untouched!
+        assert!(!report2.user_stub_created);
+        let updated_designer = fs::read_to_string(&report2.designer_path).expect("read designer");
+        assert!(updated_designer.contains("private Button btn_extra = null!;"));
+
+        let preserved_user = fs::read_to_string(&report2.user_stub_path).expect("read user");
+        assert_eq!(preserved_user, custom_user_code);
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn handles_turkish_form_names_reserved_keywords_nested_panels_and_all_signals() {
+        let mut form = FormDesign::new_empty("GirişFormu");
+        form.root
+            .events
+            .insert("on_load".to_string(), "OnFormLoad".to_string());
+        form.root
+            .events
+            .insert("on_close".to_string(), "OnFormClose".to_string());
+
+        let mut panel = WidgetNode::new("panel_1", WidgetKind::Panel, 16.0, 16.0);
+        let mut reserved_btn = WidgetNode::new("event", WidgetKind::Button, 12.0, 12.0);
+        reserved_btn.text = "Kaydet \"Şimdi\"".to_string();
+        reserved_btn
+            .events
+            .insert("on_click".to_string(), "event_Click".to_string());
+        panel.children.push(reserved_btn);
+
+        let mut combo = WidgetNode::new("cmb_lang", WidgetKind::ComboBox, 12.0, 56.0);
+        combo.items = vec!["C#".to_string(), "C++".to_string()];
+        combo.events.insert(
+            "on_selection_changed".to_string(),
+            "cmb_lang_SelectionChanged".to_string(),
+        );
+        panel.children.push(combo);
+        form.root.children.push(panel);
+
+        let reg = CodegenRegistry::with_builtin_generators();
+
+        // Verify C# Avalonia output
+        let cs = reg
+            .generate("csharp_avalonia", &form, "GirişFormu")
+            .expect("cs gen");
+        assert_eq!(
+            cs.designer_file.relative_path,
+            PathBuf::from("GirisFormu.designer.cs")
+        );
+        assert!(cs
+            .designer_file
+            .content
+            .contains("private Button ctrl_event = null!;"));
+        assert!(cs
+            .designer_file
+            .content
+            .contains("panel_1.Children.Add(ctrl_event);"));
+        assert!(cs
+            .designer_file
+            .content
+            .contains("this.Opened += OnFormLoad;"));
+        assert!(cs
+            .designer_file
+            .content
+            .contains("this.Closed += OnFormClose;"));
+
+        // Verify C++ GTK4 output
+        let cpp = reg
+            .generate("cpp_gtk4", &form, "GirişFormu")
+            .expect("cpp gen");
+        assert_eq!(
+            cpp.designer_file.relative_path,
+            PathBuf::from("giris_formu_ui.hpp")
+        );
+        assert!(cpp
+            .designer_file
+            .content
+            .contains("GtkWidget* ctrl_event = nullptr;"));
+        assert!(cpp
+            .designer_file
+            .content
+            .contains("gtk_fixed_put(GTK_FIXED(panel_1), ctrl_event, 12, 12);"));
+        assert!(cpp.designer_file.content.contains(
+            "void cmb_lang_SelectionChanged(GObject* object, GParamSpec* pspec, gpointer user_data);"
+        ));
+        assert!(cpp.designer_file.content.contains(
+            "g_signal_connect(window, \"destroy\", G_CALLBACK(OnFormClose), user_data);"
+        ));
+
+        // If `clang++` is available, compile-check the generated C++ with minimal GTK4 stub headers under -Wall -Wextra -Werror!
+        let clangpp_ok = std::process::Command::new("clang++")
+            .arg("--version")
+            .output()
+            .is_ok_and(|o| o.status.success());
+        if clangpp_ok {
+            let nanos = SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .map(|d| d.as_nanos())
+                .unwrap_or(0);
+            let dir = std::env::temp_dir().join(format!("formix_cpp_syntax_{nanos}"));
+            let gtk_dir = dir.join("gtk");
+            fs::create_dir_all(&gtk_dir).expect("mkdir gtk");
+            fs::write(
+                gtk_dir.join("gtk.h"),
+                r#"#pragma once
+struct GtkWidget {};
+struct GtkWindow {};
+struct GtkFixed {};
+struct GtkEditable {};
+struct GtkEntry {};
+struct GtkCheckButton {};
+struct GtkProgressBar {};
+struct GtkApplication {};
+struct GObject {};
+struct GParamSpec {};
+struct GApplication {};
+typedef void* gpointer;
+typedef void (*GCallback)(void);
+#define TRUE 1
+#define FALSE 0
+#define G_APPLICATION_DEFAULT_FLAGS 0
+#define GTK_WINDOW(x) ((GtkWindow*)(x))
+#define GTK_FIXED(x) ((GtkFixed*)(x))
+#define GTK_EDITABLE(x) ((GtkEditable*)(x))
+#define GTK_ENTRY(x) ((GtkEntry*)(x))
+#define GTK_CHECK_BUTTON(x) ((GtkCheckButton*)(x))
+#define GTK_PROGRESS_BAR(x) ((GtkProgressBar*)(x))
+#define G_APPLICATION(x) ((GApplication*)(x))
+#define G_CALLBACK(f) ((GCallback)(f))
+GtkWidget* gtk_application_window_new(GtkApplication*);
+void gtk_window_set_title(GtkWindow*, const char*);
+void gtk_window_set_default_size(GtkWindow*, int, int);
+GtkWidget* gtk_fixed_new(void);
+void gtk_window_set_child(GtkWindow*, GtkWidget*);
+void gtk_window_present(GtkWindow*);
+GtkWidget* gtk_button_new_with_label(const char*);
+GtkWidget* gtk_label_new(const char*);
+GtkWidget* gtk_entry_new(void);
+void gtk_editable_set_text(GtkEditable*, const char*);
+void gtk_entry_set_placeholder_text(GtkEntry*, const char*);
+GtkWidget* gtk_check_button_new_with_label(const char*);
+void gtk_check_button_set_active(GtkCheckButton*, int);
+GtkWidget* gtk_drop_down_new_from_strings(const char* const*);
+GtkWidget* gtk_progress_bar_new(void);
+void gtk_progress_bar_set_fraction(GtkProgressBar*, double);
+void gtk_widget_set_size_request(GtkWidget*, int, int);
+void gtk_widget_set_sensitive(GtkWidget*, int);
+void gtk_widget_set_visible(GtkWidget*, int);
+void gtk_fixed_put(GtkFixed*, GtkWidget*, double, double);
+unsigned long g_signal_connect(void*, const char*, GCallback, gpointer);
+GtkApplication* gtk_application_new(const char*, int);
+int g_application_run(GApplication*, int, char**);
+void g_object_unref(void*);
+"#,
+            )
+            .expect("write stub gtk.h");
+
+            let report = write_generated_files(&dir, &cpp).expect("write cpp files");
+            let status = std::process::Command::new("clang++")
+                .args([
+                    "-std=c++20",
+                    "-Wall",
+                    "-Wextra",
+                    "-Werror",
+                    "-fsyntax-only",
+                    "-I",
+                ])
+                .arg(&dir)
+                .arg(&report.user_stub_path)
+                .output()
+                .expect("run clang++");
+
+            let _ = fs::remove_dir_all(&dir);
+            assert!(
+                status.status.success(),
+                "generated C++ failed clang++ syntax check:\n{}",
+                String::from_utf8_lossy(&status.stderr)
+            );
+        }
     }
 }
