@@ -125,6 +125,31 @@ fn render_designer_properties(
                 }
             });
             ui.end_row();
+
+            if !is_root {
+                ui.label(
+                    RichText::new(lang.t("Bind Field", "Veri Alanı"))
+                        .small()
+                        .color(muted),
+                );
+                let mut bind_changed = false;
+                if let Some(w) = doc.find_widget_mut(&sel_id) {
+                    if ui
+                        .add(
+                            egui::TextEdit::singleline(&mut w.bind_field)
+                                .desired_width(130.0)
+                                .hint_text("model.field"),
+                        )
+                        .changed()
+                    {
+                        bind_changed = true;
+                    }
+                }
+                if bind_changed {
+                    doc.mark_dirty();
+                }
+                ui.end_row();
+            }
         });
 
     if let Some(err) = &state.id_error {

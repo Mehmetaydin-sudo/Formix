@@ -31,7 +31,9 @@ use ide_core::{
 use ide_dap::{
     DapClient, DapCommand, DapEvent, DapLaunchConfig, DapStatus, StackFrameInfo, VariableInfo,
 };
-use ide_designer::{build_form_template, ComponentLibrary, DesignerDocument, FormTemplateKind};
+use ide_designer::{
+    build_form_template, import_html_to_form, ComponentLibrary, DesignerDocument, FormTemplateKind,
+};
 use ide_editor::{BreakpointStore, TabId, TabManager, TextEditDelta};
 use ide_fs::{FsNode, IndexedFile, WorkspaceWatcher};
 use ide_lsp::{
@@ -106,6 +108,9 @@ pub struct FormixApp {
     ai_form_name: String,
     ai_form_focus: bool,
     ai_form_busy: bool,
+    html_import_modal_open: bool,
+    html_import_input: String,
+    html_import_name: String,
     live_preview: LivePreviewState,
     component_lib: ComponentLibrary,
     new_file_modal_open: bool,
@@ -314,6 +319,9 @@ impl FormixApp {
             ai_form_name: "GeneratedForm".to_string(),
             ai_form_focus: false,
             ai_form_busy: false,
+            html_import_modal_open: false,
+            html_import_input: String::new(),
+            html_import_name: "ImportedForm".to_string(),
             live_preview: LivePreviewState::default(),
             component_lib,
             new_file_modal_open: false,
@@ -1218,6 +1226,9 @@ impl FormixApp {
         if designer_action.open_ai_prompt {
             self.ai_form_modal_open = true;
             self.ai_form_focus = true;
+        }
+        if designer_action.open_html_import {
+            self.html_import_modal_open = true;
         }
         if designer_action.open_live_preview {
             if let Some(doc) = &self.designer_doc {
@@ -2454,6 +2465,89 @@ impl FormixApp {
         }
     }
 
+    fn render_html_import_modal(&mut self, ctx: &egui::Context) {
+        if !self.html_import_modal_open {
+            return;
+        }
+        let lang = self.lang();
+        let mut run_import = false;
+        let mut close = false;
+        egui::Window::new(lang.t("Import HTML → .uidesign.json", "HTML İçe Aktar → .uidesign.json"))
+            .collapsible(false)
+            .resizable(true)
+            .default_width(520.0)
+            .anchor(egui::Align2::CENTER_CENTER, egui::vec2(0.0, 0.0))
+            .show(ctx, |ui| {
+                ui.label(lang.t(
+                    "Paste HTML form markup to convert into editable Formix controls:",
+                    "Düzenlenebilir Formix bileşenlerine dönüştürmek için HTML kodunu yapıştırın:",
+                ));
+                ui.horizontal(|ui| {
+                    ui.label(lang.t("Form Name:", "Form Adı:"));
+                    ui.add(
+                        egui::TextEdit::singleline(&mut self.html_import_name)
+                            .desired_width(180.0),
+                    );
+                });
+                ui.add_space(4.0);
+                ui.add(
+                    egui::TextEdit::multiline(&mut self.html_import_input)
+                        .code_editor()
+                        .desired_rows(8)
+                        .desired_width(f32::INFINITY)
+                        .hint_text("<form><h1>Contact</h1><input type=\"email\" placeholder=\"Email\" /><button>Send</button></form>"),
+                );
+                if ui.input(|i| i.key_pressed(egui::Key::Escape)) {
+                    close = true;
+                }
+                ui.add_space(6.0);
+                ui.horizontal(|ui| {
+                    let can_run = !self.html_import_input.trim().is_empty();
+                    if ui
+                        .add_enabled(
+                            can_run,
+                            egui::Button::new(lang.t("Import to Canvas", "Tuvale Aktar")),
+                        )
+                        .clicked()
+                    {
+                        run_import = true;
+                    }
+                    if ui.button(lang.t("Cancel", "İptal")).clicked() {
+                        close = true;
+                    }
+                });
+            });
+
+        if run_import {
+            let clean_name = sanitize_project_name(&self.html_import_name);
+            let design = import_html_to_form(&self.html_import_input, &clean_name);
+            let count = design.root.children.len();
+            if let Some(doc) = &mut self.designer_doc {
+                doc.push_undo_snapshot();
+                doc.design = design;
+                doc.select(Some(doc.design.root.id.clone()));
+                doc.mark_dirty();
+            } else {
+                let mut doc = DesignerDocument::new_empty(&clean_name);
+                doc.design = design;
+                doc.file_path = Some(
+                    self.workspace_root
+                        .join(format!("{clean_name}.uidesign.json")),
+                );
+                doc.mark_dirty();
+                self.designer_doc = Some(doc);
+            }
+            self.center_mode = CenterMode::Designer;
+            self.toasts.success(match lang {
+                UiLanguage::English => format!("Imported {count} widget(s) from HTML!"),
+                UiLanguage::Turkish => format!("HTML'den {count} bileşen içe aktarıldı!"),
+            });
+            self.html_import_modal_open = false;
+        } else if close {
+            self.html_import_modal_open = false;
+        }
+    }
+
     fn execute_palette_command(&mut self, cmd: CommandId, ctx: &egui::Context) {
         match cmd {
             CommandId::NewProject => self.open_new_project_modal(),
@@ -3483,6 +3577,7 @@ impl eframe::App for FormixApp {
         self.render_new_project_modal(ctx);
         self.render_rename_symbol_modal(ctx);
         self.render_ai_form_modal(ctx);
+        self.render_html_import_modal(ctx);
         if let Some(doc) = &self.designer_doc {
             render_live_preview_window(
                 ctx,
@@ -3627,11 +3722,25 @@ fn template_display_and_desc(
                 "Saf Rust + eframe/egui görsel form tasarımcılı yerel masaüstü uygulaması",
             ),
         ),
+        ProjectTemplateKind::RustSlint => (
+            lang.t("Rust Slint Desktop App", "Rust Slint Masaüstü Uygulaması"),
+            lang.t(
+                "Declarative Slint + Rust native GUI app from .uidesign.json",
+                ".uidesign.json üzerinden bildirimsel Slint + Rust yerel GUI uygulaması",
+            ),
+        ),
         ProjectTemplateKind::WebHtml => (
             lang.t("Web App (HTML5 / CSS / JS)", "Web Uygulaması (HTML5 / CSS / JS)"),
             lang.t(
                 "Zero-dependency responsive HTML5/CSS3/JS web app from .uidesign.json",
                 ".uidesign.json üzerinden bağımlılıksız modern HTML5/CSS3/JS web uygulaması",
+            ),
+        ),
+        ProjectTemplateKind::ReactTailwind => (
+            lang.t("React + Tailwind Web App (TSX)", "React + Tailwind Web Uygulaması (TSX)"),
+            lang.t(
+                "Modern Vite + React + TypeScript + Tailwind CSS app from .uidesign.json",
+                ".uidesign.json üzerinden modern Vite + React + TypeScript + Tailwind CSS uygulaması",
             ),
         ),
     }

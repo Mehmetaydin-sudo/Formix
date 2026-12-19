@@ -2,7 +2,7 @@
 
 [![CI](https://github.com/Mehmetaydin-sudo/Formix/actions/workflows/ci.yml/badge.svg)](https://github.com/Mehmetaydin-sudo/Formix/actions/workflows/ci.yml)
 [![Release](https://github.com/Mehmetaydin-sudo/Formix/actions/workflows/release.yml/badge.svg)](https://github.com/Mehmetaydin-sudo/Formix/actions/workflows/release.yml)
-[![Version](https://img.shields.io/badge/Version-v1.2.0-brightgreen.svg)](CHANGELOG.md)
+[![Version](https://img.shields.io/badge/Version-v1.3.0-brightgreen.svg)](CHANGELOG.md)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 [![Rust](https://img.shields.io/badge/Built%20with-Rust-orange.svg)](https://www.rust-lang.org/)
 
@@ -35,7 +35,10 @@ Built for **Windows 10/11**, **Linux (Wayland-first with X11 support)**, and **m
     * **C++ (GTK4):** `form_name_ui.hpp` + protected `form_name.cpp`
     * **Python (PySide6 / Qt6):** `main_form_ui.py` + protected `main_form.py`
     * **Rust (`egui` / `eframe`):** `src/main_form_ui.rs` + protected `src/main_form.rs`
+    * **Rust (`Slint`):** `ui/main_form.slint` + protected `src/main_form.rs`
     * **Web (`HTML5 / CSS3 / JS`):** `main_form.html` + protected `main_form.js`
+    * **React + Tailwind (`TSX`):** `src/MainFormView.tsx` + protected `src/MainForm.tsx`
+    * **External CLI Plugins (`plugins/*.toml`):** Add Flutter, Vue, SwiftUI, or any custom target in any language ([Plugin API](docs/PLUGIN_API.md)).
   * Strictly separates auto-generated designer files from user logic — existing user files are **never overwritten**.
   * **Visual Studio Double-Click Shortcut:** double-clicking a control auto-binds its primary event, regenerates code, and opens your user code file in a tab.
 * **Command Palette, Quick Open, Workspace Search & In-Editor Find/Replace (`ide-fs`, `ide-ui`):**
@@ -96,6 +99,7 @@ Formix/
 - [x] **`v1.0.0` (General Availability):** **Rust (`egui` / `eframe`)** codegen + template + `tree-sitter-rust` + `Cargo.toml` runner, **26 categorized designer controls**, **drag-into-container reparenting**, **in-editor Find & Replace (`Ctrl+F` / `Ctrl+H`)**, **EN/TR localization**, **one-click self-updater**, **Windows & Linux one-line installers**, and **GitHub Actions CI**.
 - [x] **`v1.1.0`:** **Web (`HTML5/CSS3/JS`)** 5th codegen target, **`MenuBar` & `ToolBar`** (28 controls), **✨ AI Prompt-to-Form Generator**, **Form Templates + Multi-Form Switcher + Viewport/Theme Preview**, **LSP Go-to-Definition (`F12`) / Rename (`F2`) / Format (`Shift+Alt+F`)**, **editor ergonomics & fold indicators**, and **macOS (arm64) release & installer**.
 - [x] **`v1.2.0`:** **AI Form Generator v2 (Ollama / Gemini / OpenAI)**, **▶ Zero-Compile Live Interactive Preview**, **Reusable Custom Components Library**, **Git Create Branch + Stash/Pop + Blame**, **interactive gutter fold toggles**, **GitHub Pages site**, **Winget & Homebrew manifests**, and **5-target E2E CI**.
+- [x] **`v1.3.0`:** **Native Formix App Icon** (Windows/Linux/macOS), **React+Tailwind (TSX) & Rust Slint** (7 built-in targets), **HTML → `.uidesign.json` Reverse Importer**, **External CLI Codegen Plugin API**, **Data Binding (`bind_field`)**, **`examples/` Gallery**, and **automated multi-PM hash sync**.
 
 ---
 
@@ -164,8 +168,10 @@ curl -fsSL https://raw.githubusercontent.com/Mehmetaydin-sudo/Formix/main/script
 
 ## Documentation & Contributing
 
-* **Release History:** See [`CHANGELOG.md`](CHANGELOG.md) for detailed release notes across all versions (`v0.1.0-alpha` → `v1.2.0`).
-* **Website & Docs:** [`docs/site/index.html`](docs/site/index.html) (auto-deployed to GitHub Pages).
+* **Release History:** See [`CHANGELOG.md`](CHANGELOG.md) for detailed release notes across all versions (`v0.1.0-alpha` → `v1.3.0`).
+* **Website & Docs:** https://mehmetaydin-sudo.github.io/Formix/ ([`docs/site/index.html`](docs/site/index.html))
+* **Examples Gallery:** [`examples/`](examples/README.md) (Calculator, Todo Manager, System Monitor)
+* **External CLI Plugins:** [`docs/PLUGIN_API.md`](docs/PLUGIN_API.md)
 * **Packaging:** Arch Linux ([`packaging/arch/`](packaging/arch/README.md)), Windows Winget ([`packaging/winget/`](packaging/winget/)), and Homebrew ([`packaging/homebrew/formix.rb`](packaging/homebrew/formix.rb)).
 * **Contributing Guide:** See [`CONTRIBUTING.md`](CONTRIBUTING.md) for local setup, code standards, adding new `profiles/*.toml` languages, and implementing new `CodeGenerator` targets.
 * **Arch Linux / AUR:** See [`packaging/arch/README.md`](packaging/arch/README.md) and [`packaging/arch/update-aur.sh`](packaging/arch/update-aur.sh).

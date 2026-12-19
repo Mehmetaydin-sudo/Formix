@@ -22,6 +22,6 @@ pkgbase = formix-bin
 	provides = formix
 	conflicts = formix
 	source = formix-bin-1.2.0-x86_64.tar.gz::https://github.com/Mehmetaydin-sudo/Formix/releases/download/v1.2.0/formix-linux-x86_64.tar.gz
-	sha256sums = SKIP
+	sha256sums = 3dbab642ab627cd9dd5e4cef24a363018926932b77fe7525dbe9d52ec708aa52
 
 pkgname = formix-bin

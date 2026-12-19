@@ -246,7 +246,8 @@ impl BackgroundWorker {
                     output_dir,
                     open_user_stub,
                 } => {
-                    let registry = CodegenRegistry::with_builtin_generators();
+                    let mut registry = CodegenRegistry::with_builtin_generators();
+                    registry.load_plugins_from_dir(&output_dir.join("plugins"));
                     match registry.generate(&target_id, &design, &form_name) {
                         Ok(files) => {
                             let designer_content = files.designer_file.content.clone();

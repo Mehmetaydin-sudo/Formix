@@ -5,6 +5,19 @@ All notable changes to **Formix** are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.3.0] - 2026-12-20
+
+### Added
+- **Official Formix App Icon Across All Platforms:** Embedded 64×64 RGBA window icon directly into the `formix` binary (`ViewportBuilder::with_icon`), bundled `formix-icon.ico` (Windows Start Menu shortcut) and `formix-icon.png` (Linux hicolor icon + macOS archive).
+- **6th & 7th Built-in Codegen Targets (`react_tailwind` & `rust_slint`):**
+  - **React + Tailwind (TSX):** Generates `src/<Form>View.tsx` + protected `src/<Form>.tsx` with full Vite + React + Tailwind template (`profiles/react.toml`).
+  - **Rust (Slint):** Generates declarative `ui/<form>.slint` + protected `src/<form>.rs` with Cargo `build.rs` template (`profiles/slint.toml`).
+- **HTML → `.uidesign.json` Reverse Importer (`ide-designer`):** Paste any HTML form markup via **`Import HTML`** in the Designer toolbar to convert inputs, selects, buttons, navbars, and footers into editable Formix widgets.
+- **External CLI `CodeGenerator` Plugin Protocol (`ide-codegen` + `docs/PLUGIN_API.md`):** Drop `plugins/*.toml` manifests pointing to any executable (Python, Node, Go, Rust) reading `.uidesign.json` on `stdin` and emitting `GeneratedFiles` JSON on `stdout`.
+- **Data Binding Schema (`ModelField` + `bind_field`):** Bind widgets to typed model fields right from the Properties Inspector.
+- **Examples Gallery (`examples/`):** Ready-to-open **Calculator**, **Todo & Task Manager**, and **System Monitor** visual forms.
+- **Release Hash Sync Automation (`scripts/sync-release-hashes.py`):** One-command sync of published GitHub Release `SHA256SUMS.txt` into Arch AUR, Windows Winget, and Homebrew manifests.
+
 ## [1.2.0] - 2026-12-20
 
 ### Added

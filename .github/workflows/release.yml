@@ -32,6 +32,7 @@ jobs:
           $stage = "dist/formix-windows-x86_64"
           New-Item -ItemType Directory -Force -Path $stage | Out-Null
           Copy-Item "target/release/formix.exe" "$stage/formix.exe"
+          Copy-Item "packaging/assets/formix-icon.ico" "$stage/formix-icon.ico"
           Copy-Item -Recurse "profiles" "$stage/profiles"
           Copy-Item "README.md" "$stage/README.md"
           Compress-Archive -Path "$stage/*" -DestinationPath "formix-windows-x86_64.zip" -Force
@@ -76,6 +77,7 @@ jobs:
         run: |
           mkdir -p dist/formix-linux-x86_64
           cp target/release/formix dist/formix-linux-x86_64/formix
+          cp packaging/assets/formix-icon.png dist/formix-linux-x86_64/formix-icon.png
           cp -r profiles dist/formix-linux-x86_64/profiles
           cp packaging/linux/formix.desktop dist/formix-linux-x86_64/formix.desktop
           cp README.md dist/formix-linux-x86_64/README.md
@@ -107,6 +109,7 @@ jobs:
         run: |
           mkdir -p dist/formix-macos-arm64
           cp target/release/formix dist/formix-macos-arm64/formix
+          cp packaging/assets/formix-icon.png dist/formix-macos-arm64/formix-icon.png
           cp -r profiles dist/formix-macos-arm64/profiles
           cp README.md dist/formix-macos-arm64/README.md
           tar -czf formix-macos-arm64.tar.gz -C dist/formix-macos-arm64 .

@@ -1,8 +1,11 @@
 pub mod cpp_gtk4;
 pub mod csharp_avalonia;
 pub mod error;
+pub mod plugin;
 pub mod python_pyside6;
+pub mod react_tailwind;
 pub mod rust_egui;
+pub mod rust_slint;
 pub mod templates;
 pub mod util;
 pub mod web_html;
@@ -11,8 +14,11 @@ pub mod writer;
 pub use cpp_gtk4::CppGtk4Generator;
 pub use csharp_avalonia::CSharpAvaloniaGenerator;
 pub use error::CodegenError;
+pub use plugin::{discover_cli_plugins, CliPluginGenerator, CodegenPluginManifest};
 pub use python_pyside6::PythonPySide6Generator;
+pub use react_tailwind::ReactTailwindGenerator;
 pub use rust_egui::RustEguiGenerator;
+pub use rust_slint::RustSlintGenerator;
 pub use templates::{
     create_project_from_template, sanitize_project_name, CreatedProject, ProjectTemplateKind,
 };
@@ -62,16 +68,29 @@ impl CodegenRegistry {
         Self::default()
     }
 
-    /// Creates a registry pre-populated with all built-in targets
-    /// (`csharp_avalonia`, `cpp_gtk4`, `python_pyside6`, `rust_egui`, `web_html`).
+    /// Creates a registry pre-populated with all 7 built-in targets
+    /// (`csharp_avalonia`, `cpp_gtk4`, `python_pyside6`, `rust_egui`, `rust_slint`,
+    /// `web_html`, `react_tailwind`).
     pub fn with_builtin_generators() -> Self {
         let mut reg = Self::new();
         reg.register(Box::new(CSharpAvaloniaGenerator));
         reg.register(Box::new(CppGtk4Generator));
         reg.register(Box::new(PythonPySide6Generator));
         reg.register(Box::new(RustEguiGenerator));
+        reg.register(Box::new(RustSlintGenerator));
         reg.register(Box::new(WebHtmlGenerator));
+        reg.register(Box::new(ReactTailwindGenerator));
         reg
+    }
+
+    /// Loads external CLI codegen plugins from `plugins_dir/*.toml` and registers them.
+    pub fn load_plugins_from_dir(&mut self, plugins_dir: &std::path::Path) -> usize {
+        let discovered = discover_cli_plugins(plugins_dir);
+        let count = discovered.len();
+        for plugin in discovered {
+            self.register(Box::new(plugin));
+        }
+        count
     }
 
     pub fn register(&mut self, generator: Box<dyn CodeGenerator>) {
@@ -825,12 +844,14 @@ void g_object_unref(void*);
         let _ = fs::remove_file(created.project_dir.join("src/main_form.rs"));
         let reg = CodegenRegistry::with_builtin_generators();
 
-        // Verify all 5 targets generate cleanly for all 28 toolbox widgets.
+        // Verify all 7 targets generate cleanly for all 28 toolbox widgets.
         for target in [
             "csharp_avalonia",
             "cpp_gtk4",
             "python_pyside6",
             "web_html",
+            "react_tailwind",
+            "rust_slint",
             "rust_egui",
         ] {
             let gen_files = reg

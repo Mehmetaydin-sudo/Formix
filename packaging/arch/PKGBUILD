@@ -45,6 +45,7 @@ package() {
     install -dm755 "${pkgdir}/usr/share/formix/profiles"
     install -Dm644 profiles/*.toml "${pkgdir}/usr/share/formix/profiles/"
 
+    install -Dm644 "packaging/assets/formix-icon.png" "${pkgdir}/usr/share/icons/hicolor/256x256/apps/formix.png"
     install -Dm644 "packaging/linux/formix.desktop" "${pkgdir}/usr/share/applications/formix.desktop"
     install -Dm644 "README.md" "${pkgdir}/usr/share/doc/${pkgname}/README.md"
     install -Dm644 "LICENSE" "${pkgdir}/usr/share/licenses/${pkgname}/LICENSE"

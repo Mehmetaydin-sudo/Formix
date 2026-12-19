@@ -1512,15 +1512,18 @@ dependencies = [
 
 [[package]]
 name = "ide-codegen"
-version = "1.2.0"
+version = "1.3.0"
 dependencies = [
  "ide-designer",
+ "serde",
+ "serde_json",
  "thiserror 2.0.21",
+ "toml",
 ]
 
 [[package]]
 name = "ide-core"
-version = "1.2.0"
+version = "1.3.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -1531,7 +1534,7 @@ dependencies = [
 
 [[package]]
 name = "ide-dap"
-version = "1.2.0"
+version = "1.3.0"
 dependencies = [
  "crossbeam-channel",
  "ide-core",
@@ -1544,7 +1547,7 @@ dependencies = [
 
 [[package]]
 name = "ide-designer"
-version = "1.2.0"
+version = "1.3.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -1553,7 +1556,7 @@ dependencies = [
 
 [[package]]
 name = "ide-editor"
-version = "1.2.0"
+version = "1.3.0"
 dependencies = [
  "ropey",
  "thiserror 2.0.21",
@@ -1567,7 +1570,7 @@ dependencies = [
 
 [[package]]
 name = "ide-fs"
-version = "1.2.0"
+version = "1.3.0"
 dependencies = [
  "crossbeam-channel",
  "notify",
@@ -1578,7 +1581,7 @@ dependencies = [
 
 [[package]]
 name = "ide-git"
-version = "1.2.0"
+version = "1.3.0"
 dependencies = [
  "thiserror 2.0.21",
  "tokio",
@@ -1586,7 +1589,7 @@ dependencies = [
 
 [[package]]
 name = "ide-lsp"
-version = "1.2.0"
+version = "1.3.0"
 dependencies = [
  "crossbeam-channel",
  "ide-core",
@@ -1599,7 +1602,7 @@ dependencies = [
 
 [[package]]
 name = "ide-runner"
-version = "1.2.0"
+version = "1.3.0"
 dependencies = [
  "crossbeam-channel",
  "ide-core",
@@ -1611,7 +1614,7 @@ dependencies = [
 
 [[package]]
 name = "ide-ui"
-version = "1.2.0"
+version = "1.3.0"
 dependencies = [
  "anyhow",
  "crossbeam-channel",

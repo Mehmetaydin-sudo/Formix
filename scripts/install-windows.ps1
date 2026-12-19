@@ -4,12 +4,12 @@
 #
 # Usage:
 #   irm https://raw.githubusercontent.com/Mehmetaydin-sudo/Formix/main/scripts/install-windows.ps1 | iex
-#   $env:FORMIX_VERSION = "v1.2.0"; irm https://raw.githubusercontent.com/Mehmetaydin-sudo/Formix/main/scripts/install-windows.ps1 | iex
+#   $env:FORMIX_VERSION = "v1.3.0"; irm https://raw.githubusercontent.com/Mehmetaydin-sudo/Formix/main/scripts/install-windows.ps1 | iex
 
 $ErrorActionPreference = "Stop"
 
 $Repo = "Mehmetaydin-sudo/Formix"
-$Version = if ($env:FORMIX_VERSION) { $env:FORMIX_VERSION } else { "v1.2.0" }
+$Version = if ($env:FORMIX_VERSION) { $env:FORMIX_VERSION } else { "v1.3.0" }
 $ZipName = "formix-windows-x86_64.zip"
 $BaseUrl = "https://github.com/$Repo/releases/download/$Version"
 $ZipUrl = "$BaseUrl/$ZipName"
@@ -70,11 +70,15 @@ try {
     $StartMenuDir = Join-Path $env:APPDATA "Microsoft\Windows\Start Menu\Programs"
     $ShortcutPath = Join-Path $StartMenuDir "Formix IDE.lnk"
     $ExePath = Join-Path $InstallDir "formix.exe"
+    $IconPath = Join-Path $InstallDir "formix-icon.ico"
     if (Test-Path $ExePath) {
         $WshShell = New-Object -ComObject WScript.Shell
         $Shortcut = $WshShell.CreateShortcut($ShortcutPath)
         $Shortcut.TargetPath = $ExePath
         $Shortcut.WorkingDirectory = $InstallDir
+        if (Test-Path $IconPath) {
+            $Shortcut.IconLocation = $IconPath
+        }
         $Shortcut.Description = "Formix Universal Rust IDE & Visual Form Designer"
         $Shortcut.Save()
     }

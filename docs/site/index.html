@@ -126,7 +126,7 @@
 <body>
   <nav>
     <div class="container nav-inner">
-      <a class="brand" href="#"><span class="brand-dot"></span> Formix <span style="font-size:0.75rem;color:var(--ok);font-weight:600;">v1.2.0</span></a>
+      <a class="brand" href="#"><span class="brand-dot"></span> Formix <span style="font-size:0.75rem;color:var(--ok);font-weight:600;">v1.3.0</span></a>
       <div class="nav-links">
         <a href="#install">Install</a>
         <a href="#targets">Targets</a>
@@ -182,7 +182,7 @@
     </section>
 
     <section id="targets">
-      <h2>5 Built-in Code Generation Targets</h2>
+      <h2>7 Built-in Code Generation Targets + CLI Plugins</h2>
       <p class="sec-lead">Every target enforces strict separation: designer files regenerate on save, user logic files are protected forever.</p>
       <table>
         <thead>
@@ -196,10 +196,12 @@
         </thead>
         <tbody>
           <tr><td><strong>Rust (egui / eframe)</strong></td><td><code>rust_egui</code></td><td><code>src/main_form_ui.rs</code></td><td><code>src/main_form.rs</code></td><td><code>cargo run</code></td></tr>
+          <tr><td><strong>Rust (Slint)</strong></td><td><code>rust_slint</code></td><td><code>ui/main_form.slint</code></td><td><code>src/main_form.rs</code></td><td><code>cargo run</code></td></tr>
           <tr><td><strong>C# (Avalonia UI)</strong></td><td><code>csharp_avalonia</code></td><td><code>MainForm.designer.cs</code></td><td><code>MainForm.cs</code></td><td><code>dotnet run</code></td></tr>
           <tr><td><strong>C++ (GTK4)</strong></td><td><code>cpp_gtk4</code></td><td><code>main_form_ui.hpp</code></td><td><code>main_form.cpp</code></td><td><code>cmake --build</code></td></tr>
           <tr><td><strong>Python (PySide6 / Qt6)</strong></td><td><code>python_pyside6</code></td><td><code>main_form_ui.py</code></td><td><code>main_form.py</code></td><td><code>python main.py</code></td></tr>
           <tr><td><strong>Web (HTML5 / CSS3 / JS)</strong></td><td><code>web_html</code></td><td><code>main_form.html</code></td><td><code>main_form.js</code></td><td>Browser / static serve</td></tr>
+          <tr><td><strong>React + Tailwind (TSX)</strong></td><td><code>react_tailwind</code></td><td><code>src/MainFormView.tsx</code></td><td><code>src/MainForm.tsx</code></td><td><code>npm run dev</code></td></tr>
         </tbody>
       </table>
     </section>

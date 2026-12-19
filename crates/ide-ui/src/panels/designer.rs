@@ -70,6 +70,7 @@ pub struct DesignerAction {
     pub apply_template: Option<FormTemplateKind>,
     pub open_form_path: Option<PathBuf>,
     pub open_ai_prompt: bool,
+    pub open_html_import: bool,
     pub open_live_preview: bool,
     pub insert_component_idx: Option<usize>,
     pub save_selected_as_component: bool,
@@ -247,6 +248,16 @@ pub fn render_designer_panel(
             .clicked()
         {
             action.open_ai_prompt = true;
+        }
+        if ui
+            .small_button(lang.t("Import HTML", "HTML Aktar"))
+            .on_hover_text(lang.t(
+                "Reverse-import HTML form markup into editable Formix widgets",
+                "HTML form kodunu düzenlenebilir Formix bileşenlerine aktar",
+            ))
+            .clicked()
+        {
+            action.open_html_import = true;
         }
         ui.menu_button(lang.t("Components ▾", "Bileşenler ▾"), |ui| {
             for (idx, comp) in component_lib.components.iter().enumerate() {

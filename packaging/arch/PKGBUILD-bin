@@ -23,7 +23,7 @@ optdepends=(
     'rust-analyzer: Rust language server for LSP diagnostics and completion in Rust egui projects'
 )
 source=("${pkgname}-${pkgver}-x86_64.tar.gz::${url}/releases/download/${_tag}/formix-linux-x86_64.tar.gz")
-sha256sums=('SKIP')
+sha256sums=('3dbab642ab627cd9dd5e4cef24a363018926932b77fe7525dbe9d52ec708aa52')
 
 package() {
     install -Dm755 "${srcdir}/formix" "${pkgdir}/usr/bin/formix"
@@ -31,6 +31,9 @@ package() {
     install -dm755 "${pkgdir}/usr/share/formix/profiles"
     install -Dm644 "${srcdir}"/profiles/*.toml "${pkgdir}/usr/share/formix/profiles/"
 
+    if [[ -f "${srcdir}/formix-icon.png" ]]; then
+        install -Dm644 "${srcdir}/formix-icon.png" "${pkgdir}/usr/share/icons/hicolor/256x256/apps/formix.png"
+    fi
     install -Dm644 "${srcdir}/formix.desktop" "${pkgdir}/usr/share/applications/formix.desktop"
     install -Dm644 "${srcdir}/README.md" "${pkgdir}/usr/share/doc/formix/README.md"
 }

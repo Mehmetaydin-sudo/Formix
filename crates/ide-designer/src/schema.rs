@@ -597,6 +597,8 @@ pub struct WidgetNode {
     pub layout_props: LayoutProps,
     #[serde(default)]
     pub style: WidgetStyle,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub bind_field: String,
     #[serde(default)]
     pub events: BTreeMap<String, String>,
     #[serde(default)]
@@ -679,6 +681,7 @@ impl WidgetNode {
             value,
             layout_props: LayoutProps::default(),
             style: WidgetStyle::default(),
+            bind_field: String::new(),
             events: BTreeMap::new(),
             children: Vec::new(),
         }
@@ -697,6 +700,24 @@ impl WidgetNode {
 }
 
 /// Top-level Intermediate Representation (IR) for visual form designs (`.uidesign.json`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub enum ModelFieldType {
+    #[default]
+    String,
+    Int,
+    Float,
+    Bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ModelField {
+    pub name: String,
+    #[serde(default)]
+    pub field_type: ModelFieldType,
+    #[serde(default)]
+    pub default_value: String,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct FormDesign {
     pub schema_version: u32,
@@ -705,6 +726,8 @@ pub struct FormDesign {
     pub grid_size: f32,
     #[serde(default = "default_true")]
     pub snap_to_grid: bool,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub model_fields: Vec<ModelField>,
     pub root: WidgetNode,
 }
 
@@ -718,6 +741,7 @@ impl FormDesign {
             name: form_name,
             grid_size: default_grid_size(),
             snap_to_grid: true,
+            model_fields: Vec::new(),
             root,
         }
     }

@@ -1,0 +1,64 @@
+{
+  "schema_version": 2,
+  "name": "SystemMonitorForm",
+  "grid_size": 8.0,
+  "snap_to_grid": true,
+  "root": {
+    "id": "main_window",
+    "type": "Window",
+    "x": 0.0,
+    "y": 0.0,
+    "width": 780.0,
+    "height": 480.0,
+    "text": "Formix System Monitor",
+    "children": [
+      {
+        "id": "panel_nav",
+        "type": "Panel",
+        "x": 12.0,
+        "y": 12.0,
+        "width": 196.0,
+        "height": 424.0,
+        "children": [
+          {
+            "id": "tree_hosts",
+            "type": "TreeView",
+            "x": 10.0,
+            "y": 10.0,
+            "width": 176.0,
+            "height": 400.0,
+            "text": "Workstations",
+            "items": ["local-win11", "arch-devbox", "macos-m3"]
+          }
+        ]
+      },
+      {
+        "id": "tabs_metrics",
+        "type": "TabControl",
+        "x": 224.0,
+        "y": 12.0,
+        "width": 540.0,
+        "height": 424.0,
+        "items": ["CPU & Memory", "Disk I/O", "Processes"],
+        "children": [
+          { "id": "lbl_cpu", "type": "Label", "x": 16.0, "y": 40.0, "width": 200.0, "height": 24.0, "text": "CPU Utilization" },
+          { "id": "prg_cpu", "type": "ProgressBar", "x": 16.0, "y": 68.0, "width": 496.0, "height": 24.0, "value": 42.0, "progress": 0.42 },
+          { "id": "lbl_mem", "type": "Label", "x": 16.0, "y": 108.0, "width": 200.0, "height": 24.0, "text": "Memory Usage" },
+          { "id": "prg_mem", "type": "ProgressBar", "x": 16.0, "y": 136.0, "width": 496.0, "height": 24.0, "value": 68.0, "progress": 0.68 },
+          { "id": "lbl_poll", "type": "Label", "x": 16.0, "y": 180.0, "width": 260.0, "height": 24.0, "text": "Refresh Interval (ms)" },
+          { "id": "sld_interval", "type": "Slider", "x": 16.0, "y": 208.0, "width": 320.0, "height": 28.0, "min_value": 250.0, "max_value": 5000.0, "value": 1000.0 },
+          { "id": "tgl_realtime", "type": "ToggleSwitch", "x": 16.0, "y": 254.0, "width": 240.0, "height": 28.0, "text": "Live Telemetry", "checked": true }
+        ]
+      },
+      {
+        "id": "sts_monitor",
+        "type": "StatusBar",
+        "x": 0.0,
+        "y": 452.0,
+        "width": 780.0,
+        "height": 28.0,
+        "text": "Sampling every 1000ms — Healthy"
+      }
+    ]
+  }
+}

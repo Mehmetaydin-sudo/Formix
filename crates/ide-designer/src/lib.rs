@@ -1,22 +1,23 @@
 pub mod components;
 pub mod document;
 pub mod error;
+pub mod html_import;
 pub mod prompt_gen;
 pub mod schema;
 pub mod templates;
 
 pub use components::{ComponentLibrary, CustomComponent, COMPONENTS_FILE_NAME};
-
 pub use document::{
     compute_layout_rects, resolve_grid_tracks, AlignOp, CanvasRect, DesignerDocument, ResizeHandle,
     SnapGuide, WidgetOutlineEntry,
 };
 pub use error::DesignerError;
+pub use html_import::import_html_to_form;
 pub use prompt_gen::{generate_form_from_prompt, parse_ai_form_json, AI_FORM_SYSTEM_PROMPT};
 pub use schema::{
     default_event_handler_name, is_valid_widget_id, snap_to_grid, AnchorFlags, DockMode,
-    FormDesign, GridProps, LayoutProps, Orientation, StackPanelProps, ToolboxCategory, UiNode,
-    WidgetKind, WidgetNode, WidgetStyle,
+    FormDesign, GridProps, LayoutProps, ModelField, ModelFieldType, Orientation, StackPanelProps,
+    ToolboxCategory, UiNode, WidgetKind, WidgetNode, WidgetStyle,
 };
 pub use templates::{build_form_template, FormTemplateKind};
 

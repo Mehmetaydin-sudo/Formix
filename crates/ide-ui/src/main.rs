@@ -30,9 +30,16 @@ fn main() -> Result<()> {
             .context("failed to initialize Tokio background runtime")?,
     );
 
+    let app_icon = egui::IconData {
+        rgba: include_bytes!("../assets/icon_64.rgba").to_vec(),
+        width: 64,
+        height: 64,
+    };
+
     let native_options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_title("Formix IDE")
+            .with_icon(Arc::new(app_icon))
             .with_inner_size([1360.0, 840.0])
             .with_min_inner_size([920.0, 600.0]),
         ..Default::default()

@@ -1,0 +1,9 @@
+name = "Rust (Slint)"
+extensions = [".slint"]
+treesitter_grammar = ""
+lsp_command = "slint-lsp"
+lsp_args = []
+build_command = "cargo build"
+run_command = "cargo run"
+supports_designer = true
+codegen_target = "rust_slint"

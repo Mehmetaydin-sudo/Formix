@@ -10,14 +10,14 @@ class Formix < Formula
   on_macos do
     on_arm do
       url "https://github.com/Mehmetaydin-sudo/Formix/releases/download/v1.2.0/formix-macos-arm64.tar.gz"
-      sha256 "REPLACE_WITH_MACOS_ARM64_SHA256_FROM_RELEASE_SHA256SUMS"
+      sha256 "f4c8a9d9661389928b8a4b6203f824b6bdd9d8535635b4257d24cacf1010c1a0"
     end
   end
 
   on_linux do
     on_intel do
       url "https://github.com/Mehmetaydin-sudo/Formix/releases/download/v1.2.0/formix-linux-x86_64.tar.gz"
-      sha256 "REPLACE_WITH_LINUX_X86_64_SHA256_FROM_RELEASE_SHA256SUMS"
+      sha256 "3dbab642ab627cd9dd5e4cef24a363018926932b77fe7525dbe9d52ec708aa52"
     end
   end
 

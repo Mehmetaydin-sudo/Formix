@@ -1,0 +1,95 @@
+{
+  "schema_version": 2,
+  "name": "TodoManagerForm",
+  "grid_size": 8.0,
+  "snap_to_grid": true,
+  "root": {
+    "id": "main_window",
+    "type": "Window",
+    "x": 0.0,
+    "y": 0.0,
+    "width": 760.0,
+    "height": 490.0,
+    "text": "Formix Task Manager",
+    "children": [
+      {
+        "id": "menu_main",
+        "type": "MenuBar",
+        "x": 0.0,
+        "y": 0.0,
+        "width": 760.0,
+        "height": 28.0,
+        "items": ["File", "Tasks", "View", "Help"]
+      },
+      {
+        "id": "toolbar_main",
+        "type": "ToolBar",
+        "x": 0.0,
+        "y": 28.0,
+        "width": 760.0,
+        "height": 34.0,
+        "items": ["+ New Task", "Complete", "Delete", "Export"]
+      },
+      {
+        "id": "txt_filter",
+        "type": "TextBox",
+        "x": 16.0,
+        "y": 76.0,
+        "width": 420.0,
+        "height": 32.0,
+        "placeholder": "Filter tasks...",
+        "bind_field": "filter_query"
+      },
+      {
+        "id": "btn_add",
+        "type": "Button",
+        "x": 448.0,
+        "y": 76.0,
+        "width": 112.0,
+        "height": 32.0,
+        "text": "+ Add Task",
+        "events": { "on_click": "btn_add_Click" }
+      },
+      {
+        "id": "lst_tasks",
+        "type": "ListBox",
+        "x": 16.0,
+        "y": 120.0,
+        "width": 280.0,
+        "height": 328.0,
+        "items": [
+          "[ ] Ship Formix v1.3.0",
+          "[ ] Publish Homebrew Tap",
+          "[x] Add React+Tailwind target",
+          "[x] Add Live Preview"
+        ],
+        "events": { "on_selection_changed": "on_task_selected" }
+      },
+      {
+        "id": "grp_task_detail",
+        "type": "GroupBox",
+        "x": 312.0,
+        "y": 120.0,
+        "width": 432.0,
+        "height": 328.0,
+        "text": "Task Details",
+        "children": [
+          { "id": "txt_title", "type": "TextBox", "x": 16.0, "y": 32.0, "width": 396.0, "height": 32.0, "placeholder": "Task title...", "bind_field": "task.title" },
+          { "id": "dtp_due", "type": "DatePicker", "x": 16.0, "y": 78.0, "width": 180.0, "height": 30.0, "text": "2026-12-31", "bind_field": "task.due_date" },
+          { "id": "chk_done", "type": "CheckBox", "x": 220.0, "y": 80.0, "width": 160.0, "height": 26.0, "text": "Completed", "bind_field": "task.done" },
+          { "id": "txta_notes", "type": "TextArea", "x": 16.0, "y": 124.0, "width": 396.0, "height": 132.0, "placeholder": "Notes...", "bind_field": "task.notes" },
+          { "id": "btn_save", "type": "Button", "x": 288.0, "y": 272.0, "width": 124.0, "height": 36.0, "text": "Save Task", "events": { "on_click": "btn_save_Click" } }
+        ]
+      },
+      {
+        "id": "sts_todo",
+        "type": "StatusBar",
+        "x": 0.0,
+        "y": 462.0,
+        "width": 760.0,
+        "height": 28.0,
+        "text": "4 tasks (2 completed)"
+      }
+    ]
+  }
+}

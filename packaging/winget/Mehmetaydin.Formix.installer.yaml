@@ -11,6 +11,6 @@ NestedInstallerFiles:
 Installers:
   - Architecture: x64
     InstallerUrl: https://github.com/Mehmetaydin-sudo/Formix/releases/download/v1.2.0/formix-windows-x86_64.zip
-    InstallerSha256: REPLACE_WITH_SHA256_FROM_RELEASE_SHA256SUMS
+    InstallerSha256: 83CB9A3C63396D93D2FB55FA5E1C2E4084D0EAA25555F57959D5F90F3C7B3F81
 ManifestType: installer
 ManifestVersion: 1.6.0

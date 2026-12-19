@@ -7,10 +7,10 @@ set -euo pipefail
 #
 # Usage:
 #   curl -fsSL https://raw.githubusercontent.com/Mehmetaydin-sudo/Formix/main/scripts/install-linux.sh | bash
-#   FORMIX_VERSION=v1.2.0 curl -fsSL https://raw.githubusercontent.com/Mehmetaydin-sudo/Formix/main/scripts/install-linux.sh | bash
+#   FORMIX_VERSION=v1.3.0 curl -fsSL https://raw.githubusercontent.com/Mehmetaydin-sudo/Formix/main/scripts/install-linux.sh | bash
 
 REPO="Mehmetaydin-sudo/Formix"
-VERSION="${FORMIX_VERSION:-v1.2.0}"
+VERSION="${FORMIX_VERSION:-v1.3.0}"
 ARCH="$(uname -m)"
 
 if [[ "${ARCH}" != "x86_64" ]]; then
@@ -58,6 +58,12 @@ tar -xzf "${TMP_DIR}/${TARBALL}" -C "${INSTALL_DIR}"
 chmod +x "${INSTALL_DIR}/formix"
 
 ln -sf "${INSTALL_DIR}/formix" "${BIN_DIR}/formix"
+
+if [[ -f "${INSTALL_DIR}/formix-icon.png" ]]; then
+    ICONS_DIR="${DATA_HOME}/icons/hicolor/256x256/apps"
+    mkdir -p "${ICONS_DIR}"
+    cp "${INSTALL_DIR}/formix-icon.png" "${ICONS_DIR}/formix.png"
+fi
 
 if [[ -f "${INSTALL_DIR}/formix.desktop" ]]; then
     sed "s|^Exec=.*|Exec=${BIN_DIR}/formix %F|" "${INSTALL_DIR}/formix.desktop" > "${APPS_DIR}/formix.desktop"

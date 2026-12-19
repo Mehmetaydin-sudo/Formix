@@ -12,16 +12,20 @@ pub enum ProjectTemplateKind {
     CppGtk4,
     PythonPySide6,
     RustEgui,
+    RustSlint,
     WebHtml,
+    ReactTailwind,
 }
 
 impl ProjectTemplateKind {
-    pub const ALL: [Self; 5] = [
+    pub const ALL: [Self; 7] = [
         Self::CSharpAvalonia,
         Self::CppGtk4,
         Self::PythonPySide6,
         Self::RustEgui,
+        Self::RustSlint,
         Self::WebHtml,
+        Self::ReactTailwind,
     ];
 
     pub const fn display_name(self) -> &'static str {
@@ -30,7 +34,9 @@ impl ProjectTemplateKind {
             Self::CppGtk4 => "C++ GTK4 Desktop (CMake)",
             Self::PythonPySide6 => "Python PySide6 Desktop (Qt6)",
             Self::RustEgui => "Rust egui Desktop (eframe)",
+            Self::RustSlint => "Rust Slint Desktop (Native)",
             Self::WebHtml => "Web App (HTML5 / CSS / JS)",
+            Self::ReactTailwind => "React + Tailwind Web App (TSX)",
         }
     }
 
@@ -46,8 +52,14 @@ impl ProjectTemplateKind {
             Self::RustEgui => {
                 "Native pure-Rust eframe/egui desktop app ready for F5 Cargo Build & Run."
             }
+            Self::RustSlint => {
+                "Declarative Slint + Rust native GUI app with Cargo build.rs integration."
+            }
             Self::WebHtml => {
                 "Zero-dependency HTML5 + CSS3 + JS web app generated directly from .uidesign.json."
+            }
+            Self::ReactTailwind => {
+                "Modern Vite + React + TypeScript + Tailwind CSS web app from .uidesign.json."
             }
         }
     }
@@ -58,7 +70,9 @@ impl ProjectTemplateKind {
             Self::CppGtk4 => "cpp_gtk4",
             Self::PythonPySide6 => "python_pyside6",
             Self::RustEgui => "rust_egui",
+            Self::RustSlint => "rust_slint",
             Self::WebHtml => "web_html",
+            Self::ReactTailwind => "react_tailwind",
         }
     }
 }
@@ -121,8 +135,14 @@ pub fn create_project_from_template(
         ProjectTemplateKind::RustEgui => {
             write_rust_egui_project_files(&project_dir, &project_name)?;
         }
+        ProjectTemplateKind::RustSlint => {
+            write_rust_slint_project_files(&project_dir, &project_name)?;
+        }
         ProjectTemplateKind::WebHtml => {
             write_web_html_project_files(&project_dir, &project_name)?;
+        }
+        ProjectTemplateKind::ReactTailwind => {
+            write_react_tailwind_project_files(&project_dir, &project_name)?;
         }
     }
 
@@ -365,6 +385,103 @@ fn write_web_html_project_files(
         "# {project_name}\n\nOpen `main_form.html` in any browser to preview your Formix Web UI.\nEdit `main_form.js` for your event handlers — Formix never overwrites it.\n"
     );
     write_file(&project_dir.join("README.md"), &readme)?;
+    Ok(())
+}
+
+fn write_rust_slint_project_files(
+    project_dir: &Path,
+    project_name: &str,
+) -> Result<(), CodegenError> {
+    let crate_name = to_snake_case(project_name, "formix_slint_app");
+    let cargo_toml = format!(
+        r#"[package]
+name = "{crate_name}"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+slint = "1.9"
+
+[build-dependencies]
+slint-build = "1.9"
+"#
+    );
+    let build_rs = "fn main() {\n    slint_build::compile(\"ui/main_form.slint\").unwrap();\n}\n";
+    let main_rs = "mod main_form;\n\nfn main() -> Result<(), slint::PlatformError> {\n    main_form::run_main_form()\n}\n";
+    let src_dir = project_dir.join("src");
+    fs::create_dir_all(&src_dir).map_err(|source| CodegenError::CreateDir {
+        path: src_dir.clone(),
+        source,
+    })?;
+    write_file(&project_dir.join("Cargo.toml"), &cargo_toml)?;
+    write_file(&project_dir.join("build.rs"), build_rs)?;
+    write_file(&src_dir.join("main.rs"), main_rs)?;
+    Ok(())
+}
+
+fn write_react_tailwind_project_files(
+    project_dir: &Path,
+    project_name: &str,
+) -> Result<(), CodegenError> {
+    let pkg_name = to_snake_case(project_name, "formix_react_app").replace('_', "-");
+    let pkg_json = format!(
+        r#"{{
+  "name": "{pkg_name}",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "scripts": {{
+    "dev": "vite",
+    "build": "vite build"
+  }},
+  "dependencies": {{
+    "react": "^19.0.0",
+    "react-dom": "^19.0.0"
+  }},
+  "devDependencies": {{
+    "@types/react": "^19.0.0",
+    "@types/react-dom": "^19.0.0",
+    "@vitejs/plugin-react": "^4.3.0",
+    "tailwindcss": "^4.0.0",
+    "typescript": "^5.7.0",
+    "vite": "^6.0.0"
+  }}
+}}
+"#
+    );
+    let index_html = format!(
+        r#"<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>{project_name}</title>
+  </head>
+  <body class="bg-slate-950 text-slate-100 p-6">
+    <div id="root"></div>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>
+"#
+    );
+    let main_tsx = r#"import React from "react";
+import ReactDOM from "react-dom/client";
+import { MainForm } from "./MainForm";
+
+ReactDOM.createRoot(document.getElementById("root")!).render(
+  <React.StrictMode>
+    <MainForm />
+  </React.StrictMode>
+);
+"#;
+    let src_dir = project_dir.join("src");
+    fs::create_dir_all(&src_dir).map_err(|source| CodegenError::CreateDir {
+        path: src_dir.clone(),
+        source,
+    })?;
+    write_file(&project_dir.join("package.json"), &pkg_json)?;
+    write_file(&project_dir.join("index.html"), &index_html)?;
+    write_file(&src_dir.join("main.tsx"), main_tsx)?;
     Ok(())
 }
 

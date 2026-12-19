@@ -1,0 +1,70 @@
+{
+  "schema_version": 2,
+  "name": "CalculatorForm",
+  "grid_size": 8.0,
+  "snap_to_grid": true,
+  "root": {
+    "id": "main_window",
+    "type": "Window",
+    "x": 0.0,
+    "y": 0.0,
+    "width": 360.0,
+    "height": 440.0,
+    "text": "Formix Calculator",
+    "children": [
+      {
+        "id": "txt_display",
+        "type": "TextBox",
+        "x": 16.0,
+        "y": 16.0,
+        "width": 328.0,
+        "height": 48.0,
+        "text": "0",
+        "placeholder": "0",
+        "bind_field": "expression"
+      },
+      {
+        "id": "grid_keys",
+        "type": "Grid",
+        "x": 16.0,
+        "y": 78.0,
+        "width": 328.0,
+        "height": 300.0,
+        "text": "Keypad",
+        "layout_props": {
+          "grid": {
+            "rows": ["*", "*", "*", "*"],
+            "columns": ["*", "*", "*", "*"]
+          }
+        },
+        "children": [
+          { "id": "btn_7", "type": "Button", "x": 0.0, "y": 0.0, "width": 72.0, "height": 58.0, "text": "7", "events": { "on_click": "on_digit_7" } },
+          { "id": "btn_8", "type": "Button", "x": 80.0, "y": 0.0, "width": 72.0, "height": 58.0, "text": "8", "events": { "on_click": "on_digit_8" } },
+          { "id": "btn_9", "type": "Button", "x": 160.0, "y": 0.0, "width": 72.0, "height": 58.0, "text": "9", "events": { "on_click": "on_digit_9" } },
+          { "id": "btn_div", "type": "Button", "x": 240.0, "y": 0.0, "width": 72.0, "height": 58.0, "text": "/", "events": { "on_click": "on_op_div" } },
+          { "id": "btn_4", "type": "Button", "x": 0.0, "y": 68.0, "width": 72.0, "height": 58.0, "text": "4", "events": { "on_click": "on_digit_4" } },
+          { "id": "btn_5", "type": "Button", "x": 80.0, "y": 68.0, "width": 72.0, "height": 58.0, "text": "5", "events": { "on_click": "on_digit_5" } },
+          { "id": "btn_6", "type": "Button", "x": 160.0, "y": 68.0, "width": 72.0, "height": 58.0, "text": "6", "events": { "on_click": "on_digit_6" } },
+          { "id": "btn_mul", "type": "Button", "x": 240.0, "y": 68.0, "width": 72.0, "height": 58.0, "text": "*", "events": { "on_click": "on_op_mul" } },
+          { "id": "btn_1", "type": "Button", "x": 0.0, "y": 136.0, "width": 72.0, "height": 58.0, "text": "1", "events": { "on_click": "on_digit_1" } },
+          { "id": "btn_2", "type": "Button", "x": 80.0, "y": 136.0, "width": 72.0, "height": 58.0, "text": "2", "events": { "on_click": "on_digit_2" } },
+          { "id": "btn_3", "type": "Button", "x": 160.0, "y": 136.0, "width": 72.0, "height": 58.0, "text": "3", "events": { "on_click": "on_digit_3" } },
+          { "id": "btn_sub", "type": "Button", "x": 240.0, "y": 136.0, "width": 72.0, "height": 58.0, "text": "-", "events": { "on_click": "on_op_sub" } },
+          { "id": "btn_clear", "type": "Button", "x": 0.0, "y": 204.0, "width": 72.0, "height": 58.0, "text": "C", "events": { "on_click": "on_clear" } },
+          { "id": "btn_0", "type": "Button", "x": 80.0, "y": 204.0, "width": 72.0, "height": 58.0, "text": "0", "events": { "on_click": "on_digit_0" } },
+          { "id": "btn_eq", "type": "Button", "x": 160.0, "y": 204.0, "width": 72.0, "height": 58.0, "text": "=", "events": { "on_click": "on_evaluate" } },
+          { "id": "btn_add", "type": "Button", "x": 240.0, "y": 204.0, "width": 72.0, "height": 58.0, "text": "+", "events": { "on_click": "on_op_add" } }
+        ]
+      },
+      {
+        "id": "sts_calc",
+        "type": "StatusBar",
+        "x": 0.0,
+        "y": 412.0,
+        "width": 360.0,
+        "height": 28.0,
+        "text": "Ready"
+      }
+    ]
+  }
+}

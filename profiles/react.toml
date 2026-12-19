@@ -1,0 +1,9 @@
+name = "React + Tailwind"
+extensions = [".tsx", ".jsx", ".ts"]
+treesitter_grammar = ""
+lsp_command = ""
+lsp_args = []
+build_command = "npm run build"
+run_command = "npm run dev"
+supports_designer = true
+codegen_target = "react_tailwind"
