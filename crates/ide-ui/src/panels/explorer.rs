@@ -646,5 +646,7 @@ fn widget_description(kind: WidgetKind, lang: UiLanguage) -> &'static str {
         WidgetKind::ListBox => lang.t("Scrollable item list", "Kaydırılabilir öğe listesi"),
         WidgetKind::TreeView => lang.t("Hierarchical tree view", "Hiyerarşik ağaç görünümü"),
         WidgetKind::StatusBar => lang.t("Status message strip", "Durum çubuğu"),
+        WidgetKind::MenuBar => lang.t("Top application menu bar", "Üst uygulama menü çubuğu"),
+        WidgetKind::ToolBar => lang.t("Quick-action toolbar strip", "Hızlı eylem araç çubuğu"),
     }
 }

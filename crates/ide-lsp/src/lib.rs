@@ -5,8 +5,8 @@ pub mod transport;
 pub mod uri;
 
 pub use client::{
-    normalize_diagnostic_key, CompletionItem, Diagnostic, DiagnosticSeverity, LspEvent, LspManager,
-    LspServerConfig, LspStatus,
+    apply_lsp_text_edits, normalize_diagnostic_key, CompletionItem, Diagnostic, DiagnosticSeverity,
+    LspEvent, LspLocation, LspManager, LspServerConfig, LspStatus, LspTextEdit, LspWorkspaceEdit,
 };
 pub use error::LspError;
 pub use position::{

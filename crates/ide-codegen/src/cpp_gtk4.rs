@@ -301,6 +301,19 @@ fn emit_widget_init_gtk(
         WidgetKind::Label | WidgetKind::StatusBar => {
             let _ = writeln!(out, "        {field} = gtk_label_new(\"{text_esc}\");");
         }
+        WidgetKind::MenuBar | WidgetKind::ToolBar => {
+            let _ = writeln!(
+                out,
+                "        {field} = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);"
+            );
+            for item in &widget.items {
+                let esc = escape_string_literal(item);
+                let _ = writeln!(
+                    out,
+                    "        gtk_box_append(GTK_BOX({field}), gtk_button_new_with_label(\"{esc}\"));"
+                );
+            }
+        }
         WidgetKind::TextBox => {
             let _ = writeln!(out, "        {field} = gtk_entry_new();");
             if !widget.text.is_empty() {

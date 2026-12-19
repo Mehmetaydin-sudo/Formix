@@ -67,6 +67,8 @@ fn avalonia_control_type(kind: WidgetKind) -> &'static str {
         WidgetKind::ListBox => "ListBox",
         WidgetKind::TreeView => "TreeView",
         WidgetKind::StatusBar => "TextBlock",
+        WidgetKind::MenuBar => "Menu",
+        WidgetKind::ToolBar => "StackPanel",
     }
 }
 
@@ -297,6 +299,11 @@ fn emit_widget_init_cs(
                 escape_string_literal(&widget.text)
             );
             let _ = writeln!(out, "            FontSize = {:.1},", widget.style.font_size);
+        }
+        WidgetKind::MenuBar => {}
+        WidgetKind::ToolBar => {
+            let _ = writeln!(out, "            Orientation = Orientation.Horizontal,");
+            let _ = writeln!(out, "            Spacing = 6.0,");
         }
         WidgetKind::TextBox => {
             if !widget.text.is_empty() {

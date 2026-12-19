@@ -5,6 +5,20 @@ All notable changes to **Formix** are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.1.0] - 2026-12-19
+
+### Added
+- **5th Codegen Target — Web (`HTML5 / CSS3 / JS`, `web_html`):** Generates standalone responsive `<form>.html` alongside protected user logic `<form>.js` across all 28 widgets, plus `profiles/web.toml` and a one-click **Web App** project template.
+- **28 Categorized Designer Controls:** Added `MenuBar` and `ToolBar` controls with native canvas rendering and full code generation across C# Avalonia, C++ GTK4, Python PySide6, Rust egui, and Web HTML5.
+- **✨ AI Prompt-to-Form Generator (`ide-designer`):** Built-in natural-language UI builder supporting English & Turkish prompts completely offline (e.g., sidebar, search bar, tabs, inputs, status bar) plus Markdown-fenced JSON validation (`parse_ai_form_json`) for optional LLM workflows.
+- **Built-in Form Templates, Multi-Form Switcher & Preview Presets:** Instant starter templates (*Login Dialog*, *Settings Window*, *App Dashboard*, *Master-Detail CRUD*, *Blank Form*), workspace `.uidesign.json` quick-switcher dropdown, Viewport size presets (*Desktop / Standard / Dialog / Compact*), and live Canvas Dark/Light surface preview toggle.
+- **LSP Deepening (`ide-lsp`, `ide-ui`):** Added **Go to Definition (`F12`)**, **Rename Symbol (`F2`)** with cross-file `WorkspaceEdit` application, and **Format Document (`Shift+Alt+F`)**.
+- **Code Editor Ergonomics (`ide-editor`, `ide-ui`):** Multi-line Indent/Outdent (`Tab` / `Shift+Tab`), Move Line Up/Down (`Alt+↑` / `Alt+↓`), Duplicate Line (`Shift+Alt+↓`), smart auto-closing brackets/quotes (`()`, `{}`, `[]`, `""`, `''`), and brace/indent fold-region gutter indicators (`▾`).
+- **macOS (Apple Silicon `arm64`) Release & Installer:** Added `build-macos` job to `.github/workflows/release.yml`, `scripts/install-macos.sh`, macOS self-updater asset + `shasum -a 256` support, and a GitHub Social Preview banner (`docs/assets/social-preview.png`).
+
+### Fixed
+- Fixed Linux-only Clippy lints (`unused_mut` and `collapsible_if`) in `crates/ide-ui/src/updater.rs` so Linux CI passes cleanly with `-D warnings`.
+
 ## [1.0.0] - 2026-12-19
 
 ### Added

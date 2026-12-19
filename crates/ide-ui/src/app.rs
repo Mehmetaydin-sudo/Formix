@@ -30,12 +30,14 @@ use ide_core::{
 use ide_dap::{
     DapClient, DapCommand, DapEvent, DapLaunchConfig, DapStatus, StackFrameInfo, VariableInfo,
 };
-use ide_designer::DesignerDocument;
+use ide_designer::{
+    build_form_template, generate_form_from_prompt, DesignerDocument, FormTemplateKind,
+};
 use ide_editor::{BreakpointStore, TabId, TabManager, TextEditDelta};
 use ide_fs::{FsNode, IndexedFile, WorkspaceWatcher};
 use ide_lsp::{
-    char_index_to_utf8_offset, normalize_diagnostic_key, utf8_to_lsp_position, Diagnostic,
-    LspEvent, LspManager, LspPosition, LspStatus,
+    apply_lsp_text_edits, char_index_to_utf8_offset, normalize_diagnostic_key,
+    utf8_to_lsp_position, Diagnostic, LspEvent, LspManager, LspPosition, LspStatus,
 };
 use ide_runner::{
     detect_project_steps, BuildTaskSpec, CommandContext, ProcessRunner, RunnerEvent,
@@ -97,6 +99,13 @@ pub struct FormixApp {
     explorer_state: ExplorerPanelState,
     terminal_state: TerminalPanelState,
     editor_find: EditorFindState,
+    rename_modal_open: bool,
+    rename_modal_input: String,
+    rename_modal_focus: bool,
+    ai_form_modal_open: bool,
+    ai_form_prompt: String,
+    ai_form_name: String,
+    ai_form_focus: bool,
     new_file_modal_open: bool,
     new_file_modal_input: String,
     new_file_modal_focus: bool,
@@ -293,6 +302,13 @@ impl FormixApp {
             explorer_state,
             terminal_state: TerminalPanelState::default(),
             editor_find: EditorFindState::default(),
+            rename_modal_open: false,
+            rename_modal_input: String::new(),
+            rename_modal_focus: false,
+            ai_form_modal_open: false,
+            ai_form_prompt: String::new(),
+            ai_form_name: "GeneratedForm".to_string(),
+            ai_form_focus: false,
             new_file_modal_open: false,
             new_file_modal_input: String::new(),
             new_file_modal_focus: false,
@@ -594,6 +610,83 @@ impl FormixApp {
                         });
                     if active_matches {
                         self.completion_popup.show(request_id, items);
+                    }
+                }
+                LspEvent::Definition { locations } => {
+                    if let Some(loc) = locations.first() {
+                        let path = loc.file.clone();
+                        let pos = loc.range.start;
+                        if let Some(existing_id) = self.tabs.find_by_path(&path) {
+                            self.activate_tab_in_focused(existing_id);
+                            if !self.split_panes.secondary_open
+                                || self.split_panes.focused == PaneId::Primary
+                            {
+                                self.center_mode = CenterMode::Code;
+                            }
+                            self.pending_jump_cursor = Some(pos);
+                        } else {
+                            self.pending_jump_file = Some((path.clone(), pos));
+                            self.worker.dispatch(WorkerCommand::OpenFile { path });
+                        }
+                    } else {
+                        self.toasts.info(self.lang().t(
+                            "No definition found at cursor.",
+                            "İmleç konumunda tanım bulunamadı.",
+                        ));
+                    }
+                }
+                LspEvent::RenameEdits { edit } => {
+                    if edit.changes.is_empty() {
+                        self.toasts.info(self.lang().t(
+                            "LSP returned no rename edits.",
+                            "LSP yeniden adlandırma düzenlemesi döndürmedi.",
+                        ));
+                    } else {
+                        let mut touched_files = 0usize;
+                        for (file_path, edits) in edit.changes {
+                            if edits.is_empty() {
+                                continue;
+                            }
+                            if let Some(tab_id) = self.tabs.find_by_path(&file_path) {
+                                if let Some(tab) = self.tabs.tab_mut(tab_id) {
+                                    tab.edit_cache = apply_lsp_text_edits(&tab.edit_cache, &edits);
+                                    let delta = tab.commit_cache_to_buffer();
+                                    self.on_tab_modified(tab_id, delta);
+                                    touched_files += 1;
+                                }
+                            } else if let Ok(raw) = std::fs::read_to_string(&file_path) {
+                                let updated = apply_lsp_text_edits(&raw, &edits);
+                                if std::fs::write(&file_path, updated).is_ok() {
+                                    touched_files += 1;
+                                }
+                            }
+                        }
+                        self.toasts.success(match self.lang() {
+                            UiLanguage::English => {
+                                format!("Renamed symbol across {touched_files} file(s).")
+                            }
+                            UiLanguage::Turkish => {
+                                format!("Sembol {touched_files} dosyada yeniden adlandırıldı.")
+                            }
+                        });
+                    }
+                }
+                LspEvent::FormatEdits { file, edits } => {
+                    if edits.is_empty() {
+                        self.toasts.info(self.lang().t(
+                            "Document is already formatted.",
+                            "Belge zaten biçimlendirilmiş.",
+                        ));
+                    } else if let Some(tab_id) = self.tabs.find_by_path(&file) {
+                        if let Some(tab) = self.tabs.tab_mut(tab_id) {
+                            tab.edit_cache = apply_lsp_text_edits(&tab.edit_cache, &edits);
+                            let delta = tab.commit_cache_to_buffer();
+                            self.on_tab_modified(tab_id, delta);
+                            self.toasts.success(self.lang().t(
+                                "Formatted document via LSP.",
+                                "Belge LSP ile biçimlendirildi.",
+                            ));
+                        }
                     }
                 }
             }
@@ -1051,12 +1144,20 @@ impl FormixApp {
     }
 
     fn render_designer_in_ui(&mut self, ui: &mut egui::Ui, palette: &ThemePalette) {
+        let workspace_forms: Vec<PathBuf> = self
+            .indexed_files
+            .iter()
+            .filter(|f| is_uidesign_file(&f.path))
+            .map(|f| f.path.clone())
+            .collect();
+
         let designer_action = if let Some(doc) = &mut self.designer_doc {
             render_designer_panel(
                 ui,
                 doc,
                 &mut self.designer_canvas,
                 &self.profiles,
+                &workspace_forms,
                 self.settings.theme,
                 self.settings.language,
                 palette,
@@ -1074,6 +1175,16 @@ impl FormixApp {
         }
         if designer_action.new_form {
             self.open_new_form_modal();
+        }
+        if let Some(tpl) = designer_action.apply_template {
+            self.apply_designer_template(tpl);
+        }
+        if let Some(path) = designer_action.open_form_path {
+            self.worker.dispatch(WorkerCommand::OpenFile { path });
+        }
+        if designer_action.open_ai_prompt {
+            self.ai_form_modal_open = true;
+            self.ai_form_focus = true;
         }
         if designer_action.generate_code {
             self.trigger_codegen(false);
@@ -1151,6 +1262,7 @@ impl FormixApp {
             self.settings.show_line_numbers,
             self.settings.word_wrap,
             self.settings.editor_font_size,
+            self.settings.tab_width,
             self.settings.language,
             palette,
         );
@@ -1835,9 +1947,13 @@ impl FormixApp {
             step_over_key,
             step_in_key,
             step_out_key,
+            goto_def_key,
+            rename_key,
+            format_doc_key,
         ) = ctx.input(|i| {
             let cmd = i.modifiers.command;
             let shift = i.modifiers.shift;
+            let alt = i.modifiers.alt;
             (
                 cmd && shift && i.key_pressed(egui::Key::P),
                 cmd && !shift && i.key_pressed(egui::Key::P),
@@ -1859,6 +1975,9 @@ impl FormixApp {
                 i.key_pressed(egui::Key::F10),
                 !shift && i.key_pressed(egui::Key::F11),
                 shift && i.key_pressed(egui::Key::F11),
+                !cmd && !shift && i.key_pressed(egui::Key::F12),
+                !cmd && !shift && i.key_pressed(egui::Key::F2),
+                shift && alt && i.key_pressed(egui::Key::F),
             )
         });
 
@@ -1981,6 +2100,271 @@ impl FormixApp {
             if step_out_key {
                 self.dap_client.send(DapCommand::StepOut);
             }
+        }
+        if goto_def_key && self.center_mode == CenterMode::Code {
+            self.request_lsp_definition();
+        }
+        if rename_key && self.center_mode == CenterMode::Code {
+            self.open_rename_symbol_modal();
+        }
+        if format_doc_key && self.center_mode == CenterMode::Code {
+            self.request_lsp_format_document();
+        }
+    }
+
+    fn active_lsp_cursor_context(
+        &self,
+    ) -> Option<(ide_core::LanguageProfile, PathBuf, LspPosition)> {
+        let tab = self.tabs.active_tab()?;
+        let path = tab.path.clone()?;
+        let profile = self.profiles.find_for_path(&path)?.clone();
+        let byte_off =
+            char_index_to_utf8_offset(&tab.edit_cache, self.completion_popup.cursor_char_idx);
+        let pos = utf8_to_lsp_position(&tab.edit_cache, byte_off);
+        Some((profile, path, pos))
+    }
+
+    fn request_lsp_definition(&mut self) {
+        let Some((profile, path, pos)) = self.active_lsp_cursor_context() else {
+            return;
+        };
+        if !self.lsp_manager.request_definition(&profile, path, pos) {
+            self.toasts.warning(self.lang().t(
+                "LSP server is not available for this file.",
+                "Bu dosya için LSP sunucusu etkin değil.",
+            ));
+        }
+    }
+
+    fn open_rename_symbol_modal(&mut self) {
+        if self.active_lsp_cursor_context().is_none() {
+            return;
+        }
+        self.rename_modal_open = true;
+        self.rename_modal_input.clear();
+        self.rename_modal_focus = true;
+    }
+
+    fn request_lsp_format_document(&mut self) {
+        let Some((profile, path, _)) = self.active_lsp_cursor_context() else {
+            return;
+        };
+        let tab_size = self.settings.tab_width.max(1) as u32;
+        if !self
+            .lsp_manager
+            .request_formatting(&profile, path, tab_size)
+        {
+            self.toasts.warning(self.lang().t(
+                "LSP formatting is not available for this file.",
+                "Bu dosya için LSP biçimlendirme etkin değil.",
+            ));
+        }
+    }
+
+    fn render_rename_symbol_modal(&mut self, ctx: &egui::Context) {
+        if !self.rename_modal_open {
+            return;
+        }
+        let lang = self.lang();
+        let mut submit = false;
+        let mut close = false;
+        egui::Window::new(lang.t("Rename Symbol (F2)", "Sembolü Yeniden Adlandır (F2)"))
+            .collapsible(false)
+            .resizable(false)
+            .anchor(egui::Align2::CENTER_CENTER, egui::vec2(0.0, 0.0))
+            .show(ctx, |ui| {
+                ui.label(lang.t("New symbol name:", "Yeni sembol adı:"));
+                let resp = ui.add(
+                    egui::TextEdit::singleline(&mut self.rename_modal_input).desired_width(260.0),
+                );
+                if self.rename_modal_focus {
+                    resp.request_focus();
+                    self.rename_modal_focus = false;
+                }
+                if resp.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
+                    submit = true;
+                }
+                if ui.input(|i| i.key_pressed(egui::Key::Escape)) {
+                    close = true;
+                }
+                ui.add_space(6.0);
+                ui.horizontal(|ui| {
+                    if ui.button(lang.t("Rename", "Adlandır")).clicked() {
+                        submit = true;
+                    }
+                    if ui.button(lang.t("Cancel", "İptal")).clicked() {
+                        close = true;
+                    }
+                });
+            });
+
+        if submit {
+            let new_name = self.rename_modal_input.trim().to_string();
+            if !new_name.is_empty() {
+                if let Some((profile, path, pos)) = self.active_lsp_cursor_context() {
+                    let _ = self
+                        .lsp_manager
+                        .request_rename(&profile, path, pos, new_name);
+                }
+            }
+            self.rename_modal_open = false;
+        } else if close {
+            self.rename_modal_open = false;
+        }
+    }
+
+    fn apply_designer_template(&mut self, tpl: FormTemplateKind) {
+        let form_name = self
+            .designer_doc
+            .as_ref()
+            .map(|d| d.design.name.clone())
+            .unwrap_or_else(|| tpl.default_form_name().to_string());
+        let design = build_form_template(tpl, &form_name);
+
+        if let Some(doc) = &mut self.designer_doc {
+            doc.push_undo_snapshot();
+            doc.design = design;
+            doc.select(Some(doc.design.root.id.clone()));
+            doc.mark_dirty();
+        } else {
+            let mut doc = DesignerDocument::new_empty(&form_name);
+            doc.design = design;
+            doc.file_path = Some(
+                self.workspace_root
+                    .join(format!("{}.uidesign.json", tpl.default_form_name())),
+            );
+            doc.mark_dirty();
+            self.designer_doc = Some(doc);
+        }
+        self.center_mode = CenterMode::Designer;
+        self.toasts.success(match self.lang() {
+            UiLanguage::English => format!("Loaded template: {}", tpl.display_name()),
+            UiLanguage::Turkish => format!("Şablon yüklendi: {}", tpl.display_name()),
+        });
+    }
+
+    fn render_ai_form_modal(&mut self, ctx: &egui::Context) {
+        if !self.ai_form_modal_open {
+            return;
+        }
+        let lang = self.lang();
+        let mut generate = false;
+        let mut close = false;
+
+        egui::Window::new(lang.t("✨ AI Form Generator (Prompt → .uidesign.json)", "✨ AI Form Oluşturucu (Komut → .uidesign.json)"))
+            .collapsible(false)
+            .resizable(true)
+            .default_width(520.0)
+            .anchor(egui::Align2::CENTER_CENTER, egui::vec2(0.0, 0.0))
+            .show(ctx, |ui| {
+                ui.label(lang.t(
+                    "Describe the window layout in English or Turkish (works instantly offline):",
+                    "Pencere düzenini Türkçe veya İngilizce açıklayın (çevrimdışı anında çalışır):",
+                ));
+                ui.add_space(4.0);
+
+                ui.horizontal(|ui| {
+                    ui.label(lang.t("Form Name:", "Form Adı:"));
+                    ui.add(
+                        egui::TextEdit::singleline(&mut self.ai_form_name)
+                            .desired_width(180.0),
+                    );
+                });
+                ui.add_space(4.0);
+
+                let resp = ui.add(
+                    egui::TextEdit::multiline(&mut self.ai_form_prompt)
+                        .desired_rows(4)
+                        .desired_width(f32::INFINITY)
+                        .hint_text(lang.t(
+                            "e.g. Settings window with left sidebar, top search bar, dark theme toggle, and bottom status bar",
+                            "örn. Sol menülü, üstte arama çubuklu, altta durum çubuklu bir ayarlar penceresi oluştur",
+                        )),
+                );
+                if self.ai_form_focus {
+                    resp.request_focus();
+                    self.ai_form_focus = false;
+                }
+
+                ui.add_space(4.0);
+                ui.horizontal_wrapped(|ui| {
+                    ui.label(egui::RichText::new(lang.t("Examples:", "Örnekler:")).small());
+                    for (label, sample) in [
+                        (
+                            lang.t("Settings + Sidebar", "Ayarlar + Sol Menü"),
+                            lang.t(
+                                "Settings window with left sidebar, top search bar, tabs, and bottom status bar",
+                                "Sol menülü, üstte arama çubuklu, sekmeli ve altta durum çubuklu bir ayarlar penceresi oluştur",
+                            ),
+                        ),
+                        (
+                            lang.t("Login", "Giriş"),
+                            lang.t(
+                                "Login form with username, password, remember me checkbox, and sign in button",
+                                "Kullanıcı adı, şifre, beni hatırla kutusu ve giriş butonu olan giriş ekranı",
+                            ),
+                        ),
+                        (
+                            lang.t("Dashboard", "Panel"),
+                            lang.t(
+                                "Dashboard with menu bar, toolbar, sidebar, progress bar, slider, and status bar",
+                                "Menü çubuğu, araç çubuğu, sol menü, ilerleme çubuğu, kaydırıcı ve durum çubuklu panel",
+                            ),
+                        ),
+                    ] {
+                        if ui.small_button(label).clicked() {
+                            self.ai_form_prompt = sample.to_string();
+                        }
+                    }
+                });
+
+                if ui.input(|i| i.key_pressed(egui::Key::Escape)) {
+                    close = true;
+                }
+                ui.add_space(8.0);
+                ui.horizontal(|ui| {
+                    let can_run = !self.ai_form_prompt.trim().is_empty();
+                    if ui
+                        .add_enabled(
+                            can_run,
+                            egui::Button::new(lang.t("✨ Generate Form", "✨ Form Oluştur")),
+                        )
+                        .clicked()
+                    {
+                        generate = true;
+                    }
+                    if ui.button(lang.t("Cancel", "İptal")).clicked() {
+                        close = true;
+                    }
+                });
+            });
+
+        if generate {
+            let clean_name = sanitize_project_name(&self.ai_form_name);
+            let design = generate_form_from_prompt(&self.ai_form_prompt, &clean_name);
+            if let Some(doc) = &mut self.designer_doc {
+                doc.push_undo_snapshot();
+                doc.design = design;
+                doc.select(Some(doc.design.root.id.clone()));
+                doc.mark_dirty();
+            } else {
+                let mut doc = DesignerDocument::new_empty(&clean_name);
+                doc.design = design;
+                doc.file_path = Some(
+                    self.workspace_root
+                        .join(format!("{clean_name}.uidesign.json")),
+                );
+                doc.mark_dirty();
+                self.designer_doc = Some(doc);
+            }
+            self.center_mode = CenterMode::Designer;
+            self.toasts.success(lang.t(
+                "Generated visual form from prompt! Save or press Generate Code to export.",
+                "Komuttan görsel form oluşturuldu! Kodu üretmek için kaydedin veya Kod Üret'e basın.",
+            ));
+            self.ai_form_modal_open = false;
+        } else if close {
+            self.ai_form_modal_open = false;
         }
     }
 
@@ -3011,6 +3395,8 @@ impl eframe::App for FormixApp {
         self.render_dirty_close_modal(ctx);
         self.render_new_file_modal(ctx);
         self.render_new_project_modal(ctx);
+        self.render_rename_symbol_modal(ctx);
+        self.render_ai_form_modal(ctx);
 
         let settings_action =
             render_settings_modal(ctx, &mut self.settings_modal, &mut self.settings, &palette);
@@ -3145,6 +3531,13 @@ fn template_display_and_desc(
             lang.t(
                 "Pure Rust + eframe/egui native desktop app with visual form designer",
                 "Saf Rust + eframe/egui görsel form tasarımcılı yerel masaüstü uygulaması",
+            ),
+        ),
+        ProjectTemplateKind::WebHtml => (
+            lang.t("Web App (HTML5 / CSS / JS)", "Web Uygulaması (HTML5 / CSS / JS)"),
+            lang.t(
+                "Zero-dependency responsive HTML5/CSS3/JS web app from .uidesign.json",
+                ".uidesign.json üzerinden bağımlılıksız modern HTML5/CSS3/JS web uygulaması",
             ),
         ),
     }

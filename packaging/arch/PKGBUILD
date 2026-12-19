@@ -1,7 +1,7 @@
 # Maintainer: MehmetAydın <161177418+Mehmetaydin-sudo@users.noreply.github.com>
 pkgname=formix
-pkgver=1.0.0
-_tag=v1.0.0
+pkgver=1.1.0
+_tag=v1.1.0
 pkgrel=1
 pkgdesc="Universal, modular Rust IDE with a drag-and-drop visual form designer, LSP/DAP, built-in Git, and JSON UI IR"
 arch=('x86_64')

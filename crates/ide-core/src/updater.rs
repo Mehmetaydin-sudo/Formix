@@ -20,7 +20,11 @@ pub const fn platform_asset_name() -> &'static str {
     {
         "formix-windows-x86_64.zip"
     }
-    #[cfg(not(target_os = "windows"))]
+    #[cfg(target_os = "macos")]
+    {
+        "formix-macos-arm64.tar.gz"
+    }
+    #[cfg(not(any(target_os = "windows", target_os = "macos")))]
     {
         "formix-linux-x86_64.tar.gz"
     }

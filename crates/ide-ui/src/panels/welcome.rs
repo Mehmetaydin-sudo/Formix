@@ -81,8 +81,8 @@ pub fn render_welcome_view(
                                 card_w,
                                 lang.t("+ New Project", "+ Yeni Proje"),
                                 lang.t(
-                                    "C# Avalonia, C++ GTK4, Python PySide6, or Rust egui",
-                                    "C# Avalonia, C++ GTK4, Python PySide6 veya Rust egui",
+                                    "C# Avalonia, C++ GTK4, Python PySide6, Rust egui, or Web HTML5",
+                                    "C# Avalonia, C++ GTK4, Python PySide6, Rust egui veya Web HTML5",
                                 ),
                                 card_bg,
                                 accent,

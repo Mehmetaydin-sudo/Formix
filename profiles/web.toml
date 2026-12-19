@@ -1,0 +1,9 @@
+name = "Web (HTML/CSS/JS)"
+extensions = [".html", ".htm", ".css", ".js"]
+treesitter_grammar = ""
+lsp_command = ""
+lsp_args = []
+build_command = ""
+run_command = ""
+supports_designer = true
+codegen_target = "web_html"

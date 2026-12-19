@@ -4,10 +4,11 @@ use egui::{
 };
 use ide_core::{ProfileRegistry, ThemeMode, ThemePalette, UiLanguage};
 use ide_designer::{
-    compute_layout_rects, resolve_grid_tracks, AlignOp, CanvasRect, DesignerDocument, Orientation,
-    ResizeHandle, SnapGuide, WidgetKind, WidgetNode,
+    compute_layout_rects, resolve_grid_tracks, AlignOp, CanvasRect, DesignerDocument,
+    FormTemplateKind, Orientation, ResizeHandle, SnapGuide, WidgetKind, WidgetNode,
 };
 use std::collections::HashMap;
+use std::path::PathBuf;
 
 const TITLE_BAR_HEIGHT: f32 = 28.0;
 const CANVAS_PADDING: f32 = 36.0;
@@ -42,6 +43,7 @@ pub struct DesignerCanvasState {
     pub show_json_preview: bool,
     pub selected_codegen_target: String,
     pub auto_generate_on_save: bool,
+    pub preview_theme_override: Option<ThemeMode>,
 }
 
 impl Default for DesignerCanvasState {
@@ -54,6 +56,7 @@ impl Default for DesignerCanvasState {
             show_json_preview: false,
             selected_codegen_target: "csharp_avalonia".to_string(),
             auto_generate_on_save: true,
+            preview_theme_override: None,
         }
     }
 }
@@ -63,6 +66,9 @@ pub struct DesignerAction {
     pub switch_to_code: bool,
     pub save_design: bool,
     pub new_form: bool,
+    pub apply_template: Option<FormTemplateKind>,
+    pub open_form_path: Option<PathBuf>,
+    pub open_ai_prompt: bool,
     pub generate_code: bool,
     pub generate_and_open_stub: bool,
     pub notification_error: Option<String>,
@@ -120,6 +126,20 @@ pub fn render_empty_designer_panel(
                     action.new_form = true;
                 }
                 if ui
+                    .button(lang.t("✨ AI Form Generator", "✨ AI Form Oluşturucu"))
+                    .clicked()
+                {
+                    action.open_ai_prompt = true;
+                }
+                ui.menu_button(lang.t("Templates ▾", "Şablonlar ▾"), |ui| {
+                    for tpl in FormTemplateKind::ALL {
+                        if ui.button(tpl.display_name()).clicked() {
+                            action.apply_template = Some(tpl);
+                            ui.close_menu();
+                        }
+                    }
+                });
+                if ui
                     .button(lang.t("Back to Code", "Koda Dön"))
                     .clicked()
                 {
@@ -138,11 +158,13 @@ pub fn render_designer_panel(
     doc: &mut DesignerDocument,
     state: &mut DesignerCanvasState,
     profiles: &ProfileRegistry,
+    workspace_forms: &[PathBuf],
     theme_mode: ThemeMode,
     lang: UiLanguage,
     palette: &ThemePalette,
 ) -> DesignerAction {
     let mut action = DesignerAction::default();
+    let effective_canvas_theme = state.preview_theme_override.unwrap_or(theme_mode);
     let muted = color32(palette.text_muted);
     let accent = color32(palette.accent);
     let dirty_color = color32(palette.dirty_indicator);
@@ -157,7 +179,29 @@ pub fn render_designer_panel(
         let title_col = if doc.is_dirty() { dirty_color } else { accent };
         ui.label(RichText::new(title_str).strong().color(title_col));
 
-        if let Some(path) = &doc.file_path {
+        if workspace_forms.len() > 1 {
+            let current_name = doc
+                .file_path
+                .as_ref()
+                .and_then(|p| p.file_name())
+                .and_then(|n| n.to_str())
+                .unwrap_or("Forms");
+            egui::ComboBox::from_id_salt("designer_form_switcher")
+                .width(150.0)
+                .selected_text(current_name)
+                .show_ui(ui, |ui| {
+                    for form_path in workspace_forms {
+                        let label = form_path
+                            .file_name()
+                            .and_then(|n| n.to_str())
+                            .unwrap_or("form.uidesign.json");
+                        let is_current = doc.file_path.as_ref() == Some(form_path);
+                        if ui.selectable_label(is_current, label).clicked() && !is_current {
+                            action.open_form_path = Some(form_path.clone());
+                        }
+                    }
+                });
+        } else if let Some(path) = &doc.file_path {
             if let Some(name) = path.file_name().and_then(|n| n.to_str()) {
                 ui.label(RichText::new(format!("({name})")).small().color(muted));
             }
@@ -180,6 +224,24 @@ pub fn render_designer_panel(
             .clicked()
         {
             action.new_form = true;
+        }
+        ui.menu_button(lang.t("Templates ▾", "Şablonlar ▾"), |ui| {
+            for tpl in FormTemplateKind::ALL {
+                if ui.button(tpl.display_name()).clicked() {
+                    action.apply_template = Some(tpl);
+                    ui.close_menu();
+                }
+            }
+        });
+        if ui
+            .small_button(lang.t("✨ AI Form", "✨ AI Form"))
+            .on_hover_text(lang.t(
+                "Generate a visual form layout from a natural-language prompt",
+                "Doğal dil komutuyla görsel form düzeni oluştur",
+            ))
+            .clicked()
+        {
+            action.open_ai_prompt = true;
         }
         if ui
             .small_button(lang.t("Save", "Kaydet"))
@@ -404,6 +466,45 @@ pub fn render_designer_panel(
             "Automatically generate code when saving the form",
             "Formu kaydederken kodu otomatik üret",
         ));
+
+        ui.separator();
+
+        ui.menu_button(lang.t("Viewport ▾", "Boyut ▾"), |ui| {
+            for (label, w, h) in [
+                ("Desktop (800×520)", 800.0, 520.0),
+                ("Standard (640×420)", 640.0, 420.0),
+                ("Dialog (480×360)", 480.0, 360.0),
+                ("Compact (380×600)", 380.0, 600.0),
+            ] {
+                if ui.button(label).clicked() {
+                    doc.push_undo_snapshot();
+                    doc.design.root.width = w;
+                    doc.design.root.height = h;
+                    doc.mark_dirty();
+                    ui.close_menu();
+                }
+            }
+        });
+
+        let preview_label = match state.preview_theme_override {
+            Some(ThemeMode::Light) => lang.t("☀ Light", "☀ Açık"),
+            Some(ThemeMode::Dark) => lang.t("🌙 Dark", "🌙 Koyu"),
+            _ => lang.t("Theme", "Tema"),
+        };
+        if ui
+            .small_button(preview_label)
+            .on_hover_text(lang.t(
+                "Toggle canvas preview surface (IDE / Light / Dark)",
+                "Tuval önizleme temasını değiştir (IDE / Açık / Koyu)",
+            ))
+            .clicked()
+        {
+            state.preview_theme_override = match state.preview_theme_override {
+                None => Some(ThemeMode::Light),
+                Some(ThemeMode::Light) => Some(ThemeMode::Dark),
+                Some(_) => None,
+            };
+        }
     });
 
     ui.separator();
@@ -488,7 +589,7 @@ pub fn render_designer_panel(
     }
 
     // Main scrollable visual form studio canvas
-    let studio_bg = match theme_mode {
+    let studio_bg = match effective_canvas_theme {
         ThemeMode::Dark | ThemeMode::HighContrast => Color32::from_rgb(18, 20, 25),
         ThemeMode::Light => Color32::from_rgb(220, 224, 232),
     };
@@ -498,7 +599,7 @@ pub fn render_designer_panel(
             .id_salt("formix_designer_canvas_scroll")
             .auto_shrink([false, false])
             .show(ui, |ui| {
-                if render_interactive_canvas(ui, doc, state, theme_mode, palette) {
+                if render_interactive_canvas(ui, doc, state, effective_canvas_theme, palette) {
                     action.generate_and_open_stub = true;
                 }
             });
@@ -2070,6 +2171,76 @@ fn paint_widget_recursive(
                 muted,
             );
         }
+        WidgetKind::MenuBar | WidgetKind::ToolBar => {
+            let is_menu = node.kind == WidgetKind::MenuBar;
+            let bg = apply_alpha(
+                node.style
+                    .background
+                    .map(color32)
+                    .unwrap_or_else(|| match theme_mode {
+                        ThemeMode::Dark | ThemeMode::HighContrast => {
+                            if is_menu {
+                                Color32::from_rgb(30, 35, 46)
+                            } else {
+                                Color32::from_rgb(38, 44, 58)
+                            }
+                        }
+                        ThemeMode::Light => Color32::from_rgb(232, 236, 244),
+                    }),
+                alpha_scale,
+            );
+            painter.rect_filled(rect, CornerRadius::same(3), bg);
+            painter.rect_stroke(
+                rect,
+                CornerRadius::same(3),
+                Stroke::new(1.0_f32, Color32::from_rgb(76, 86, 104)),
+                StrokeKind::Inside,
+            );
+            let mut cursor_x = rect.min.x + 8.0 * zoom;
+            let items: Vec<&str> = if node.items.is_empty() {
+                if is_menu {
+                    vec!["File", "Edit", "View", "Help"]
+                } else {
+                    vec!["New", "Open", "Save", "Run"]
+                }
+            } else {
+                node.items.iter().map(String::as_str).collect()
+            };
+            let font = FontId::proportional((11.5 * zoom).clamp(8.0, 18.0));
+            for item in items {
+                let galley = painter.layout_no_wrap(item.to_string(), font.clone(), fg);
+                let pill_w = galley.size().x + if is_menu { 10.0 } else { 14.0 } * zoom;
+                if cursor_x + pill_w > rect.max.x - 4.0 {
+                    break;
+                }
+                if !is_menu {
+                    let pill = Rect::from_min_size(
+                        Pos2::new(cursor_x, rect.min.y + 4.0 * zoom),
+                        Vec2::new(pill_w, (rect.height() - 8.0 * zoom).max(12.0)),
+                    );
+                    painter.rect_filled(
+                        pill,
+                        CornerRadius::same(3),
+                        Color32::from_rgba_unmultiplied(120, 140, 170, 45),
+                    );
+                    painter.rect_stroke(
+                        pill,
+                        CornerRadius::same(3),
+                        Stroke::new(1.0_f32, Color32::from_rgb(90, 105, 130)),
+                        StrokeKind::Inside,
+                    );
+                }
+                painter.galley(
+                    Pos2::new(
+                        cursor_x + if is_menu { 4.0 } else { 7.0 } * zoom,
+                        rect.center().y - galley.size().y * 0.5,
+                    ),
+                    galley,
+                    fg,
+                );
+                cursor_x += pill_w + 6.0 * zoom;
+            }
+        }
         WidgetKind::Window => {}
     }
 
@@ -2161,6 +2332,7 @@ fn primary_event_for_kind(kind: WidgetKind) -> Option<(&'static str, &'static st
             Some(("on_value_changed", "ValueChanged"))
         }
         WidgetKind::DatePicker => Some(("on_date_changed", "DateChanged")),
+        WidgetKind::MenuBar | WidgetKind::ToolBar => Some(("on_click", "Click")),
         WidgetKind::Window
         | WidgetKind::ProgressBar
         | WidgetKind::Separator

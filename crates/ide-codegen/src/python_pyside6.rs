@@ -381,6 +381,21 @@ fn emit_widget_py(
                 let _ = writeln!(out, "        {self_var}.showMessage(\"{text}\")");
             }
         }
+        WidgetKind::MenuBar | WidgetKind::ToolBar => {
+            let _ = writeln!(out, "        {self_var} = QFrame({parent_expr})");
+            let _ = writeln!(out, "        {self_var}_layout = QHBoxLayout({self_var})");
+            let _ = writeln!(
+                out,
+                "        {self_var}_layout.setContentsMargins(4, 2, 4, 2)"
+            );
+            for item in &widget.items {
+                let esc = escape_string_literal(item);
+                let _ = writeln!(
+                    out,
+                    "        {self_var}_layout.addWidget(QPushButton(\"{esc}\", {self_var}))"
+                );
+            }
+        }
         WidgetKind::Window => return,
     }
 

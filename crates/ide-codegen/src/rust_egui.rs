@@ -714,6 +714,33 @@ fn emit_widget_rs(out: &mut String, widget: &WidgetNode, depth: usize) {
             );
             let _ = writeln!(out, "{ind2}}});");
         }
+        WidgetKind::MenuBar | WidgetKind::ToolBar => {
+            let items = if widget.items.is_empty() {
+                if widget.kind == WidgetKind::MenuBar {
+                    vec!["File".into(), "Edit".into(), "View".into(), "Help".into()]
+                } else {
+                    vec!["New".into(), "Open".into(), "Save".into(), "Run".into()]
+                }
+            } else {
+                widget.items.clone()
+            };
+            let _ = writeln!(out, "{ind2}egui::Frame::group(ui.style()).show(ui, |ui| {{");
+            let _ = writeln!(out, "{ind2}    ui.horizontal(|ui| {{");
+            for item in items {
+                let esc = escape_string_literal(&item);
+                let _ = writeln!(out, "{ind2}        if ui.button(\"{esc}\").clicked() {{");
+                if let Some(handler) = widget.events.get("on_click") {
+                    let _ = writeln!(
+                        out,
+                        "{ind2}            form.{}();",
+                        rust_method_name(handler)
+                    );
+                }
+                let _ = writeln!(out, "{ind2}        }}");
+            }
+            let _ = writeln!(out, "{ind2}    }});");
+            let _ = writeln!(out, "{ind2}}});");
+        }
     }
 
     if needs_disabled_wrapper {

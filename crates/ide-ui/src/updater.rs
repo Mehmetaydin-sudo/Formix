@@ -118,6 +118,7 @@ impl UpdateWorker {
 }
 
 fn silent_command(program: &str) -> Command {
+    #[allow(unused_mut)]
     let mut cmd = Command::new(program);
     #[cfg(target_os = "windows")]
     {
@@ -273,7 +274,35 @@ async fn verify_sha256(file: &Path, expected_hex: &str, lang: UiLanguage) -> Res
             })?
     };
 
-    #[cfg(not(target_os = "windows"))]
+    #[cfg(target_os = "macos")]
+    let actual = {
+        let output = silent_command("shasum")
+            .args(["-a", "256"])
+            .arg(file)
+            .output()
+            .await
+            .map_err(|err| {
+                format!(
+                    "{}: {err}",
+                    lang.t("Could not compute SHA-256", "SHA-256 hesaplanamadı")
+                )
+            })?;
+        if !output.status.success() {
+            return Err(lang
+                .t(
+                    "SHA-256 verification failed.",
+                    "SHA-256 doğrulaması başarısız oldu.",
+                )
+                .to_string());
+        }
+        String::from_utf8_lossy(&output.stdout)
+            .split_whitespace()
+            .next()
+            .unwrap_or_default()
+            .to_ascii_lowercase()
+    };
+
+    #[cfg(not(any(target_os = "windows", target_os = "macos")))]
     let actual = {
         let output = silent_command("sha256sum")
             .arg(file)
@@ -561,10 +590,8 @@ fn apply_extracted_update(
         if let Ok(entries) = std::fs::read_dir(&src_profiles) {
             for entry in entries.flatten() {
                 let path = entry.path();
-                if path.is_file() {
-                    if let Some(name) = path.file_name() {
-                        let _ = std::fs::copy(&path, dst_profiles.join(name));
-                    }
+                if let Some(name) = path.file_name().filter(|_| path.is_file()) {
+                    let _ = std::fs::copy(&path, dst_profiles.join(name));
                 }
             }
         }

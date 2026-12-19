@@ -5,6 +5,7 @@ pub mod python_pyside6;
 pub mod rust_egui;
 pub mod templates;
 pub mod util;
+pub mod web_html;
 pub mod writer;
 
 pub use cpp_gtk4::CppGtk4Generator;
@@ -16,6 +17,7 @@ pub use templates::{
     create_project_from_template, sanitize_project_name, CreatedProject, ProjectTemplateKind,
 };
 pub use util::AUTO_GENERATED_HEADER;
+pub use web_html::WebHtmlGenerator;
 pub use writer::{write_generated_files, WriteReport};
 
 use ide_designer::FormDesign;
@@ -61,13 +63,14 @@ impl CodegenRegistry {
     }
 
     /// Creates a registry pre-populated with all built-in targets
-    /// (`csharp_avalonia`, `cpp_gtk4`, `python_pyside6`, `rust_egui`).
+    /// (`csharp_avalonia`, `cpp_gtk4`, `python_pyside6`, `rust_egui`, `web_html`).
     pub fn with_builtin_generators() -> Self {
         let mut reg = Self::new();
         reg.register(Box::new(CSharpAvaloniaGenerator));
         reg.register(Box::new(CppGtk4Generator));
         reg.register(Box::new(PythonPySide6Generator));
         reg.register(Box::new(RustEguiGenerator));
+        reg.register(Box::new(WebHtmlGenerator));
         reg
     }
 
@@ -751,6 +754,26 @@ void g_object_unref(void*);
             .user_stub_file
             .content
             .contains("impl eframe::App for RichForm"));
+
+        // Web HTML / CSS / JS
+        let web = reg
+            .generate("web_html", &form, "RichForm")
+            .expect("web codegen");
+        assert_eq!(
+            web.designer_file.relative_path,
+            PathBuf::from("rich_form.html")
+        );
+        assert_eq!(
+            web.user_stub_file.relative_path,
+            PathBuf::from("rich_form.js")
+        );
+        assert!(web
+            .designer_file
+            .content
+            .contains("<fieldset id=\"grp_account\""));
+        assert!(web.designer_file.content.contains("type=\"password\""));
+        assert!(web.designer_file.content.contains("window.FormixHandlers"));
+        assert!(web.user_stub_file.content.contains("OnSecretChanged"));
     }
 
     #[test]

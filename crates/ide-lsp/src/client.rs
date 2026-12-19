@@ -80,6 +80,23 @@ pub struct CompletionItem {
     pub kind: Option<u32>,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LspLocation {
+    pub file: PathBuf,
+    pub range: LspRange,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LspTextEdit {
+    pub range: LspRange,
+    pub new_text: String,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct LspWorkspaceEdit {
+    pub changes: HashMap<PathBuf, Vec<LspTextEdit>>,
+}
+
 /// Asynchronous events pushed from LSP server tasks back to the UI thread.
 #[derive(Debug, Clone)]
 pub enum LspEvent {
@@ -95,6 +112,16 @@ pub enum LspEvent {
         request_id: u64,
         file: PathBuf,
         items: Vec<CompletionItem>,
+    },
+    Definition {
+        locations: Vec<LspLocation>,
+    },
+    RenameEdits {
+        edit: LspWorkspaceEdit,
+    },
+    FormatEdits {
+        file: PathBuf,
+        edits: Vec<LspTextEdit>,
     },
 }
 
@@ -122,7 +149,27 @@ enum ServerCommand {
         path: PathBuf,
         position: LspPosition,
     },
+    Definition {
+        path: PathBuf,
+        position: LspPosition,
+    },
+    Rename {
+        path: PathBuf,
+        position: LspPosition,
+        new_name: String,
+    },
+    Formatting {
+        path: PathBuf,
+        tab_size: u32,
+    },
     Shutdown,
+}
+
+enum PendingRequest {
+    Completion { request_id: u64, file: PathBuf },
+    Definition,
+    Rename,
+    Formatting { file: PathBuf },
 }
 
 /// Manages one background LSP server task per active language profile.
@@ -260,6 +307,50 @@ impl LspManager {
         } else {
             None
         }
+    }
+
+    pub fn request_definition(
+        &mut self,
+        profile: &LanguageProfile,
+        path: PathBuf,
+        position: LspPosition,
+    ) -> bool {
+        let Some(tx) = self.ensure_server(profile) else {
+            return false;
+        };
+        tx.send(ServerCommand::Definition { path, position })
+            .is_ok()
+    }
+
+    pub fn request_rename(
+        &mut self,
+        profile: &LanguageProfile,
+        path: PathBuf,
+        position: LspPosition,
+        new_name: String,
+    ) -> bool {
+        let Some(tx) = self.ensure_server(profile) else {
+            return false;
+        };
+        tx.send(ServerCommand::Rename {
+            path,
+            position,
+            new_name,
+        })
+        .is_ok()
+    }
+
+    pub fn request_formatting(
+        &mut self,
+        profile: &LanguageProfile,
+        path: PathBuf,
+        tab_size: u32,
+    ) -> bool {
+        let Some(tx) = self.ensure_server(profile) else {
+            return false;
+        };
+        tx.send(ServerCommand::Formatting { path, tab_size })
+            .is_ok()
     }
 
     /// Sends graceful `shutdown` + `exit` to all running servers.
@@ -426,7 +517,7 @@ async fn run_lsp_server_task(
     let mut next_rpc_id: i64 = 2;
     let mut initialized = false;
     let mut queued_commands: Vec<ServerCommand> = Vec::new();
-    let mut pending_completions: HashMap<i64, (u64, PathBuf)> = HashMap::new();
+    let mut pending_requests: HashMap<i64, PendingRequest> = HashMap::new();
 
     loop {
         tokio::select! {
@@ -471,19 +562,35 @@ async fn run_lsp_server_task(
                                 queued,
                                 &mut stdin,
                                 &mut next_rpc_id,
-                                &mut pending_completions,
+                                &mut pending_requests,
                             ).await {
                                 let _ = graceful_shutdown(&mut stdin, &mut next_rpc_id).await;
                                 return;
                             }
                         }
-                    } else if let Some((req_id, file)) = pending_completions.remove(&id_val) {
-                        let items = parse_completion_response(&msg);
-                        let _ = event_tx.send(LspEvent::Completions {
-                            request_id: req_id,
-                            file,
-                            items,
-                        });
+                    } else if let Some(pending) = pending_requests.remove(&id_val) {
+                        match pending {
+                            PendingRequest::Completion { request_id, file } => {
+                                let items = parse_completion_response(&msg);
+                                let _ = event_tx.send(LspEvent::Completions {
+                                    request_id,
+                                    file,
+                                    items,
+                                });
+                            }
+                            PendingRequest::Definition => {
+                                let locations = parse_definition_response(&msg);
+                                let _ = event_tx.send(LspEvent::Definition { locations });
+                            }
+                            PendingRequest::Rename => {
+                                let edit = parse_workspace_edit_response(&msg);
+                                let _ = event_tx.send(LspEvent::RenameEdits { edit });
+                            }
+                            PendingRequest::Formatting { file } => {
+                                let edits = parse_text_edits_response(&msg);
+                                let _ = event_tx.send(LspEvent::FormatEdits { file, edits });
+                            }
+                        }
                         (repaint_cb)();
                     }
                     continue;
@@ -517,7 +624,7 @@ async fn run_lsp_server_task(
                     cmd,
                     &mut stdin,
                     &mut next_rpc_id,
-                    &mut pending_completions,
+                    &mut pending_requests,
                 ).await {
                     let _ = graceful_shutdown(&mut stdin, &mut next_rpc_id).await;
                     break;
@@ -534,7 +641,7 @@ async fn handle_server_command(
     cmd: ServerCommand,
     stdin: &mut tokio::process::ChildStdin,
     next_rpc_id: &mut i64,
-    pending_completions: &mut HashMap<i64, (u64, PathBuf)>,
+    pending_requests: &mut HashMap<i64, PendingRequest>,
 ) -> bool {
     let payload = match cmd {
         ServerCommand::DidOpen {
@@ -591,7 +698,13 @@ async fn handle_server_command(
         } => {
             let rpc_id = *next_rpc_id;
             *next_rpc_id = next_rpc_id.saturating_add(1);
-            pending_completions.insert(rpc_id, (request_id, path.clone()));
+            pending_requests.insert(
+                rpc_id,
+                PendingRequest::Completion {
+                    request_id,
+                    file: path.clone(),
+                },
+            );
             json!({
                 "jsonrpc": "2.0",
                 "id": rpc_id,
@@ -601,6 +714,62 @@ async fn handle_server_command(
                     "position": {
                         "line": position.line,
                         "character": position.character
+                    }
+                }
+            })
+        }
+        ServerCommand::Definition { path, position } => {
+            let rpc_id = *next_rpc_id;
+            *next_rpc_id = next_rpc_id.saturating_add(1);
+            pending_requests.insert(rpc_id, PendingRequest::Definition);
+            json!({
+                "jsonrpc": "2.0",
+                "id": rpc_id,
+                "method": "textDocument/definition",
+                "params": {
+                    "textDocument": { "uri": path_to_file_uri(&path) },
+                    "position": {
+                        "line": position.line,
+                        "character": position.character
+                    }
+                }
+            })
+        }
+        ServerCommand::Rename {
+            path,
+            position,
+            new_name,
+        } => {
+            let rpc_id = *next_rpc_id;
+            *next_rpc_id = next_rpc_id.saturating_add(1);
+            pending_requests.insert(rpc_id, PendingRequest::Rename);
+            json!({
+                "jsonrpc": "2.0",
+                "id": rpc_id,
+                "method": "textDocument/rename",
+                "params": {
+                    "textDocument": { "uri": path_to_file_uri(&path) },
+                    "position": {
+                        "line": position.line,
+                        "character": position.character
+                    },
+                    "newName": new_name
+                }
+            })
+        }
+        ServerCommand::Formatting { path, tab_size } => {
+            let rpc_id = *next_rpc_id;
+            *next_rpc_id = next_rpc_id.saturating_add(1);
+            pending_requests.insert(rpc_id, PendingRequest::Formatting { file: path.clone() });
+            json!({
+                "jsonrpc": "2.0",
+                "id": rpc_id,
+                "method": "textDocument/formatting",
+                "params": {
+                    "textDocument": { "uri": path_to_file_uri(&path) },
+                    "options": {
+                        "tabSize": tab_size.max(1),
+                        "insertSpaces": true
                     }
                 }
             })
@@ -722,6 +891,121 @@ fn parse_completion_response(msg: &Value) -> Vec<CompletionItem> {
         })
         .take(50)
         .collect()
+}
+
+fn parse_single_location(item: &Value) -> Option<LspLocation> {
+    // Supports both `Location` (`uri` + `range`) and `LocationLink` (`targetUri` + `targetSelectionRange`/`targetRange`).
+    let uri = item
+        .get("uri")
+        .or_else(|| item.get("targetUri"))
+        .and_then(Value::as_str)?;
+    let range_val = item
+        .get("range")
+        .or_else(|| item.get("targetSelectionRange"))
+        .or_else(|| item.get("targetRange"))?;
+    let file = file_uri_to_path(uri)?;
+    let range = parse_range(range_val)?;
+    Some(LspLocation { file, range })
+}
+
+fn parse_definition_response(msg: &Value) -> Vec<LspLocation> {
+    let Some(result) = msg.get("result") else {
+        return Vec::new();
+    };
+    if let Some(arr) = result.as_array() {
+        arr.iter().filter_map(parse_single_location).collect()
+    } else if let Some(loc) = parse_single_location(result) {
+        vec![loc]
+    } else {
+        Vec::new()
+    }
+}
+
+fn parse_text_edit(item: &Value) -> Option<LspTextEdit> {
+    let range = parse_range(item.get("range")?)?;
+    let new_text = item.get("newText")?.as_str()?.to_string();
+    Some(LspTextEdit { range, new_text })
+}
+
+fn parse_text_edits_response(msg: &Value) -> Vec<LspTextEdit> {
+    let Some(arr) = msg.get("result").and_then(Value::as_array) else {
+        return Vec::new();
+    };
+    arr.iter().filter_map(parse_text_edit).collect()
+}
+
+fn parse_workspace_edit_response(msg: &Value) -> LspWorkspaceEdit {
+    let mut edit = LspWorkspaceEdit::default();
+    let Some(result) = msg.get("result") else {
+        return edit;
+    };
+
+    if let Some(changes) = result.get("changes").and_then(Value::as_object) {
+        for (uri, raw_edits) in changes {
+            if let (Some(file), Some(arr)) = (file_uri_to_path(uri), raw_edits.as_array()) {
+                let parsed: Vec<LspTextEdit> = arr.iter().filter_map(parse_text_edit).collect();
+                if !parsed.is_empty() {
+                    edit.changes.entry(file).or_default().extend(parsed);
+                }
+            }
+        }
+    }
+
+    if let Some(doc_changes) = result.get("documentChanges").and_then(Value::as_array) {
+        for entry in doc_changes {
+            let Some(uri) = entry
+                .get("textDocument")
+                .and_then(|td| td.get("uri"))
+                .and_then(Value::as_str)
+            else {
+                continue;
+            };
+            if let (Some(file), Some(arr)) = (
+                file_uri_to_path(uri),
+                entry.get("edits").and_then(Value::as_array),
+            ) {
+                let parsed: Vec<LspTextEdit> = arr.iter().filter_map(parse_text_edit).collect();
+                if !parsed.is_empty() {
+                    edit.changes.entry(file).or_default().extend(parsed);
+                }
+            }
+        }
+    }
+
+    edit
+}
+
+/// Applies a set of LSP `TextEdit`s to `source` in reverse offset order so earlier ranges
+/// stay valid throughout the batch.
+pub fn apply_lsp_text_edits(source: &str, edits: &[LspTextEdit]) -> String {
+    if edits.is_empty() {
+        return source.to_string();
+    }
+    let mut spans: Vec<(usize, usize, &str)> = edits
+        .iter()
+        .map(|e| {
+            let start = crate::position::lsp_to_utf8_offset(source, e.range.start);
+            let end = crate::position::lsp_to_utf8_offset(source, e.range.end);
+            let (s, en) = if start <= end {
+                (start, end)
+            } else {
+                (end, start)
+            };
+            (s, en, e.new_text.as_str())
+        })
+        .collect();
+
+    spans.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| b.1.cmp(&a.1)));
+
+    let mut out = source.to_string();
+    let mut last_start = usize::MAX;
+    for (start, end, replacement) in spans {
+        if end <= last_start && end <= out.len() && start <= end {
+            out.replace_range(start..end, replacement);
+            last_start = start;
+        }
+    }
+    out
 }
 
 /// Normalizes a filesystem path string for case-insensitive matching on Windows.
@@ -917,5 +1201,55 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
 
         assert!(saw_ready, "expected csharp-ls to reach LspStatus::Ready");
+    }
+
+    #[test]
+    fn parses_definition_workspace_edit_and_applies_text_edits() {
+        let def_msg = json!({
+            "jsonrpc": "2.0",
+            "id": 2,
+            "result": [{
+                "targetUri": "file:///C:/work/main.rs",
+                "targetSelectionRange": {
+                    "start": { "line": 4, "character": 8 },
+                    "end": { "line": 4, "character": 13 }
+                }
+            }]
+        });
+        let locs = parse_definition_response(&def_msg);
+        assert_eq!(locs.len(), 1);
+        assert_eq!(locs[0].range.start.line, 4);
+        assert_eq!(locs[0].range.start.character, 8);
+
+        let rename_msg = json!({
+            "jsonrpc": "2.0",
+            "id": 3,
+            "result": {
+                "changes": {
+                    "file:///C:/work/main.rs": [
+                        {
+                            "range": {
+                                "start": { "line": 0, "character": 3 },
+                                "end": { "line": 0, "character": 6 }
+                            },
+                            "newText": "greet"
+                        },
+                        {
+                            "range": {
+                                "start": { "line": 1, "character": 4 },
+                                "end": { "line": 1, "character": 7 }
+                            },
+                            "newText": "greet"
+                        }
+                    ]
+                }
+            }
+        });
+        let ws_edit = parse_workspace_edit_response(&rename_msg);
+        assert_eq!(ws_edit.changes.len(), 1);
+        let edits = ws_edit.changes.values().next().expect("edits");
+        let src = "fn foo() {}\n    foo();\n";
+        let updated = apply_lsp_text_edits(src, edits);
+        assert_eq!(updated, "fn greet() {}\n    greet();\n");
     }
 }

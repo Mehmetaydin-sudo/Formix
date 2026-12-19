@@ -35,6 +35,8 @@ pub enum WidgetKind {
     GroupBox,
     ScrollViewer,
     TabControl,
+    MenuBar,
+    ToolBar,
     // Buttons & Actions
     Button,
     ToggleButton,
@@ -71,6 +73,8 @@ impl WidgetKind {
             Self::GroupBox,
             Self::ScrollViewer,
             Self::TabControl,
+            Self::MenuBar,
+            Self::ToolBar,
             // Buttons & Actions
             Self::Button,
             Self::ToggleButton,
@@ -105,7 +109,9 @@ impl WidgetKind {
             | Self::Grid
             | Self::GroupBox
             | Self::ScrollViewer
-            | Self::TabControl => ToolboxCategory::Layout,
+            | Self::TabControl
+            | Self::MenuBar
+            | Self::ToolBar => ToolboxCategory::Layout,
             Self::Button | Self::ToggleButton | Self::LinkButton => ToolboxCategory::Actions,
             Self::TextBox
             | Self::TextArea
@@ -136,6 +142,8 @@ impl WidgetKind {
             Self::GroupBox => "GroupBox",
             Self::ScrollViewer => "ScrollViewer",
             Self::TabControl => "TabControl",
+            Self::MenuBar => "MenuBar",
+            Self::ToolBar => "ToolBar",
             Self::Button => "Button",
             Self::ToggleButton => "ToggleButton",
             Self::LinkButton => "LinkButton",
@@ -168,6 +176,8 @@ impl WidgetKind {
             Self::GroupBox => "Titled bordered container frame",
             Self::ScrollViewer => "Scrollable viewport container",
             Self::TabControl => "Multi-tabbed page container",
+            Self::MenuBar => "Top application menu bar",
+            Self::ToolBar => "Horizontal quick-action toolbar",
             Self::Button => "Clickable push button",
             Self::ToggleButton => "Checkable toggle push button",
             Self::LinkButton => "Clickable hyperlink action",
@@ -213,6 +223,8 @@ impl WidgetKind {
             Self::GroupBox => "grp",
             Self::ScrollViewer => "scroll",
             Self::TabControl => "tabs",
+            Self::MenuBar => "menu",
+            Self::ToolBar => "toolbar",
             Self::Button => "btn",
             Self::ToggleButton => "tbtn",
             Self::LinkButton => "lnk",
@@ -245,6 +257,8 @@ impl WidgetKind {
             Self::GroupBox => (260.0, 160.0),
             Self::ScrollViewer => (260.0, 170.0),
             Self::TabControl => (300.0, 190.0),
+            Self::MenuBar => (420.0, 28.0),
+            Self::ToolBar => (420.0, 34.0),
             Self::Button => (120.0, 34.0),
             Self::ToggleButton => (124.0, 34.0),
             Self::LinkButton => (130.0, 26.0),
@@ -290,7 +304,7 @@ impl WidgetKind {
             Self::Slider => (60.0, 20.0),
             Self::ProgressBar => (48.0, 14.0),
             Self::ListBox | Self::TreeView => (80.0, 48.0),
-            Self::StatusBar => (80.0, 20.0),
+            Self::StatusBar | Self::MenuBar | Self::ToolBar => (80.0, 20.0),
         }
     }
 
@@ -303,6 +317,8 @@ impl WidgetKind {
             Self::GroupBox => "GroupBox",
             Self::ScrollViewer => "ScrollViewer",
             Self::TabControl => "TabControl",
+            Self::MenuBar => "MenuBar",
+            Self::ToolBar => "ToolBar",
             Self::Button => "Button",
             Self::ToggleButton => "Toggle",
             Self::LinkButton => "Open Link",
@@ -334,6 +350,7 @@ impl WidgetKind {
                 &["on_click"]
             }
             Self::TabControl => &["on_selection_changed"],
+            Self::MenuBar | Self::ToolBar => &["on_click"],
             Self::Button | Self::LinkButton => &["on_click"],
             Self::ToggleButton => &["on_checked_changed", "on_click"],
             Self::Label | Self::Image => &["on_click"],
@@ -618,6 +635,18 @@ impl WidgetNode {
                 "Tab 1".to_string(),
                 "Tab 2".to_string(),
                 "Tab 3".to_string(),
+            ],
+            WidgetKind::MenuBar => vec![
+                "File".to_string(),
+                "Edit".to_string(),
+                "View".to_string(),
+                "Help".to_string(),
+            ],
+            WidgetKind::ToolBar => vec![
+                "New".to_string(),
+                "Open".to_string(),
+                "Save".to_string(),
+                "Run".to_string(),
             ],
             WidgetKind::TreeView => vec![
                 "Root Node".to_string(),

@@ -338,7 +338,7 @@ codegen_target = "csharp-avalonia"
             .expect("workspace profiles/ directory should load");
 
         assert!(registry.warnings().is_empty());
-        assert_eq!(registry.len(), 5);
+        assert_eq!(registry.len(), 6);
         let c = registry
             .find_for_path(Path::new("main.c"))
             .expect("C profile");

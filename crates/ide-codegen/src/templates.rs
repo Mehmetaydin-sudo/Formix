@@ -12,14 +12,16 @@ pub enum ProjectTemplateKind {
     CppGtk4,
     PythonPySide6,
     RustEgui,
+    WebHtml,
 }
 
 impl ProjectTemplateKind {
-    pub const ALL: [Self; 4] = [
+    pub const ALL: [Self; 5] = [
         Self::CSharpAvalonia,
         Self::CppGtk4,
         Self::PythonPySide6,
         Self::RustEgui,
+        Self::WebHtml,
     ];
 
     pub const fn display_name(self) -> &'static str {
@@ -28,6 +30,7 @@ impl ProjectTemplateKind {
             Self::CppGtk4 => "C++ GTK4 Desktop (CMake)",
             Self::PythonPySide6 => "Python PySide6 Desktop (Qt6)",
             Self::RustEgui => "Rust egui Desktop (eframe)",
+            Self::WebHtml => "Web App (HTML5 / CSS / JS)",
         }
     }
 
@@ -43,6 +46,9 @@ impl ProjectTemplateKind {
             Self::RustEgui => {
                 "Native pure-Rust eframe/egui desktop app ready for F5 Cargo Build & Run."
             }
+            Self::WebHtml => {
+                "Zero-dependency HTML5 + CSS3 + JS web app generated directly from .uidesign.json."
+            }
         }
     }
 
@@ -52,6 +58,7 @@ impl ProjectTemplateKind {
             Self::CppGtk4 => "cpp_gtk4",
             Self::PythonPySide6 => "python_pyside6",
             Self::RustEgui => "rust_egui",
+            Self::WebHtml => "web_html",
         }
     }
 }
@@ -113,6 +120,9 @@ pub fn create_project_from_template(
         }
         ProjectTemplateKind::RustEgui => {
             write_rust_egui_project_files(&project_dir, &project_name)?;
+        }
+        ProjectTemplateKind::WebHtml => {
+            write_web_html_project_files(&project_dir, &project_name)?;
         }
     }
 
@@ -344,6 +354,17 @@ fn main() -> eframe::Result<()> {
     })?;
     write_file(&project_dir.join("Cargo.toml"), &cargo_toml)?;
     write_file(&src_dir.join("main.rs"), main_rs)?;
+    Ok(())
+}
+
+fn write_web_html_project_files(
+    project_dir: &Path,
+    project_name: &str,
+) -> Result<(), CodegenError> {
+    let readme = format!(
+        "# {project_name}\n\nOpen `main_form.html` in any browser to preview your Formix Web UI.\nEdit `main_form.js` for your event handlers — Formix never overwrites it.\n"
+    );
+    write_file(&project_dir.join("README.md"), &readme)?;
     Ok(())
 }
 

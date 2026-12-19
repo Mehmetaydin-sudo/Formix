@@ -2,7 +2,10 @@ use crate::panels::split::PaneId;
 use egui::text::{CCursor, CCursorRange, LayoutJob};
 use egui::{Color32, FontId, Pos2, RichText, ScrollArea, Stroke, TextFormat, Ui};
 use ide_core::{ProfileRegistry, SyntaxPalette, ThemePalette, UiLanguage};
-use ide_editor::{HighlightSpan, TabId, TabManager, TextEditDelta, TokenKind};
+use ide_editor::{
+    auto_close_pair, detect_fold_regions, duplicate_lines, indent_or_outdent_lines,
+    move_lines_vertical, HighlightSpan, TabId, TabManager, TextEditDelta, TokenKind,
+};
 use ide_lsp::{
     char_index_to_utf8_offset, lsp_to_utf8_offset, utf8_offset_to_char_index, CompletionItem,
     Diagnostic, DiagnosticSeverity, LspPosition,
@@ -170,6 +173,7 @@ pub fn render_editor_panel(
     show_line_numbers: bool,
     word_wrap: bool,
     font_size: f32,
+    tab_width: usize,
     lang: UiLanguage,
     palette: &ThemePalette,
 ) -> EditorAction {
@@ -721,6 +725,80 @@ pub fn render_editor_panel(
             }
         }
 
+        // Ergonomic line/selection shortcuts when the code editor holds keyboard focus:
+        // Shift+Alt+Down (duplicate line), Alt+Up/Down (move line), Shift+Tab / multi-line Tab (outdent/indent).
+        if is_focused && !completion_popup.visible && ui.memory(|m| m.has_focus(editor_id)) {
+            if let Some(te_state) = egui::text_edit::TextEditState::load(ui.ctx(), editor_id) {
+                if let Some(crange) = te_state.cursor.char_range() {
+                    let sel_a = crange.primary.index;
+                    let sel_b = crange.secondary.index;
+                    let is_multiline_sel = sel_a != sel_b
+                        && tab
+                            .edit_cache
+                            .chars()
+                            .skip(sel_a.min(sel_b))
+                            .take(sel_a.abs_diff(sel_b))
+                            .any(|c| c == '\n');
+
+                    let dup_key = ui.input_mut(|i| {
+                        i.consume_key(
+                            egui::Modifiers::ALT | egui::Modifiers::SHIFT,
+                            egui::Key::ArrowDown,
+                        )
+                    });
+                    let move_up_key =
+                        ui.input_mut(|i| i.consume_key(egui::Modifiers::ALT, egui::Key::ArrowUp));
+                    let move_down_key =
+                        ui.input_mut(|i| i.consume_key(egui::Modifiers::ALT, egui::Key::ArrowDown));
+                    let outdent_key =
+                        ui.input_mut(|i| i.consume_key(egui::Modifiers::SHIFT, egui::Key::Tab));
+                    let indent_key = is_multiline_sel
+                        && ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Tab));
+
+                    if dup_key {
+                        let (updated, na, nb) = duplicate_lines(&tab.edit_cache, sel_a, sel_b);
+                        tab.edit_cache = updated;
+                        let delta = tab.commit_cache_to_buffer();
+                        action.text_edited = Some((tab.id, delta));
+                        find_select_range = Some((na, nb));
+                    } else if move_up_key {
+                        if let Some((updated, na, nb)) =
+                            move_lines_vertical(&tab.edit_cache, sel_a, sel_b, true)
+                        {
+                            tab.edit_cache = updated;
+                            let delta = tab.commit_cache_to_buffer();
+                            action.text_edited = Some((tab.id, delta));
+                            find_select_range = Some((na, nb));
+                        }
+                    } else if move_down_key {
+                        if let Some((updated, na, nb)) =
+                            move_lines_vertical(&tab.edit_cache, sel_a, sel_b, false)
+                        {
+                            tab.edit_cache = updated;
+                            let delta = tab.commit_cache_to_buffer();
+                            action.text_edited = Some((tab.id, delta));
+                            find_select_range = Some((na, nb));
+                        }
+                    } else if outdent_key || indent_key {
+                        let (updated, na, nb) = indent_or_outdent_lines(
+                            &tab.edit_cache,
+                            sel_a,
+                            sel_b,
+                            tab_width,
+                            outdent_key,
+                        );
+                        tab.edit_cache = updated;
+                        let delta = tab.commit_cache_to_buffer();
+                        action.text_edited = Some((tab.id, delta));
+                        find_select_range = Some((na, nb));
+                    }
+                }
+            }
+        }
+
+        let fold_regions = detect_fold_regions(&tab.edit_cache);
+        let prev_edit_cache = tab.edit_cache.clone();
+
         ScrollArea::both()
             .id_salt(("editor_code_scroll", pane_id, tab.id))
             .auto_shrink([false, false])
@@ -760,12 +838,21 @@ pub fn render_editor_panel(
                                 );
                             }
                             g_painter.text(
-                                Pos2::new(gutter_rect.max.x - 4.0, y + row_h * 0.5),
+                                Pos2::new(gutter_rect.max.x - 12.0, y + row_h * 0.5),
                                 egui::Align2::RIGHT_CENTER,
                                 format!("{i:>digits$}"),
                                 FontId::monospace(font_size),
                                 muted,
                             );
+                            if fold_regions.iter().any(|r| r.start_line + 1 == i) {
+                                g_painter.text(
+                                    Pos2::new(gutter_rect.max.x - 3.0, y + row_h * 0.5),
+                                    egui::Align2::RIGHT_CENTER,
+                                    "▾",
+                                    FontId::monospace((font_size - 2.0).max(9.0)),
+                                    muted.linear_multiply(0.8),
+                                );
+                            }
                         }
                         if gutter_resp.clicked() {
                             if let (Some(click_pos), Some(path)) =
@@ -800,14 +887,14 @@ pub fn render_editor_panel(
                             CCursor::new(start_char),
                             CCursor::new(end_char),
                         )));
-                        output.state.store(ui.ctx(), output.response.id);
+                        output.state.clone().store(ui.ctx(), output.response.id);
                     } else if let Some(new_char_idx) = cursor_to_apply {
                         let ccursor = CCursor::new(new_char_idx);
                         output
                             .state
                             .cursor
                             .set_char_range(Some(CCursorRange::one(ccursor)));
-                        output.state.store(ui.ctx(), output.response.id);
+                        output.state.clone().store(ui.ctx(), output.response.id);
                         output.response.request_focus();
                     }
 
@@ -830,6 +917,17 @@ pub fn render_editor_panel(
 
                     if output.response.changed() {
                         action.focus_pane = true;
+                        if let Some((closed, new_cur)) =
+                            auto_close_pair(&prev_edit_cache, &tab.edit_cache, current_cursor_char)
+                        {
+                            tab.edit_cache = closed;
+                            let ccursor = CCursor::new(new_cur);
+                            output
+                                .state
+                                .cursor
+                                .set_char_range(Some(CCursorRange::one(ccursor)));
+                            output.state.store(ui.ctx(), output.response.id);
+                        }
                         let delta = tab.commit_cache_to_buffer();
                         action.text_edited = Some((tab.id, delta));
 

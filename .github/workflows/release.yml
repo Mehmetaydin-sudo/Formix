@@ -87,9 +87,39 @@ jobs:
           name: formix-linux-x86_64
           path: formix-linux-x86_64.tar.gz
 
+  build-macos:
+    name: Build macOS (arm64)
+    runs-on: macos-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install stable Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Cargo dependencies
+        uses: Swatinem/rust-cache@v2
+
+      - name: Build release binary
+        run: cargo build --release --locked
+
+      - name: Package macOS release tar.gz
+        run: |
+          mkdir -p dist/formix-macos-arm64
+          cp target/release/formix dist/formix-macos-arm64/formix
+          cp -r profiles dist/formix-macos-arm64/profiles
+          cp README.md dist/formix-macos-arm64/README.md
+          tar -czf formix-macos-arm64.tar.gz -C dist/formix-macos-arm64 .
+
+      - name: Upload macOS artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: formix-macos-arm64
+          path: formix-macos-arm64.tar.gz
+
   publish-release:
     name: Publish GitHub Release
-    needs: [build-windows, build-linux]
+    needs: [build-windows, build-linux, build-macos]
     runs-on: ubuntu-latest
     if: startsWith(github.ref, 'refs/tags/v')
     steps:
@@ -102,7 +132,7 @@ jobs:
       - name: Generate SHA256SUMS.txt
         run: |
           cd release-assets
-          sha256sum formix-windows-x86_64.zip formix-linux-x86_64.tar.gz > SHA256SUMS.txt
+          sha256sum formix-windows-x86_64.zip formix-linux-x86_64.tar.gz formix-macos-arm64.tar.gz > SHA256SUMS.txt
           cat SHA256SUMS.txt
 
       - name: Create GitHub Release
@@ -113,4 +143,5 @@ jobs:
           files: |
             release-assets/formix-windows-x86_64.zip
             release-assets/formix-linux-x86_64.tar.gz
+            release-assets/formix-macos-arm64.tar.gz
             release-assets/SHA256SUMS.txt
