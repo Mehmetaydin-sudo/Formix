@@ -2290,68 +2290,59 @@ impl eframe::App for FormixApp {
                     self.stop_running_process();
                 }
 
-                // Top-right one-click Update button
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    let ok_col = egui::Color32::from_rgb(
-                        palette.success_color[0],
-                        palette.success_color[1],
-                        palette.success_color[2],
-                    );
-                    let muted = egui::Color32::from_rgb(
-                        palette.text_muted[0],
-                        palette.text_muted[1],
-                        palette.text_muted[2],
-                    );
-                    match self.update_state.clone() {
-                        UpdateUiState::Idle => {
-                            if ui
-                                .small_button(format!("Güncelle (v{CURRENT_VERSION})"))
-                                .on_hover_text("GitHub Releases üzerinden yeni sürüm kontrol et")
-                                .clicked()
-                            {
-                                self.update_state = UpdateUiState::Checking;
-                                self.update_worker
-                                    .dispatch(UpdateCommand::Check { silent: false });
+                // Top-right one-click Update button (shown only when an update is available, checking, or installing)
+                if !matches!(self.update_state, UpdateUiState::Idle) {
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        let ok_col = egui::Color32::from_rgb(
+                            palette.success_color[0],
+                            palette.success_color[1],
+                            palette.success_color[2],
+                        );
+                        let muted = egui::Color32::from_rgb(
+                            palette.text_muted[0],
+                            palette.text_muted[1],
+                            palette.text_muted[2],
+                        );
+                        match self.update_state.clone() {
+                            UpdateUiState::Idle => {}
+                            UpdateUiState::Checking => {
+                                ui.add_enabled(
+                                    false,
+                                    egui::Button::new(
+                                        egui::RichText::new("Kontrol ediliyor...").color(muted),
+                                    )
+                                    .small(),
+                                );
+                            }
+                            UpdateUiState::Available(info) => {
+                                let label =
+                                    egui::RichText::new(format!("Güncelle: {}", info.tag_name))
+                                        .strong()
+                                        .color(ok_col);
+                                if ui
+                                    .add(egui::Button::new(label).small())
+                                    .on_hover_text(
+                                        "Tek tıkla yeni sürümü indir, SHA-256 doğrula ve yeniden başlat",
+                                    )
+                                    .clicked()
+                                {
+                                    self.update_state = UpdateUiState::Installing(format!(
+                                        "{} hazırlanıyor...",
+                                        info.tag_name
+                                    ));
+                                    self.update_worker.dispatch(UpdateCommand::Install(info));
+                                }
+                            }
+                            UpdateUiState::Installing(step) => {
+                                ui.add_enabled(
+                                    false,
+                                    egui::Button::new(egui::RichText::new(step).color(ok_col))
+                                        .small(),
+                                );
                             }
                         }
-                        UpdateUiState::Checking => {
-                            ui.add_enabled(
-                                false,
-                                egui::Button::new(
-                                    egui::RichText::new("Kontrol ediliyor...").color(muted),
-                                )
-                                .small(),
-                            );
-                        }
-                        UpdateUiState::Available(info) => {
-                            let label = egui::RichText::new(format!(
-                                "Güncelle: {}",
-                                info.tag_name
-                            ))
-                            .strong()
-                            .color(ok_col);
-                            if ui
-                                .add(egui::Button::new(label).small())
-                                .on_hover_text(
-                                    "Tek tıkla yeni sürümü indir, SHA-256 doğrula ve yeniden başlat",
-                                )
-                                .clicked()
-                            {
-                                self.update_state = UpdateUiState::Installing(format!(
-                                    "{} hazırlanıyor...",
-                                    info.tag_name
-                                ));
-                                self.update_worker.dispatch(UpdateCommand::Install(info));
-                            }
-                        }
-                        UpdateUiState::Installing(step) => {
-                            ui.add_enabled(
-                                false,
-                                egui::Button::new(egui::RichText::new(step).color(ok_col)).small(),
-                            );
-                        }
-                    }
-                });
+                    });
+                }
             });
         });
 
