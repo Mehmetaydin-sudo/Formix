@@ -1577,10 +1577,9 @@ impl FormixApp {
 
     fn switch_workspace(&mut self, new_root: PathBuf) {
         if !new_root.exists() || !new_root.is_dir() {
-            self.last_notification = Some(Notification::error(format!(
-                "Workspace directory not found: {}",
-                new_root.display()
-            )));
+            let msg = format!("Çalışma alanı klasörü bulunamadı: {}", new_root.display());
+            self.toasts.error(msg.clone());
+            self.last_notification = Some(Notification::error(msg));
             return;
         }
 
@@ -1589,7 +1588,11 @@ impl FormixApp {
         self.app_state.record_workspace(new_root.clone());
         let _ = self.app_state.save();
         self.explorer_state.workspace_input = new_root.display().to_string();
+        self.explorer_state.search_results.clear();
+        self.explorer_state.search_error = None;
+        self.explorer_state.search_running = false;
         self.file_tree = None;
+        self.indexed_files.clear();
         self.diagnostics_by_file.clear();
         self.lsp_statuses.clear();
         self.lsp_manager.set_workspace_root(new_root.clone());
@@ -1603,10 +1606,9 @@ impl FormixApp {
 
         self.watcher = WorkspaceWatcher::new(&new_root).ok();
         self.restart_terminal();
-        self.last_notification = Some(Notification::info(format!(
-            "Workspace set to {}",
-            new_root.display()
-        )));
+        let msg = format!("Çalışma alanı açıldı: {}", new_root.display());
+        self.toasts.info(msg.clone());
+        self.last_notification = Some(Notification::info(msg));
     }
 
     fn restart_terminal(&mut self) {

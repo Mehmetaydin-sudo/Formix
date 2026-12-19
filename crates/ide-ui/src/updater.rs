@@ -294,6 +294,11 @@ async fn download_and_install(
 }
 
 #[cfg(target_os = "windows")]
+fn escape_cmd_percent(path: &Path) -> String {
+    path.to_string_lossy().replace('%', "%%")
+}
+
+#[cfg(target_os = "windows")]
 fn apply_extracted_update(
     staging: &Path,
     extract_dir: &Path,
@@ -312,27 +317,32 @@ fn apply_extracted_update(
         .ok_or_else(|| "Hedef kurulum klasörü belirlenemedi.".to_string())?;
     let target_profiles = target_dir.join("profiles");
 
+    let src_exe_s = escape_cmd_percent(&new_exe);
+    let dst_exe_s = escape_cmd_percent(current_exe);
+    let staging_s = escape_cmd_percent(staging);
+
     let script_path = staging.join("apply_update.cmd");
     let mut script = String::new();
     script.push_str("@echo off\r\n");
     script.push_str("setlocal\r\n");
-    script.push_str("timeout /t 2 /nobreak >nul\r\n");
+    // Retry copying up to 10 times so Windows releases the running executable file lock cleanly.
+    script.push_str("for /L %%i in (1,1,10) do (\r\n");
+    script.push_str("  timeout /t 1 /nobreak >nul\r\n");
     script.push_str(&format!(
-        "copy /y \"{}\" \"{}\" >nul\r\n",
-        new_exe.display(),
-        current_exe.display()
+        "  copy /y \"{src_exe_s}\" \"{dst_exe_s}\" >nul 2>&1 && goto :copied\r\n"
     ));
+    script.push_str(")\r\n");
+    script.push_str(":copied\r\n");
     if let Some(src_prof) = new_profiles {
+        let src_prof_s = escape_cmd_percent(&src_prof);
+        let dst_prof_s = escape_cmd_percent(&target_profiles);
         script.push_str(&format!(
-            "xcopy /e /i /y \"{}\" \"{}\" >nul\r\n",
-            src_prof.display(),
-            target_profiles.display()
+            "xcopy /e /i /y \"{src_prof_s}\" \"{dst_prof_s}\" >nul 2>&1\r\n"
         ));
     }
-    script.push_str(&format!("start \"\" \"{}\"\r\n", current_exe.display()));
+    script.push_str(&format!("start \"\" \"{dst_exe_s}\"\r\n"));
     script.push_str(&format!(
-        "start \"\" /b cmd /c \"timeout /t 2 /nobreak >nul & rmdir /s /q \\\"{}\\\"\"\r\n",
-        staging.display()
+        "start \"\" /b cmd /c \"timeout /t 2 /nobreak >nul & rmdir /s /q \\\"{staging_s}\\\"\"\r\n"
     ));
 
     std::fs::write(&script_path, script)

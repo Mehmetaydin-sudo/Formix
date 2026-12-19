@@ -84,6 +84,8 @@ pub struct GitBranch {
 fn git_command(repo_dir: &Path) -> Command {
     let mut cmd = Command::new("git");
     cmd.current_dir(repo_dir);
+    // Ensure non-ASCII (e.g. Turkish) filenames are emitted verbatim instead of octal-escaped.
+    cmd.args(["-c", "core.quotepath=false"]);
     // Keep output deterministic and prevent interactive terminal prompts from hanging background tasks.
     cmd.env("GIT_TERMINAL_PROMPT", "0");
     cmd.env("LC_ALL", "C");
@@ -93,6 +95,30 @@ fn git_command(repo_dir: &Path) -> Command {
         cmd.creation_flags(0x0800_0000);
     }
     cmd
+}
+
+/// Safely resolves a repo-relative path, rejecting absolute paths or `..` traversal segments.
+fn resolve_repo_relative_path(
+    repo_dir: &Path,
+    file_path: &str,
+) -> Result<std::path::PathBuf, GitError> {
+    let rel = Path::new(file_path);
+    if rel.is_absolute()
+        || rel.components().any(|c| {
+            matches!(
+                c,
+                std::path::Component::ParentDir
+                    | std::path::Component::RootDir
+                    | std::path::Component::Prefix(_)
+            )
+        })
+    {
+        return Err(GitError::CommandFailed {
+            command: "git path check".to_string(),
+            stderr: format!("Geçersiz veya depo dışı dosya yolu reddedildi: '{file_path}'"),
+        });
+    }
+    Ok(repo_dir.join(rel))
 }
 
 async fn run_git(repo_dir: &Path, args: &[&str]) -> Result<String, GitError> {
@@ -249,7 +275,7 @@ pub async fn diff(
     is_untracked: bool,
 ) -> Result<GitDiff, GitError> {
     if is_untracked && !staged {
-        let full = repo_dir.join(file_path);
+        let full = resolve_repo_relative_path(repo_dir, file_path)?;
         let content = tokio::task::spawn_blocking(move || std::fs::read_to_string(&full))
             .await
             .map_err(|err| GitError::Io(std::io::Error::other(err)))??;
@@ -343,7 +369,7 @@ pub async fn unstage(repo_dir: &Path, file_path: &str) -> Result<(), GitError> {
 
 pub async fn discard(repo_dir: &Path, file_path: &str, is_untracked: bool) -> Result<(), GitError> {
     if is_untracked {
-        let full = repo_dir.join(file_path);
+        let full = resolve_repo_relative_path(repo_dir, file_path)?;
         tokio::task::spawn_blocking(move || -> std::io::Result<()> {
             if full.is_file() {
                 std::fs::remove_file(&full)?;
@@ -509,6 +535,17 @@ mod tests {
 
         let branches = list_branches(&repo).await.expect("list branches");
         assert!(branches.iter().any(|b| b.is_current));
+
+        // Verify Turkish filename handling (core.quotepath=false) and path traversal protection.
+        let tr_file = repo.join("örnek_dosya.txt");
+        std::fs::write(&tr_file, "merhaba\n").expect("write turkish file");
+        let st_tr = status(&repo).await.expect("status turkish");
+        assert!(
+            st_tr.untracked.iter().any(|e| e.path == "örnek_dosya.txt"),
+            "expected unquoted Turkish filename, got: {:?}",
+            st_tr.untracked
+        );
+        assert!(discard(&repo, "../outside.txt", true).await.is_err());
 
         let _ = std::fs::remove_dir_all(&repo);
     }

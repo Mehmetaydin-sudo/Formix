@@ -2,6 +2,8 @@ use crate::error::LspError;
 use serde_json::Value;
 use tokio::io::{AsyncBufRead, AsyncBufReadExt, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 
+const MAX_LSP_MESSAGE_BYTES: usize = 64 * 1024 * 1024;
+
 /// Encodes a JSON-RPC 2.0 message with the mandatory `Content-Length` stdio framing header.
 pub fn encode_message(message: &Value) -> Result<Vec<u8>, LspError> {
     let body = serde_json::to_vec(message)?;
@@ -65,6 +67,11 @@ pub async fn read_message<R: AsyncBufRead + Unpin>(
 
     let len = content_length
         .ok_or_else(|| LspError::InvalidHeader("missing Content-Length header".to_string()))?;
+    if len > MAX_LSP_MESSAGE_BYTES {
+        return Err(LspError::InvalidHeader(format!(
+            "Content-Length {len} exceeds maximum allowed payload ({MAX_LSP_MESSAGE_BYTES} bytes)"
+        )));
+    }
 
     let mut body = vec![0u8; len];
     reader.read_exact(&mut body).await?;
@@ -119,5 +126,10 @@ mod tests {
         assert_eq!(decoded1, msg1);
         assert_eq!(decoded2, msg2);
         assert!(eof.is_none());
+
+        // Oversized Content-Length must be rejected cleanly instead of triggering OOM.
+        let huge = b"Content-Length: 999999999999\r\n\r\n";
+        let mut bad_reader = BufReader::new(huge.as_slice());
+        assert!(read_message(&mut bad_reader).await.is_err());
     }
 }

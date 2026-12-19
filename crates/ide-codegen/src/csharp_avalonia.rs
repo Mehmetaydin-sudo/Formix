@@ -204,8 +204,6 @@ fn emit_widget_init_cs(
                 "            ColumnDefinitions = ColumnDefinitions.Parse(\"{}\"),",
                 escape_string_literal(&cols_spec)
             );
-            let _ = writeln!(out, "            RowSpacing = {:.1},", gp.row_spacing);
-            let _ = writeln!(out, "            ColumnSpacing = {:.1},", gp.col_spacing);
         }
         WidgetKind::Button => {
             let _ = writeln!(
@@ -250,22 +248,21 @@ fn emit_widget_init_cs(
             let _ = writeln!(out, "            FontSize = {:.1},", widget.style.font_size);
         }
         WidgetKind::ComboBox => {
-            let _ = writeln!(
-                out,
-                "            SelectedIndex = {},",
-                widget.selected_index
-            );
             let _ = writeln!(out, "            FontSize = {:.1},", widget.style.font_size);
         }
         WidgetKind::Slider => {
+            let max_v = widget.max_value.max(widget.min_value + 1.0);
+            let val = widget.value.clamp(widget.min_value, max_v);
             let _ = writeln!(out, "            Minimum = {:.1},", widget.min_value);
-            let _ = writeln!(out, "            Maximum = {:.1},", widget.max_value);
-            let _ = writeln!(out, "            Value = {:.1},", widget.value);
+            let _ = writeln!(out, "            Maximum = {:.1},", max_v);
+            let _ = writeln!(out, "            Value = {:.1},", val);
         }
         WidgetKind::ProgressBar => {
+            let max_v = widget.max_value.max(widget.min_value + 1.0);
+            let val = widget.value.clamp(widget.min_value, max_v);
             let _ = writeln!(out, "            Minimum = {:.1},", widget.min_value);
-            let _ = writeln!(out, "            Maximum = {:.1},", widget.max_value);
-            let _ = writeln!(out, "            Value = {:.1},", widget.value);
+            let _ = writeln!(out, "            Maximum = {:.1},", max_v);
+            let _ = writeln!(out, "            Value = {:.1},", val);
         }
         WidgetKind::ListBox => {
             let _ = writeln!(out, "            FontSize = {:.1},", widget.style.font_size);
@@ -305,6 +302,13 @@ fn emit_widget_init_cs(
             "        {field}.ItemsSource = new[] {{ {} }};",
             quoted.join(", ")
         );
+        if widget.kind == WidgetKind::ComboBox && widget.selected_index < widget.items.len() {
+            let _ = writeln!(
+                out,
+                "        {field}.SelectedIndex = {};",
+                widget.selected_index
+            );
+        }
     }
 
     match parent_kind {

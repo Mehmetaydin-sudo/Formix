@@ -264,22 +264,25 @@ fn emit_widget_init_gtk(
                 out,
                 "        {field} = gtk_drop_down_new_from_strings({field}_items);"
             );
+            let item_count = widget.items.len().max(1);
+            let safe_idx = widget.selected_index.min(item_count - 1);
             let _ = writeln!(
                 out,
-                "        gtk_drop_down_set_selected(GTK_DROP_DOWN({field}), {});",
-                widget.selected_index
+                "        gtk_drop_down_set_selected(GTK_DROP_DOWN({field}), {safe_idx});"
             );
         }
         WidgetKind::Slider => {
+            let max_v = widget.max_value.max(widget.min_value + 1.0);
+            let val = widget.value.clamp(widget.min_value, max_v);
             let _ = writeln!(
                 out,
                 "        {field} = gtk_scale_new_with_range(GTK_ORIENTATION_HORIZONTAL, {:.1}, {:.1}, 1.0);",
-                widget.min_value, widget.max_value
+                widget.min_value, max_v
             );
             let _ = writeln!(
                 out,
                 "        gtk_range_set_value(GTK_RANGE({field}), {:.1});",
-                widget.value
+                val
             );
         }
         WidgetKind::ProgressBar => {

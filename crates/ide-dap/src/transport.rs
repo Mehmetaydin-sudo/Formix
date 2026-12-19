@@ -2,6 +2,8 @@ use crate::error::DapError;
 use serde_json::Value;
 use tokio::io::{AsyncBufRead, AsyncBufReadExt, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 
+const MAX_DAP_MESSAGE_BYTES: usize = 64 * 1024 * 1024;
+
 /// Encodes a DAP JSON message with the mandatory `Content-Length: <N>\r\n\r\n` header.
 pub fn encode_dap_message(message: &Value) -> Result<Vec<u8>, DapError> {
     let body = serde_json::to_vec(message)?;
@@ -64,6 +66,11 @@ pub async fn read_dap_message<R: AsyncBufRead + Unpin>(
 
     let len = content_length
         .ok_or_else(|| DapError::InvalidHeader("missing Content-Length header".to_string()))?;
+    if len > MAX_DAP_MESSAGE_BYTES {
+        return Err(DapError::InvalidHeader(format!(
+            "Content-Length {len} exceeds maximum allowed payload ({MAX_DAP_MESSAGE_BYTES} bytes)"
+        )));
+    }
     let mut buf = vec![0u8; len];
     reader.read_exact(&mut buf).await?;
     let text = String::from_utf8(buf)?;

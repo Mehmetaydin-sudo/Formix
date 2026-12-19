@@ -20,6 +20,7 @@ pub fn path_to_file_uri(path: &Path) -> String {
 /// Converts a `file:///` URI returned by an LSP server back to a native `PathBuf`.
 pub fn file_uri_to_path(uri: &str) -> Option<PathBuf> {
     let rest = uri.strip_prefix("file://")?;
+    let rest = rest.strip_prefix("localhost").unwrap_or(rest);
     let decoded = percent_decode(rest);
 
     // Strip leading '/' before a Windows drive prefix like `/C:/foo/bar.c`.
@@ -87,5 +88,13 @@ mod tests {
         assert_eq!(unix_uri, "file:///home/arch/formix/src/main.cpp");
         let unix_back = file_uri_to_path(&unix_uri).expect("decode unix uri");
         assert_eq!(unix_back, PathBuf::from("/home/arch/formix/src/main.cpp"));
+
+        // RFC 8089 `file://localhost/...` form
+        let localhost_win =
+            file_uri_to_path("file://localhost/C:/Users/dev/app.cs").expect("localhost win");
+        assert_eq!(localhost_win, PathBuf::from("C:/Users/dev/app.cs"));
+        let localhost_unix =
+            file_uri_to_path("file://localhost/home/arch/app.c").expect("localhost unix");
+        assert_eq!(localhost_unix, PathBuf::from("/home/arch/app.c"));
     }
 }

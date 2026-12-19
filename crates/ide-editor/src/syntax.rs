@@ -209,7 +209,11 @@ fn classify_leaf_node(node: Node<'_>, source: &str) -> Option<TokenKind> {
     let kind = node.kind();
     let start = node.start_byte();
     let end = node.end_byte();
-    if start >= end || end > source.len() {
+    if start >= end
+        || end > source.len()
+        || !source.is_char_boundary(start)
+        || !source.is_char_boundary(end)
+    {
         return None;
     }
     let text = &source[start..end];

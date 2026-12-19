@@ -39,6 +39,10 @@ mod tests {
         assert_eq!(decoded["command"], "setBreakpoints");
         assert_eq!(decoded["arguments"]["breakpoints"][0]["line"], 12);
         assert_eq!(decoded["arguments"]["breakpoints"][1]["line"], 25);
+
+        let huge = b"Content-Length: 999999999999\r\n\r\n";
+        let mut bad_reader = BufReader::new(huge.as_slice());
+        assert!(read_dap_message(&mut bad_reader).await.is_err());
     }
 
     #[tokio::test]
