@@ -1,6 +1,6 @@
 # Maintainer: MehmetAydın <161177418+Mehmetaydin-sudo@users.noreply.github.com>
 pkgname=formix
-pkgver=0.1.0
+pkgver=0.2.0
 pkgrel=1
 pkgdesc="Universal, modular Rust IDE with a drag-and-drop visual form designer and language-agnostic JSON UI IR"
 arch=('x86_64')
@@ -10,6 +10,7 @@ depends=('wayland' 'libxkbcommon' 'gcc-libs')
 makedepends=('cargo' 'git')
 optdepends=(
     'clang: C/C++ compiler and clangd LSP support'
+    'lldb: LLDB DAP debugger (lldb-dap) support for C/C++'
     'cmake: Build system for generated C++ GTK4 projects'
     'pkgconf: PkgConfig discovery for GTK4 libraries'
     'gtk4: Runtime and headers for C++ GTK4 desktop applications'
