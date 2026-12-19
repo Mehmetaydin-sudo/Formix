@@ -1,5 +1,5 @@
 use egui::{Align, Color32, FontId, Key, Layout, Modifiers, Pos2, RichText, ScrollArea};
-use ide_core::ThemePalette;
+use ide_core::{ThemePalette, UiLanguage};
 use ide_fs::{fuzzy_score, IndexedFile};
 use std::path::PathBuf;
 
@@ -22,6 +22,7 @@ pub enum CommandId {
     ToggleInspector,
     ShowProblems,
     ToggleTheme,
+    ToggleLanguage,
     OpenSettings,
     ShowGit,
     CheckUpdates,
@@ -30,114 +31,148 @@ pub enum CommandId {
 
 pub struct PaletteCommand {
     pub id: CommandId,
-    pub label: &'static str,
+    pub label_en: &'static str,
+    pub label_tr: &'static str,
     pub shortcut: &'static str,
+}
+
+impl PaletteCommand {
+    pub const fn label(&self, lang: UiLanguage) -> &'static str {
+        lang.t(self.label_en, self.label_tr)
+    }
 }
 
 pub const ALL_COMMANDS: &[PaletteCommand] = &[
     PaletteCommand {
         id: CommandId::NewProject,
-        label: "Yeni Proje Oluştur (New Project)",
+        label_en: "New Project",
+        label_tr: "Yeni Proje Oluştur",
         shortcut: "",
     },
     PaletteCommand {
         id: CommandId::NewFile,
-        label: "Yeni Dosya Oluştur (New File)",
+        label_en: "New File",
+        label_tr: "Yeni Dosya Oluştur",
         shortcut: "Ctrl+N",
     },
     PaletteCommand {
         id: CommandId::NewForm,
-        label: "Yeni Görsel Form (.uidesign.json)",
+        label_en: "New Visual Form (.uidesign.json)",
+        label_tr: "Yeni Görsel Form (.uidesign.json)",
         shortcut: "",
     },
     PaletteCommand {
         id: CommandId::QuickOpen,
-        label: "Hızlı Dosya Aç (Quick Open)",
+        label_en: "Quick Open File",
+        label_tr: "Hızlı Dosya Aç",
         shortcut: "Ctrl+P",
     },
     PaletteCommand {
         id: CommandId::SearchWorkspace,
-        label: "Proje Geneli Metin Arama (Search)",
+        label_en: "Search in Workspace",
+        label_tr: "Proje Geneli Metin Arama",
         shortcut: "Ctrl+Shift+F",
     },
     PaletteCommand {
         id: CommandId::SaveActive,
-        label: "Aktif Dosyayı / Formu Kaydet (Save)",
+        label_en: "Save Active File / Form",
+        label_tr: "Aktif Dosyayı / Formu Kaydet",
         shortcut: "Ctrl+S",
     },
     PaletteCommand {
         id: CommandId::Build,
-        label: "Derle (Build)",
+        label_en: "Build Project",
+        label_tr: "Projeyi Derle",
         shortcut: "F7",
     },
     PaletteCommand {
         id: CommandId::Run,
-        label: "Çalıştır (Run)",
+        label_en: "Build and Run",
+        label_tr: "Derle ve Çalıştır",
         shortcut: "F5",
     },
     PaletteCommand {
         id: CommandId::StartDebug,
-        label: "Debug Başlat (DAP Debugger)",
+        label_en: "Start Debugging (DAP)",
+        label_tr: "Hata Ayıklamayı Başlat (DAP)",
         shortcut: "Ctrl+F5",
     },
     PaletteCommand {
         id: CommandId::Stop,
-        label: "Çalışan Süreci / Debug'ı Durdur (Stop)",
+        label_en: "Stop Running Process / Debugger",
+        label_tr: "Çalışan Süreci / Hata Ayıklamayı Durdur",
         shortcut: "Shift+F5",
     },
     PaletteCommand {
         id: CommandId::GenerateCode,
-        label: "Kod Üret (Designer -> C# / C++ / Python)",
+        label_en: "Generate Code (Designer -> C# / C++ / Python)",
+        label_tr: "Kod Üret (Tasarımcı -> C# / C++ / Python)",
         shortcut: "",
     },
     PaletteCommand {
         id: CommandId::ToggleDesignerCode,
-        label: "Tasarım / Kaynak Kod Geçişi",
+        label_en: "Toggle Designer / Code View",
+        label_tr: "Tasarımcı / Kod Görünümü Geçişi",
         shortcut: "",
     },
     PaletteCommand {
         id: CommandId::ToggleSplitView,
-        label: "Bölünmüş Ekranı Aç / Kapat (Split View)",
+        label_en: "Toggle Split View",
+        label_tr: "Bölünmüş Ekranı Aç / Kapat",
         shortcut: "Ctrl+\\",
     },
     PaletteCommand {
         id: CommandId::ToggleTerminal,
-        label: "Alt Paneli (Terminal) Aç / Kapat",
+        label_en: "Toggle Bottom Panel (Terminal)",
+        label_tr: "Alt Paneli (Uçbirim) Aç / Kapat",
         shortcut: "",
     },
     PaletteCommand {
         id: CommandId::ToggleInspector,
-        label: "Özellikler Panelini (Inspector) Aç / Kapat",
+        label_en: "Toggle Properties Inspector",
+        label_tr: "Özellikler Panelini Aç / Kapat",
         shortcut: "",
     },
     PaletteCommand {
         id: CommandId::ShowProblems,
-        label: "Sorunlar (Problems) Panelini Göster",
+        label_en: "Show Problems Panel",
+        label_tr: "Sorunlar Panelini Göster",
         shortcut: "",
     },
     PaletteCommand {
         id: CommandId::ToggleTheme,
-        label: "Temayı Değiştir (Koyu / Açık / Yüksek Kontrast)",
+        label_en: "Switch Theme (Dark / Light / High Contrast)",
+        label_tr: "Temayı Değiştir (Koyu / Açık / Yüksek Kontrast)",
+        shortcut: "",
+    },
+    PaletteCommand {
+        id: CommandId::ToggleLanguage,
+        label_en: "Switch Language (English / Türkçe)",
+        label_tr: "Dili Değiştir (Türkçe / English)",
         shortcut: "",
     },
     PaletteCommand {
         id: CommandId::OpenSettings,
-        label: "Ayarlar (Settings)",
+        label_en: "Open Settings",
+        label_tr: "Ayarları Aç",
         shortcut: "Ctrl+,",
     },
     PaletteCommand {
         id: CommandId::ShowGit,
-        label: "Git (Kaynak Kontrolü) Panelini Aç",
+        label_en: "Open Git (Source Control) Panel",
+        label_tr: "Git (Kaynak Kontrolü) Panelini Aç",
         shortcut: "",
     },
     PaletteCommand {
         id: CommandId::CheckUpdates,
-        label: "Güncellemeleri Kontrol Et (Check for Updates)",
+        label_en: "Check for Updates",
+        label_tr: "Güncellemeleri Kontrol Et",
         shortcut: "",
     },
     PaletteCommand {
         id: CommandId::RefreshWorkspace,
-        label: "Çalışma Alanını Yenile (Refresh)",
+        label_en: "Refresh Workspace",
+        label_tr: "Çalışma Alanını Yenile",
         shortcut: "",
     },
 ];
@@ -194,6 +229,7 @@ pub fn render_palette_overlay(
     ctx: &egui::Context,
     state: &mut PaletteState,
     indexed_files: &[IndexedFile],
+    lang: UiLanguage,
     palette: &ThemePalette,
 ) -> PaletteAction {
     let mut action = PaletteAction::default();
@@ -215,7 +251,7 @@ pub fn render_palette_overlay(
     match state.mode {
         PaletteMode::Commands => {
             for cmd in ALL_COMMANDS {
-                if let Some(score) = fuzzy_score(&state.query, cmd.label) {
+                if let Some(score) = fuzzy_score(&state.query, cmd.label(lang)) {
                     matched_commands.push((score, cmd));
                 }
             }
@@ -274,8 +310,17 @@ pub fn render_palette_overlay(
     let pos = Pos2::new((screen.width() - width) * 0.5, 46.0);
 
     let (title, hint) = match state.mode {
-        PaletteMode::Commands => ("Komut Paleti (Ctrl+Shift+P)", "Komut ara..."),
-        PaletteMode::QuickOpen => ("Hızlı Dosya Aç (Ctrl+P)", "Dosya adı yazın..."),
+        PaletteMode::Commands => (
+            lang.t(
+                "Command Palette (Ctrl+Shift+P)",
+                "Komut Paleti (Ctrl+Shift+P)",
+            ),
+            lang.t("Search commands...", "Komut ara..."),
+        ),
+        PaletteMode::QuickOpen => (
+            lang.t("Quick Open (Ctrl+P)", "Hızlı Dosya Aç (Ctrl+P)"),
+            lang.t("Type a file name...", "Dosya adı yazın..."),
+        ),
         PaletteMode::Closed => ("", ""),
     };
 
@@ -321,16 +366,22 @@ pub fn render_palette_overlay(
                             PaletteMode::Commands => {
                                 if matched_commands.is_empty() {
                                     ui.label(
-                                        RichText::new("Eşleşen komut bulunamadı.")
-                                            .small()
-                                            .italics()
-                                            .color(muted),
+                                        RichText::new(lang.t(
+                                            "No matching commands found.",
+                                            "Eşleşen komut bulunamadı.",
+                                        ))
+                                        .small()
+                                        .italics()
+                                        .color(muted),
                                     );
                                 } else {
                                     for (idx, (_, cmd)) in matched_commands.iter().enumerate() {
                                         let is_sel = idx == state.selected;
                                         ui.horizontal(|ui| {
-                                            if ui.selectable_label(is_sel, cmd.label).clicked() {
+                                            if ui
+                                                .selectable_label(is_sel, cmd.label(lang))
+                                                .clicked()
+                                            {
                                                 action.run_command = Some(cmd.id);
                                                 state.close();
                                             }
@@ -353,10 +404,13 @@ pub fn render_palette_overlay(
                             PaletteMode::QuickOpen => {
                                 if matched_files.is_empty() {
                                     ui.label(
-                                        RichText::new("Eşleşen dosya bulunamadı.")
-                                            .small()
-                                            .italics()
-                                            .color(muted),
+                                        RichText::new(lang.t(
+                                            "No matching files found.",
+                                            "Eşleşen dosya bulunamadı.",
+                                        ))
+                                        .small()
+                                        .italics()
+                                        .color(muted),
                                     );
                                 } else {
                                     for (idx, (_, file)) in matched_files.iter().enumerate() {

@@ -2,7 +2,7 @@ use egui::{
     Align2, Color32, CornerRadius, CursorIcon, FontId, Pos2, Rect, RichText, ScrollArea, Sense,
     Stroke, StrokeKind, Ui, Vec2,
 };
-use ide_core::{ProfileRegistry, ThemeMode, ThemePalette};
+use ide_core::{ProfileRegistry, ThemeMode, ThemePalette, UiLanguage};
 use ide_designer::{
     compute_layout_rects, resolve_grid_tracks, AlignOp, CanvasRect, DesignerDocument, Orientation,
     ResizeHandle, SnapGuide, WidgetKind, WidgetNode,
@@ -66,12 +66,14 @@ pub struct DesignerAction {
     pub notification_error: Option<String>,
 }
 
+#[allow(clippy::too_many_arguments)]
 pub fn render_designer_panel(
     ui: &mut Ui,
     doc: &mut DesignerDocument,
     state: &mut DesignerCanvasState,
     profiles: &ProfileRegistry,
     theme_mode: ThemeMode,
+    lang: UiLanguage,
     palette: &ThemePalette,
 ) -> DesignerAction {
     let mut action = DesignerAction::default();
@@ -94,21 +96,31 @@ pub fn render_designer_panel(
                 ui.label(RichText::new(format!("({name})")).small().color(muted));
             }
         } else {
-            ui.label(RichText::new("(unsaved form)").small().color(muted));
+            ui.label(
+                RichText::new(lang.t("(unsaved form)", "(kaydedilmemiş form)"))
+                    .small()
+                    .color(muted),
+            );
         }
 
         ui.separator();
 
         if ui
-            .small_button("New Form")
-            .on_hover_text("Create a new .uidesign.json form")
+            .small_button(lang.t("New Form", "Yeni Form"))
+            .on_hover_text(lang.t(
+                "Create a new .uidesign.json form",
+                "Yeni bir .uidesign.json formu oluştur",
+            ))
             .clicked()
         {
             action.new_form = true;
         }
         if ui
-            .small_button("Save")
-            .on_hover_text("Save .uidesign.json (Ctrl+S)")
+            .small_button(lang.t("Save", "Kaydet"))
+            .on_hover_text(lang.t(
+                "Save .uidesign.json (Ctrl+S)",
+                ".uidesign.json dosyasını kaydet (Ctrl+S)",
+            ))
             .clicked()
         {
             action.save_design = true;
@@ -117,15 +129,21 @@ pub fn render_designer_panel(
         ui.separator();
 
         if ui
-            .add_enabled(doc.can_undo(), egui::Button::new("Undo").small())
-            .on_hover_text("Undo (Ctrl+Z)")
+            .add_enabled(
+                doc.can_undo(),
+                egui::Button::new(lang.t("Undo", "Geri Al")).small(),
+            )
+            .on_hover_text(lang.t("Undo (Ctrl+Z)", "Geri Al (Ctrl+Z)"))
             .clicked()
         {
             doc.undo();
         }
         if ui
-            .add_enabled(doc.can_redo(), egui::Button::new("Redo").small())
-            .on_hover_text("Redo (Ctrl+Y)")
+            .add_enabled(
+                doc.can_redo(),
+                egui::Button::new(lang.t("Redo", "Yinele")).small(),
+            )
+            .on_hover_text(lang.t("Redo (Ctrl+Y)", "Yinele (Ctrl+Y)"))
             .clicked()
         {
             doc.redo();
@@ -135,22 +153,31 @@ pub fn render_designer_panel(
         let has_child_selected = sel_count > 0;
 
         if ui
-            .add_enabled(has_child_selected, egui::Button::new("Copy").small())
-            .on_hover_text("Copy selected (Ctrl+C)")
+            .add_enabled(
+                has_child_selected,
+                egui::Button::new(lang.t("Copy", "Kopyala")).small(),
+            )
+            .on_hover_text(lang.t("Copy selected (Ctrl+C)", "Seçiliyi kopyala (Ctrl+C)"))
             .clicked()
         {
             doc.copy_selected();
         }
         if ui
-            .add_enabled(doc.has_clipboard(), egui::Button::new("Paste").small())
-            .on_hover_text("Paste clipboard (Ctrl+V)")
+            .add_enabled(
+                doc.has_clipboard(),
+                egui::Button::new(lang.t("Paste", "Yapıştır")).small(),
+            )
+            .on_hover_text(lang.t("Paste clipboard (Ctrl+V)", "Panodan yapıştır (Ctrl+V)"))
             .clicked()
         {
             doc.paste_clipboard();
         }
         if ui
-            .add_enabled(has_child_selected, egui::Button::new("Delete").small())
-            .on_hover_text("Delete selected (Del)")
+            .add_enabled(
+                has_child_selected,
+                egui::Button::new(lang.t("Delete", "Sil")).small(),
+            )
+            .on_hover_text(lang.t("Delete selected (Del)", "Seçiliyi sil (Del)"))
             .clicked()
         {
             if let Err(err) = doc.delete_selected() {
@@ -160,8 +187,8 @@ pub fn render_designer_panel(
 
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             let mut is_designer = true;
-            ui.selectable_value(&mut is_designer, true, "Designer");
-            if ui.selectable_label(false, "Code").clicked() {
+            ui.selectable_value(&mut is_designer, true, lang.t("Designer", "Tasarımcı"));
+            if ui.selectable_label(false, lang.t("Code", "Kod")).clicked() {
                 action.switch_to_code = true;
             }
         });
@@ -175,35 +202,41 @@ pub fn render_designer_panel(
         // Alignment toolbar
         if ui
             .add_enabled(has_child_selected, egui::Button::new("|<").small())
-            .on_hover_text("Align Left")
+            .on_hover_text(lang.t("Align Left", "Sola Hizala"))
             .clicked()
         {
             doc.align_selected(AlignOp::Left);
         }
         if ui
             .add_enabled(has_child_selected, egui::Button::new("|.|").small())
-            .on_hover_text("Align Center Horizontal")
+            .on_hover_text(lang.t("Align Center Horizontal", "Yatay Ortala"))
             .clicked()
         {
             doc.align_selected(AlignOp::CenterH);
         }
         if ui
             .add_enabled(has_child_selected, egui::Button::new(">|").small())
-            .on_hover_text("Align Right")
+            .on_hover_text(lang.t("Align Right", "Sağa Hizala"))
             .clicked()
         {
             doc.align_selected(AlignOp::Right);
         }
         if ui
             .add_enabled(sel_count >= 3, egui::Button::new("<->").small())
-            .on_hover_text("Distribute Horizontally (3+ selected)")
+            .on_hover_text(lang.t(
+                "Distribute Horizontally (3+ selected)",
+                "Yatay Eşit Dağıt (3+ seçili)",
+            ))
             .clicked()
         {
             doc.align_selected(AlignOp::DistributeH);
         }
         if ui
             .add_enabled(sel_count >= 3, egui::Button::new("^v").small())
-            .on_hover_text("Distribute Vertically (3+ selected)")
+            .on_hover_text(lang.t(
+                "Distribute Vertically (3+ selected)",
+                "Dikey Eşit Dağıt (3+ seçili)",
+            ))
             .clicked()
         {
             doc.align_selected(AlignOp::DistributeV);
@@ -211,8 +244,8 @@ pub fn render_designer_panel(
 
         ui.separator();
 
-        ui.checkbox(&mut doc.show_grid, "Grid");
-        ui.checkbox(&mut doc.design.snap_to_grid, "Snap");
+        ui.checkbox(&mut doc.show_grid, lang.t("Grid", "Izgara"));
+        ui.checkbox(&mut doc.design.snap_to_grid, lang.t("Snap", "Hizala"));
 
         egui::ComboBox::from_id_salt("designer_grid_size")
             .width(54.0)
@@ -232,17 +265,25 @@ pub fn render_designer_panel(
                 }
             });
 
-        if ui.small_button("-").on_hover_text("Zoom out").clicked() {
+        if ui
+            .small_button("-")
+            .on_hover_text(lang.t("Zoom out", "Uzaklaştır"))
+            .clicked()
+        {
             doc.zoom = (doc.zoom - 0.1).clamp(0.5, 1.5);
         }
         if ui
             .small_button(format!("{}%", (doc.zoom * 100.0).round() as i32))
-            .on_hover_text("Reset zoom to 100%")
+            .on_hover_text(lang.t("Reset zoom to 100%", "Yakınlaştırmayı %100 yap"))
             .clicked()
         {
             doc.zoom = 1.0;
         }
-        if ui.small_button("+").on_hover_text("Zoom in").clicked() {
+        if ui
+            .small_button("+")
+            .on_hover_text(lang.t("Zoom in", "Yakınlaştır"))
+            .clicked()
+        {
             doc.zoom = (doc.zoom + 0.1).clamp(0.5, 1.5);
         }
 
@@ -280,14 +321,23 @@ pub fn render_designer_panel(
             });
 
         if ui
-            .small_button("Kod Üret")
-            .on_hover_text("Generate designer & user stub code from .uidesign.json")
+            .small_button(lang.t("Generate Code", "Kod Üret"))
+            .on_hover_text(lang.t(
+                "Generate designer & user stub code from .uidesign.json",
+                ".uidesign.json dosyasından tasarımcı ve kullanıcı kodu üret",
+            ))
             .clicked()
         {
             action.generate_code = true;
         }
-        ui.checkbox(&mut state.auto_generate_on_save, "Otomatik Üret")
-            .on_hover_text("Kaydederken Otomatik Üret (Auto-Generate on Save)");
+        ui.checkbox(
+            &mut state.auto_generate_on_save,
+            lang.t("Auto-Generate", "Otomatik Üret"),
+        )
+        .on_hover_text(lang.t(
+            "Automatically generate code when saving the form",
+            "Formu kaydederken kodu otomatik üret",
+        ));
     });
 
     ui.separator();
@@ -346,7 +396,11 @@ pub fn render_designer_panel(
             .min_width(200.0)
             .max_width(480.0)
             .show_inside(ui, |ui| {
-                ui.label(RichText::new("Live .uidesign.json (IR)").strong().small());
+                ui.label(
+                    RichText::new(lang.t("Live .uidesign.json (IR)", "Canlı .uidesign.json (IR)"))
+                        .strong()
+                        .small(),
+                );
                 ui.separator();
                 let json_text = doc
                     .to_json_pretty()

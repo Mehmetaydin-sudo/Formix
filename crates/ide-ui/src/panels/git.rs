@@ -1,5 +1,5 @@
 use egui::{Align, Color32, FontId, Layout, RichText, ScrollArea, Ui};
-use ide_core::ThemePalette;
+use ide_core::{ThemePalette, UiLanguage};
 use ide_git::{DiffLineKind, GitBranch, GitDiff, GitFileStatus, GitStatus};
 
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
@@ -51,6 +51,7 @@ pub struct GitPanelAction {
 pub fn render_git_panel(
     ui: &mut Ui,
     state: &mut GitPanelState,
+    lang: UiLanguage,
     palette: &ThemePalette,
 ) -> GitPanelAction {
     let mut action = GitPanelAction::default();
@@ -77,11 +78,18 @@ pub fn render_git_panel(
     );
 
     ui.horizontal(|ui| {
-        ui.label(RichText::new("Kaynak Kontrolü (Git)").strong().small());
+        ui.label(
+            RichText::new(lang.t("Source Control", "Kaynak Kontrolü"))
+                .strong()
+                .small(),
+        );
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
             if ui
-                .add_enabled(!state.busy, egui::Button::new("Yenile").small())
-                .on_hover_text("Git Durumunu Yenile")
+                .add_enabled(
+                    !state.busy,
+                    egui::Button::new(lang.t("Refresh", "Yenile")).small(),
+                )
+                .on_hover_text(lang.t("Refresh Git status", "Git durumunu yenile"))
                 .clicked()
             {
                 action.refresh = true;
@@ -96,29 +104,38 @@ pub fn render_git_panel(
     match &state.availability {
         GitAvailability::GitNotInstalled => {
             ui.label(
-                RichText::new("Sistemde 'git' bulunamadı.")
+                RichText::new(lang.t("'git' was not found on PATH.", "Sistemde 'git' bulunamadı."))
                     .strong()
                     .color(warn_col),
             );
             ui.add_space(4.0);
             ui.label(
-                RichText::new("Kaynak kontrolünü kullanmak için Git kurup PATH'e ekleyin.")
-                    .small()
-                    .color(muted),
+                RichText::new(lang.t(
+                    "Install Git and add it to PATH to use Source Control.",
+                    "Kaynak kontrolünü kullanmak için Git kurup PATH'e ekleyin.",
+                ))
+                .small()
+                .color(muted),
             );
             return action;
         }
         GitAvailability::NotARepository => {
             ui.label(
-                RichText::new("Bu klasör henüz bir Git deposu değil.")
-                    .small()
-                    .color(muted),
+                RichText::new(lang.t(
+                    "This folder is not a Git repository yet.",
+                    "Bu klasör henüz bir Git deposu değil.",
+                ))
+                .small()
+                .color(muted),
             );
             ui.add_space(6.0);
             if ui
                 .add_enabled(
                     !state.busy,
-                    egui::Button::new("Git Deposu Başlat (git init)"),
+                    egui::Button::new(lang.t(
+                        "Initialize Repository (git init)",
+                        "Git Deposu Başlat (git init)",
+                    )),
                 )
                 .clicked()
             {
@@ -128,7 +145,7 @@ pub fn render_git_panel(
         }
         GitAvailability::Loading => {
             ui.label(
-                RichText::new("Git durumu taranıyor...")
+                RichText::new(lang.t("Scanning Git status...", "Git durumu taranıyor..."))
                     .small()
                     .italics()
                     .color(muted),
@@ -138,7 +155,7 @@ pub fn render_git_panel(
         GitAvailability::Error(msg) => {
             ui.label(RichText::new(msg).small().color(err_col));
             ui.add_space(4.0);
-            if ui.small_button("Tekrar Dene").clicked() {
+            if ui.small_button(lang.t("Retry", "Tekrar Dene")).clicked() {
                 action.refresh = true;
             }
             return action;
@@ -185,9 +202,15 @@ pub fn render_git_panel(
     if let Some(st) = &state.status {
         if st.ahead > 0 || st.behind > 0 {
             ui.label(
-                RichText::new(format!("+{} ileride   -{} geride", st.ahead, st.behind))
-                    .small()
-                    .color(accent),
+                RichText::new(format!(
+                    "+{} {}   -{} {}",
+                    st.ahead,
+                    lang.t("ahead", "ileride"),
+                    st.behind,
+                    lang.t("behind", "geride")
+                ))
+                .small()
+                .color(accent),
             );
         }
     }
@@ -199,19 +222,25 @@ pub fn render_git_panel(
         egui::TextEdit::multiline(&mut state.commit_message)
             .desired_rows(2)
             .desired_width(f32::INFINITY)
-            .hint_text("Commit mesajı yazın..."),
+            .hint_text(lang.t("Commit message...", "Commit mesajı yazın...")),
     );
     ui.add_space(3.0);
     ui.horizontal(|ui| {
         let can_commit = !state.busy && !state.commit_message.trim().is_empty();
         if ui
-            .add_enabled(can_commit, egui::Button::new("Commit").small())
+            .add_enabled(
+                can_commit,
+                egui::Button::new(lang.t("Commit", "Onayla (Commit)")).small(),
+            )
             .clicked()
         {
             action.commit = Some(state.commit_message.trim().to_string());
         }
         if ui
-            .add_enabled(!state.busy, egui::Button::new("+ Tümünü Ekle").small())
+            .add_enabled(
+                !state.busy,
+                egui::Button::new(lang.t("+ Stage All", "+ Tümünü Ekle")).small(),
+            )
             .on_hover_text("git add -A")
             .clicked()
         {
@@ -231,14 +260,18 @@ pub fn render_git_panel(
         .show(ui, |ui| {
             // Staged changes
             ui.label(
-                RichText::new(format!("Staged Changes ({})", st.staged.len()))
-                    .strong()
-                    .small()
-                    .color(ok_col),
+                RichText::new(format!(
+                    "{} ({})",
+                    lang.t("Staged Changes", "Hazırlanan Değişiklikler"),
+                    st.staged.len()
+                ))
+                .strong()
+                .small()
+                .color(ok_col),
             );
             if st.staged.is_empty() {
                 ui.label(
-                    RichText::new("  Hazırlanmış değişiklik yok.")
+                    RichText::new(lang.t("  No staged changes.", "  Hazırlanmış değişiklik yok."))
                         .small()
                         .italics()
                         .color(muted),
@@ -252,6 +285,7 @@ pub fn render_git_panel(
                         true,
                         false,
                         state.busy,
+                        lang,
                         ok_col,
                         warn_col,
                         err_col,
@@ -265,14 +299,17 @@ pub fn render_git_panel(
             // Unstaged + Untracked changes
             let unstaged_total = st.unstaged.len() + st.untracked.len();
             ui.label(
-                RichText::new(format!("Changes ({unstaged_total})"))
-                    .strong()
-                    .small()
-                    .color(warn_col),
+                RichText::new(format!(
+                    "{} ({unstaged_total})",
+                    lang.t("Changes", "Değişiklikler")
+                ))
+                .strong()
+                .small()
+                .color(warn_col),
             );
             if unstaged_total == 0 {
                 ui.label(
-                    RichText::new("  Çalışma ağacı temiz.")
+                    RichText::new(lang.t("  Working tree is clean.", "  Çalışma ağacı temiz."))
                         .small()
                         .italics()
                         .color(muted),
@@ -286,6 +323,7 @@ pub fn render_git_panel(
                         false,
                         false,
                         state.busy,
+                        lang,
                         ok_col,
                         warn_col,
                         err_col,
@@ -300,6 +338,7 @@ pub fn render_git_panel(
                         false,
                         true,
                         state.busy,
+                        lang,
                         ok_col,
                         warn_col,
                         err_col,
@@ -320,6 +359,7 @@ fn render_git_entry_row(
     staged: bool,
     untracked: bool,
     busy: bool,
+    lang: UiLanguage,
     ok_col: Color32,
     warn_col: Color32,
     err_col: Color32,
@@ -342,7 +382,10 @@ fn render_git_entry_row(
         let display_name = path.rsplit('/').next().unwrap_or(path);
         if ui
             .selectable_label(false, RichText::new(display_name).small())
-            .on_hover_text(format!("{path} (Diff görmek için tıklayın)"))
+            .on_hover_text(format!(
+                "{path} ({})",
+                lang.t("Click to view diff", "Farkı görmek için tıklayın")
+            ))
             .clicked()
         {
             action.open_diff = Some((path.to_string(), staged, untracked));
@@ -352,22 +395,22 @@ fn render_git_entry_row(
             if staged {
                 if ui
                     .add_enabled(!busy, egui::Button::new("-").small())
-                    .on_hover_text("Unstage")
+                    .on_hover_text(lang.t("Unstage", "Hazırlamadan Çıkar"))
                     .clicked()
                 {
                     action.unstage_file = Some(path.to_string());
                 }
             } else {
                 if ui
-                    .add_enabled(!busy, egui::Button::new("Undo").small())
-                    .on_hover_text("Değişikliği Geri Al (Discard)")
+                    .add_enabled(!busy, egui::Button::new(lang.t("Undo", "Geri Al")).small())
+                    .on_hover_text(lang.t("Discard Changes", "Değişikliği Geri Al"))
                     .clicked()
                 {
                     action.discard_file = Some((path.to_string(), untracked));
                 }
                 if ui
                     .add_enabled(!busy, egui::Button::new("+").small())
-                    .on_hover_text("Stage")
+                    .on_hover_text(lang.t("Stage", "Hazırla"))
                     .clicked()
                 {
                     action.stage_file = Some(path.to_string());
@@ -382,6 +425,7 @@ fn render_git_entry_row(
 pub fn render_diff_view(
     ui: &mut Ui,
     diff: &GitDiff,
+    lang: UiLanguage,
     palette: &ThemePalette,
     font_size: f32,
 ) -> bool {
@@ -415,17 +459,21 @@ pub fn render_diff_view(
 
     ui.horizontal(|ui| {
         let mode_badge = if diff.staged {
-            "Staged Diff"
+            lang.t("Staged Diff", "Hazırlanan Fark")
         } else {
-            "Working Diff"
+            lang.t("Working Diff", "Çalışma Farkı")
         };
         ui.label(
-            RichText::new(format!("Diff: {}  [{mode_badge}]", diff.file_path))
-                .strong()
-                .color(accent),
+            RichText::new(format!(
+                "{}: {}  [{mode_badge}]",
+                lang.t("Diff", "Fark"),
+                diff.file_path
+            ))
+            .strong()
+            .color(accent),
         );
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-            if ui.small_button("× Kapat").clicked() {
+            if ui.small_button(lang.t("× Close", "× Kapat")).clicked() {
                 close_requested = true;
             }
         });
@@ -442,9 +490,12 @@ pub fn render_diff_view(
                 .show(ui, |ui| {
                     if diff.lines.is_empty() {
                         ui.label(
-                            RichText::new("Bu dosya için gösterilecek metin farkı yok.")
-                                .italics()
-                                .color(muted),
+                            RichText::new(lang.t(
+                                "No textual differences to display for this file.",
+                                "Bu dosya için gösterilecek metin farkı yok.",
+                            ))
+                            .italics()
+                            .color(muted),
                         );
                     } else {
                         let mono = FontId::monospace(font_size);

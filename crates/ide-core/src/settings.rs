@@ -3,6 +3,40 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub enum UiLanguage {
+    #[default]
+    English,
+    Turkish,
+}
+
+impl UiLanguage {
+    pub const ALL: [Self; 2] = [Self::English, Self::Turkish];
+
+    pub const fn display_name(self) -> &'static str {
+        match self {
+            Self::English => "English",
+            Self::Turkish => "Türkçe",
+        }
+    }
+
+    /// Zero-allocation bilingual text selector (`en` for English, `tr` for Turkish).
+    #[inline]
+    pub const fn t<'a>(self, en: &'a str, tr: &'a str) -> &'a str {
+        match self {
+            Self::English => en,
+            Self::Turkish => tr,
+        }
+    }
+
+    pub const fn toggle(self) -> Self {
+        match self {
+            Self::English => Self::Turkish,
+            Self::Turkish => Self::English,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub enum ThemeMode {
     #[default]
     Dark,
@@ -13,11 +47,11 @@ pub enum ThemeMode {
 impl ThemeMode {
     pub const ALL: [Self; 3] = [Self::Dark, Self::Light, Self::HighContrast];
 
-    pub const fn display_name(self) -> &'static str {
+    pub const fn display_name(self, lang: UiLanguage) -> &'static str {
         match self {
-            Self::Dark => "Koyu (Dark)",
-            Self::Light => "Açık (Light)",
-            Self::HighContrast => "Yüksek Kontrast (High Contrast)",
+            Self::Dark => lang.t("Dark", "Koyu"),
+            Self::Light => lang.t("Light", "Açık"),
+            Self::HighContrast => lang.t("High Contrast", "Yüksek Kontrast"),
         }
     }
 
@@ -175,6 +209,8 @@ fn default_profiles_dir() -> PathBuf {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct AppSettings {
     #[serde(default)]
+    pub language: UiLanguage,
+    #[serde(default)]
     pub theme: ThemeMode,
     #[serde(default = "default_editor_font_size")]
     pub editor_font_size: f32,
@@ -213,6 +249,7 @@ pub type IdeSettings = AppSettings;
 impl Default for AppSettings {
     fn default() -> Self {
         Self {
+            language: UiLanguage::English,
             theme: ThemeMode::Dark,
             editor_font_size: default_editor_font_size(),
             terminal_font_size: default_terminal_font_size(),
@@ -322,6 +359,7 @@ mod tests {
         assert!(defaults.designer_auto_codegen_on_save);
 
         let mut custom = AppSettings {
+            language: UiLanguage::Turkish,
             theme: ThemeMode::HighContrast,
             editor_font_size: 20.0,
             ui_scale: 1.25,
@@ -351,6 +389,7 @@ mod tests {
         let partial: AppSettings =
             toml::from_str("theme = \"Light\"\ntab_width = 2\n").expect("parse partial settings");
         assert_eq!(partial.theme, ThemeMode::Light);
+        assert_eq!(partial.language, UiLanguage::English);
         assert_eq!(partial.tab_width, 2);
         assert_eq!(partial.editor_font_size, 14.0);
         assert_eq!(partial.designer_grid_size, 16.0);

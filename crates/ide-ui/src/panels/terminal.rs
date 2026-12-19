@@ -1,5 +1,5 @@
 use egui::{Color32, FontId, RichText, ScrollArea, Ui};
-use ide_core::ThemePalette;
+use ide_core::{ThemePalette, UiLanguage};
 use ide_dap::{DapStatus, StackFrameInfo, VariableInfo};
 use ide_lsp::{Diagnostic, DiagnosticSeverity, LspPosition};
 use ide_runner::{OutputStreamKind, TerminalBuffer};
@@ -90,6 +90,7 @@ pub fn render_bottom_panel(
     terminal_running: bool,
     runner_running: bool,
     font_size: f32,
+    lang: UiLanguage,
     palette: &ThemePalette,
 ) -> TerminalAction {
     let mut action = TerminalAction::default();
@@ -130,36 +131,42 @@ pub fn render_bottom_panel(
         palette.success_color[2],
     );
 
-    let problems_label = if diagnostics.is_empty() {
-        "Sorunlar (0)".to_string()
-    } else {
-        format!("Sorunlar ({})", diagnostics.len())
-    };
+    let problems_label = format!("{} ({})", lang.t("Problems", "Sorunlar"), diagnostics.len());
     let output_label = if runner_running {
-        "Çıktı (çalışıyor...)".to_string()
+        lang.t("Output (running...)", "Çıktı (çalışıyor...)")
+            .to_string()
     } else {
-        "Çıktı".to_string()
+        lang.t("Output", "Çıktı").to_string()
     };
 
     ui.horizontal(|ui| {
-        ui.selectable_value(&mut state.active_tab, BottomPanelTab::Terminal, "Terminal");
+        ui.selectable_value(
+            &mut state.active_tab,
+            BottomPanelTab::Terminal,
+            lang.t("Terminal", "Uçbirim"),
+        );
         ui.selectable_value(&mut state.active_tab, BottomPanelTab::Output, output_label);
         ui.selectable_value(
             &mut state.active_tab,
             BottomPanelTab::Problems,
             problems_label,
         );
-        ui.selectable_value(&mut state.active_tab, BottomPanelTab::Debug, "Debug");
+        ui.selectable_value(
+            &mut state.active_tab,
+            BottomPanelTab::Debug,
+            lang.t("Debug", "Hata Ayıkla"),
+        );
 
         ui.separator();
         if state.active_tab == BottomPanelTab::Terminal {
             ui.label(
                 RichText::new(format!(
-                    "Shell: {shell_label} ({})",
+                    "{}: {shell_label} ({})",
+                    lang.t("Shell", "Kabuk"),
                     if terminal_running {
-                        "running"
+                        lang.t("running", "çalışıyor")
                     } else {
-                        "stopped"
+                        lang.t("stopped", "durdu")
                     }
                 ))
                 .small()
@@ -171,10 +178,13 @@ pub fn render_bottom_panel(
             egui::Layout::right_to_left(egui::Align::Center),
             |ui| match state.active_tab {
                 BottomPanelTab::Terminal => {
-                    if ui.small_button("Restart").clicked() {
+                    if ui
+                        .small_button(lang.t("Restart", "Yeniden Başlat"))
+                        .clicked()
+                    {
                         action.restart_shell = true;
                     }
-                    if ui.small_button("Clear").clicked() {
+                    if ui.small_button(lang.t("Clear", "Temizle")).clicked() {
                         action.clear_terminal = true;
                     }
                     if ui
@@ -185,7 +195,7 @@ pub fn render_bottom_panel(
                     }
                 }
                 BottomPanelTab::Output => {
-                    if ui.small_button("Clear").clicked() {
+                    if ui.small_button(lang.t("Clear", "Temizle")).clicked() {
                         action.clear_output = true;
                     }
                 }
@@ -237,8 +247,11 @@ pub fn render_bottom_panel(
                     terminal_running,
                     egui::TextEdit::singleline(&mut state.command_input)
                         .font(FontId::monospace(font_size))
-                        .desired_width(ui.available_width() - 60.0)
-                        .hint_text("Type a shell command and press Enter..."),
+                        .desired_width(ui.available_width() - 68.0)
+                        .hint_text(lang.t(
+                            "Type a shell command and press Enter...",
+                            "Bir kabuk komutu yazıp Enter'a basın...",
+                        )),
                 );
 
                 // Navigate command history with Up/Down when input is focused.
@@ -267,7 +280,10 @@ pub fn render_bottom_panel(
                 let enter_pressed =
                     resp.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
                 let send_clicked = ui
-                    .add_enabled(terminal_running, egui::Button::new("Send").small())
+                    .add_enabled(
+                        terminal_running,
+                        egui::Button::new(lang.t("Send", "Gönder")).small(),
+                    )
                     .clicked();
 
                 if enter_pressed || send_clicked {
@@ -297,9 +313,10 @@ pub fn render_bottom_panel(
                         .show(ui, |ui| {
                             if state.output_lines.is_empty() {
                                 ui.label(
-                                    RichText::new(
+                                    RichText::new(lang.t(
+                                        "Live build and program output from Build (F7) or Run (F5) appears here.",
                                         "Derle (F7) veya Çalıştır (F5) ile canlı derleme ve program çıktıları burada görünür.",
-                                    )
+                                    ))
                                     .small()
                                     .italics()
                                     .color(muted),
@@ -335,10 +352,13 @@ pub fn render_bottom_panel(
                 .show(ui, |ui| {
                     if diagnostics.is_empty() {
                         ui.label(
-                            RichText::new("Herhangi bir LSP hatası veya uyarısı yok.")
-                                .small()
-                                .italics()
-                                .color(muted),
+                            RichText::new(lang.t(
+                                "No LSP errors or warnings.",
+                                "Herhangi bir LSP hatası veya uyarısı yok.",
+                            ))
+                            .small()
+                            .italics()
+                            .color(muted),
                         );
                     } else {
                         for diag in diagnostics {
@@ -375,14 +395,32 @@ pub fn render_bottom_panel(
         BottomPanelTab::Debug => {
             let scroll_height = (ui.available_height() - 10.0).max(50.0);
             let status_text = match dap_status {
-                DapStatus::Idle => {
-                    "Hazır (Debug başlatmak için Ctrl+F5 veya araç çubuğunu kullanın)".to_string()
+                DapStatus::Idle => lang
+                    .t(
+                        "Ready (Press Ctrl+F5 or use the toolbar to start debugging)",
+                        "Hazır (Hata ayıklama başlatmak için Ctrl+F5 veya araç çubuğunu kullanın)",
+                    )
+                    .to_string(),
+                DapStatus::Starting(cmd) => {
+                    format!("{}: {cmd}...", lang.t("Starting", "Başlatılıyor"))
                 }
-                DapStatus::Starting(cmd) => format!("Başlatılıyor: {cmd}..."),
-                DapStatus::Running => "Çalışıyor (Breakpoint bekleniyor...)".to_string(),
-                DapStatus::Paused { line, .. } => format!("Duraklatıldı — Satır {line}"),
+                DapStatus::Running => lang
+                    .t(
+                        "Running (Waiting for breakpoint...)",
+                        "Çalışıyor (Kesme noktası bekleniyor...)",
+                    )
+                    .to_string(),
+                DapStatus::Paused { line, .. } => {
+                    format!(
+                        "{} — {} {line}",
+                        lang.t("Paused", "Duraklatıldı"),
+                        lang.t("Line", "Satır")
+                    )
+                }
                 DapStatus::Unavailable(msg) => format!("[!] {msg}"),
-                DapStatus::Terminated => "Debug oturumu sonlandı.".to_string(),
+                DapStatus::Terminated => lang
+                    .t("Debug session ended.", "Hata ayıklama oturumu sonlandı.")
+                    .to_string(),
             };
             let status_col = match dap_status {
                 DapStatus::Unavailable(_) | DapStatus::Paused { .. } => warn_color,
@@ -393,7 +431,11 @@ pub fn render_bottom_panel(
             ui.separator();
 
             ui.columns(2, |cols| {
-                cols[0].label(RichText::new("Yerel Değişkenler (Locals)").strong().small());
+                cols[0].label(
+                    RichText::new(lang.t("Locals", "Yerel Değişkenler"))
+                        .strong()
+                        .small(),
+                );
                 ScrollArea::vertical()
                     .id_salt("dap_locals_scroll")
                     .max_height((scroll_height - 26.0).max(40.0))
@@ -401,9 +443,10 @@ pub fn render_bottom_panel(
                     .show(&mut cols[0], |ui| {
                         if dap_locals.is_empty() {
                             ui.label(
-                                RichText::new(
+                                RichText::new(lang.t(
+                                    "Local variables appear here when execution is paused.",
                                     "Duraklatıldığında yerel değişkenler burada görünür.",
-                                )
+                                ))
                                 .small()
                                 .italics()
                                 .color(muted),
@@ -435,7 +478,11 @@ pub fn render_bottom_panel(
                         }
                     });
 
-                cols[1].label(RichText::new("Çağrı Yığını (Call Stack)").strong().small());
+                cols[1].label(
+                    RichText::new(lang.t("Call Stack", "Çağrı Yığını"))
+                        .strong()
+                        .small(),
+                );
                 ScrollArea::vertical()
                     .id_salt("dap_stack_scroll")
                     .max_height((scroll_height - 26.0).max(40.0))
@@ -443,7 +490,7 @@ pub fn render_bottom_panel(
                     .show(&mut cols[1], |ui| {
                         if dap_stack.is_empty() {
                             ui.label(
-                                RichText::new("Çağrı yığını boş.")
+                                RichText::new(lang.t("Call stack is empty.", "Çağrı yığını boş."))
                                     .small()
                                     .italics()
                                     .color(muted),

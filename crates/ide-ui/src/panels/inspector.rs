@@ -1,6 +1,6 @@
 use crate::panels::editor::CenterMode;
 use egui::{Color32, RichText, ScrollArea, Ui};
-use ide_core::{ProfileRegistry, ThemePalette};
+use ide_core::{ProfileRegistry, ThemePalette, UiLanguage};
 use ide_designer::{
     default_event_handler_name, DesignerDocument, DockMode, Orientation, WidgetKind,
 };
@@ -23,13 +23,14 @@ pub fn render_inspector_panel(
     active_tab: Option<&EditorTab>,
     designer_doc: &mut DesignerDocument,
     profiles: &ProfileRegistry,
+    lang: UiLanguage,
     palette: &ThemePalette,
 ) {
     let muted = color32(palette.text_muted);
     let accent = color32(palette.accent);
     let err_col = color32(palette.error_color);
 
-    ui.label(RichText::new("Properties Inspector").strong());
+    ui.label(RichText::new(lang.t("Properties Inspector", "Özellikler Paneli")).strong());
     ui.separator();
 
     ScrollArea::vertical()
@@ -37,10 +38,10 @@ pub fn render_inspector_panel(
         .auto_shrink([false, false])
         .show(ui, |ui| match center_mode {
             CenterMode::Designer => {
-                render_designer_properties(ui, state, designer_doc, muted, accent, err_col);
+                render_designer_properties(ui, state, designer_doc, lang, muted, accent, err_col);
             }
             CenterMode::Code => {
-                render_code_document_properties(ui, active_tab, profiles, muted, accent);
+                render_code_document_properties(ui, active_tab, profiles, lang, muted, accent);
             }
         });
 }
@@ -49,16 +50,20 @@ fn render_designer_properties(
     ui: &mut Ui,
     state: &mut InspectorPanelState,
     doc: &mut DesignerDocument,
+    lang: UiLanguage,
     muted: Color32,
     accent: Color32,
     err_col: Color32,
 ) {
     let Some(sel_id) = doc.selected_id.clone() else {
         ui.label(
-            RichText::new("Özelliklerini düzenlemek için tuvalden bir bileşen seçin.")
-                .small()
-                .italics()
-                .color(muted),
+            RichText::new(lang.t(
+                "Select a widget on the canvas to edit its properties.",
+                "Özelliklerini düzenlemek için tuvalden bir bileşen seçin.",
+            ))
+            .small()
+            .italics()
+            .color(muted),
         );
         return;
     };
@@ -75,21 +80,25 @@ fn render_designer_properties(
     };
 
     // --- 1. Identity ---
-    ui.label(RichText::new("Identity").strong().small());
+    ui.label(RichText::new(lang.t("Identity", "Kimlik")).strong().small());
     ui.add_space(4.0);
     egui::Grid::new("widget_identity_grid")
         .num_columns(2)
         .spacing([10.0, 4.0])
         .show(ui, |ui| {
-            ui.label(RichText::new("Type").small().color(muted));
+            ui.label(RichText::new(lang.t("Type", "Tür")).small().color(muted));
             ui.label(RichText::new(kind.display_name()).small().color(accent));
             ui.end_row();
 
-            ui.label(RichText::new("ID").small().color(muted));
+            ui.label(
+                RichText::new(lang.t("ID", "Kimlik (ID)"))
+                    .small()
+                    .color(muted),
+            );
             ui.horizontal(|ui| {
                 let resp =
                     ui.add(egui::TextEdit::singleline(&mut state.id_buffer).desired_width(110.0));
-                let apply = ui.small_button("Set").clicked()
+                let apply = ui.small_button(lang.t("Set", "Uygula")).clicked()
                     || (resp.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)));
                 if apply {
                     match doc.rename_widget_id(&sel_id, &state.id_buffer) {
@@ -114,13 +123,21 @@ fn render_designer_properties(
     if is_root {
         ui.add_space(8.0);
         ui.separator();
-        ui.label(RichText::new("Form Settings").strong().small());
+        ui.label(
+            RichText::new(lang.t("Form Settings", "Form Ayarları"))
+                .strong()
+                .small(),
+        );
         ui.add_space(4.0);
         egui::Grid::new("form_settings_grid")
             .num_columns(2)
             .spacing([10.0, 4.0])
             .show(ui, |ui| {
-                ui.label(RichText::new("Form Name").small().color(muted));
+                ui.label(
+                    RichText::new(lang.t("Form Name", "Form Adı"))
+                        .small()
+                        .color(muted),
+                );
                 if ui
                     .add(egui::TextEdit::singleline(&mut doc.design.name).desired_width(140.0))
                     .changed()
@@ -129,7 +146,11 @@ fn render_designer_properties(
                 }
                 ui.end_row();
 
-                ui.label(RichText::new("Grid Size").small().color(muted));
+                ui.label(
+                    RichText::new(lang.t("Grid Size", "Izgara Boyutu"))
+                        .small()
+                        .color(muted),
+                );
                 if ui
                     .add(
                         egui::DragValue::new(&mut doc.design.grid_size)
@@ -148,7 +169,7 @@ fn render_designer_properties(
     // --- 3. Layout (X, Y, Width, Height + Alignment) ---
     ui.add_space(8.0);
     ui.separator();
-    ui.label(RichText::new("Layout").strong().small());
+    ui.label(RichText::new(lang.t("Layout", "Yerleşim")).strong().small());
     ui.add_space(4.0);
 
     let (min_w, min_h) = kind.min_size();
@@ -186,7 +207,11 @@ fn render_designer_properties(
                     ui.end_row();
                 }
 
-                ui.label(RichText::new("Width").small().color(muted));
+                ui.label(
+                    RichText::new(lang.t("Width", "Genişlik"))
+                        .small()
+                        .color(muted),
+                );
                 if ui
                     .add(
                         egui::DragValue::new(&mut widget.width)
@@ -199,7 +224,11 @@ fn render_designer_properties(
                 }
                 ui.end_row();
 
-                ui.label(RichText::new("Height").small().color(muted));
+                ui.label(
+                    RichText::new(lang.t("Height", "Yükseklik"))
+                        .small()
+                        .color(muted),
+                );
                 if ui
                     .add(
                         egui::DragValue::new(&mut widget.height)
@@ -220,13 +249,16 @@ fn render_designer_properties(
     if !is_root {
         ui.add_space(4.0);
         ui.horizontal_wrapped(|ui| {
-            if ui.small_button("Center H").clicked() {
+            if ui
+                .small_button(lang.t("Center H", "Yatay Ortala"))
+                .clicked()
+            {
                 doc.center_selected_horizontally();
             }
-            if ui.small_button("Front").clicked() {
+            if ui.small_button(lang.t("Front", "Öne Al")).clicked() {
                 doc.bring_selected_to_front();
             }
-            if ui.small_button("Back").clicked() {
+            if ui.small_button(lang.t("Back", "Arkaya Al")).clicked() {
                 doc.send_selected_to_back();
             }
         });
@@ -235,7 +267,11 @@ fn render_designer_properties(
     // --- 4. Content & Appearance ---
     ui.add_space(8.0);
     ui.separator();
-    ui.label(RichText::new("Appearance & Content").strong().small());
+    ui.label(
+        RichText::new(lang.t("Appearance & Content", "Görünüm ve İçerik"))
+            .strong()
+            .small(),
+    );
     ui.add_space(4.0);
 
     let mut content_changed = false;
@@ -244,7 +280,7 @@ fn render_designer_properties(
             .num_columns(2)
             .spacing([10.0, 4.0])
             .show(ui, |ui| {
-                ui.label(RichText::new("Text").small().color(muted));
+                ui.label(RichText::new(lang.t("Text", "Metin")).small().color(muted));
                 if ui
                     .add(egui::TextEdit::singleline(&mut widget.text).desired_width(140.0))
                     .changed()
@@ -254,7 +290,11 @@ fn render_designer_properties(
                 ui.end_row();
 
                 if widget.kind == WidgetKind::TextBox {
-                    ui.label(RichText::new("Placeholder").small().color(muted));
+                    ui.label(
+                        RichText::new(lang.t("Placeholder", "Yer Tutucu"))
+                            .small()
+                            .color(muted),
+                    );
                     if ui
                         .add(
                             egui::TextEdit::singleline(&mut widget.placeholder)
@@ -268,7 +308,11 @@ fn render_designer_properties(
                 }
 
                 if widget.kind == WidgetKind::CheckBox {
-                    ui.label(RichText::new("Checked").small().color(muted));
+                    ui.label(
+                        RichText::new(lang.t("Checked", "İşaretli"))
+                            .small()
+                            .color(muted),
+                    );
                     if ui.checkbox(&mut widget.checked, "").changed() {
                         content_changed = true;
                     }
@@ -276,7 +320,11 @@ fn render_designer_properties(
                 }
 
                 if widget.kind == WidgetKind::ProgressBar || widget.kind == WidgetKind::Slider {
-                    ui.label(RichText::new("Min / Max").small().color(muted));
+                    ui.label(
+                        RichText::new(lang.t("Min / Max", "Min / Maks"))
+                            .small()
+                            .color(muted),
+                    );
                     ui.horizontal(|ui| {
                         if ui
                             .add(egui::DragValue::new(&mut widget.min_value).speed(1.0))
@@ -293,7 +341,7 @@ fn render_designer_properties(
                     });
                     ui.end_row();
 
-                    ui.label(RichText::new("Value").small().color(muted));
+                    ui.label(RichText::new(lang.t("Value", "Değer")).small().color(muted));
                     let lo = widget.min_value;
                     let hi = widget.max_value.max(lo + 1.0);
                     if ui
@@ -307,7 +355,11 @@ fn render_designer_properties(
                 }
 
                 if matches!(widget.kind, WidgetKind::ComboBox | WidgetKind::ListBox) {
-                    ui.label(RichText::new("Items").small().color(muted));
+                    ui.label(
+                        RichText::new(lang.t("Items", "Öğeler"))
+                            .small()
+                            .color(muted),
+                    );
                     let mut joined = widget.items.join(", ");
                     if ui
                         .add(egui::TextEdit::singleline(&mut joined).desired_width(140.0))
@@ -322,7 +374,11 @@ fn render_designer_properties(
                     }
                     ui.end_row();
 
-                    ui.label(RichText::new("Selected").small().color(muted));
+                    ui.label(
+                        RichText::new(lang.t("Selected", "Seçili"))
+                            .small()
+                            .color(muted),
+                    );
                     let max_idx = widget.items.len().saturating_sub(1);
                     if ui
                         .add(egui::DragValue::new(&mut widget.selected_index).range(0..=max_idx))
@@ -334,14 +390,19 @@ fn render_designer_properties(
                 }
 
                 if widget.kind == WidgetKind::StackPanel {
-                    ui.label(RichText::new("Orientation").small().color(muted));
+                    ui.label(
+                        RichText::new(lang.t("Orientation", "Yön"))
+                            .small()
+                            .color(muted),
+                    );
                     ui.horizontal(|ui| {
                         if ui
                             .selectable_value(
                                 &mut widget.layout_props.stack_panel.orientation,
                                 Orientation::Vertical,
-                                "V",
+                                lang.t("V", "D"),
                             )
+                            .on_hover_text(lang.t("Vertical", "Dikey"))
                             .changed()
                         {
                             content_changed = true;
@@ -350,8 +411,9 @@ fn render_designer_properties(
                             .selectable_value(
                                 &mut widget.layout_props.stack_panel.orientation,
                                 Orientation::Horizontal,
-                                "H",
+                                lang.t("H", "Y"),
                             )
+                            .on_hover_text(lang.t("Horizontal", "Yatay"))
                             .changed()
                         {
                             content_changed = true;
@@ -359,7 +421,11 @@ fn render_designer_properties(
                     });
                     ui.end_row();
 
-                    ui.label(RichText::new("Spacing / Pad").small().color(muted));
+                    ui.label(
+                        RichText::new(lang.t("Spacing / Pad", "Aralık / Dolgu"))
+                            .small()
+                            .color(muted),
+                    );
                     ui.horizontal(|ui| {
                         if ui
                             .add(
@@ -384,7 +450,11 @@ fn render_designer_properties(
                 }
 
                 if widget.kind == WidgetKind::Grid {
-                    ui.label(RichText::new("Rows").small().color(muted));
+                    ui.label(
+                        RichText::new(lang.t("Rows", "Satırlar"))
+                            .small()
+                            .color(muted),
+                    );
                     let mut rows_str = widget.layout_props.grid.rows.join(", ");
                     if ui
                         .add(egui::TextEdit::singleline(&mut rows_str).desired_width(140.0))
@@ -399,7 +469,11 @@ fn render_designer_properties(
                     }
                     ui.end_row();
 
-                    ui.label(RichText::new("Columns").small().color(muted));
+                    ui.label(
+                        RichText::new(lang.t("Columns", "Sütunlar"))
+                            .small()
+                            .color(muted),
+                    );
                     let mut cols_str = widget.layout_props.grid.columns.join(", ");
                     if ui
                         .add(egui::TextEdit::singleline(&mut cols_str).desired_width(140.0))
@@ -416,17 +490,21 @@ fn render_designer_properties(
                 }
 
                 if !is_root {
-                    ui.label(RichText::new("Dock").small().color(muted));
+                    ui.label(
+                        RichText::new(lang.t("Dock", "Yaslama"))
+                            .small()
+                            .color(muted),
+                    );
                     egui::ComboBox::from_id_salt("widget_dock_combo")
                         .width(100.0)
-                        .selected_text(widget.layout_props.dock.label())
+                        .selected_text(dock_mode_label(widget.layout_props.dock, lang))
                         .show_ui(ui, |ui| {
                             for mode in DockMode::ALL {
                                 if ui
                                     .selectable_value(
                                         &mut widget.layout_props.dock,
                                         mode,
-                                        mode.label(),
+                                        dock_mode_label(mode, lang),
                                     )
                                     .changed()
                                 {
@@ -436,24 +514,32 @@ fn render_designer_properties(
                         });
                     ui.end_row();
 
-                    ui.label(RichText::new("Anchor").small().color(muted));
+                    ui.label(
+                        RichText::new(lang.t("Anchor", "Sabitleme"))
+                            .small()
+                            .color(muted),
+                    );
                     ui.horizontal(|ui| {
                         content_changed |= ui
-                            .checkbox(&mut widget.layout_props.anchor.left, "L")
+                            .checkbox(&mut widget.layout_props.anchor.left, lang.t("L", "Sol"))
                             .changed();
                         content_changed |= ui
-                            .checkbox(&mut widget.layout_props.anchor.top, "T")
+                            .checkbox(&mut widget.layout_props.anchor.top, lang.t("T", "Üst"))
                             .changed();
                         content_changed |= ui
-                            .checkbox(&mut widget.layout_props.anchor.right, "R")
+                            .checkbox(&mut widget.layout_props.anchor.right, lang.t("R", "Sağ"))
                             .changed();
                         content_changed |= ui
-                            .checkbox(&mut widget.layout_props.anchor.bottom, "B")
+                            .checkbox(&mut widget.layout_props.anchor.bottom, lang.t("B", "Alt"))
                             .changed();
                     });
                     ui.end_row();
 
-                    ui.label(RichText::new("Grid Row/Col").small().color(muted));
+                    ui.label(
+                        RichText::new(lang.t("Grid Row/Col", "Izgara Sat/Süt"))
+                            .small()
+                            .color(muted),
+                    );
                     ui.horizontal(|ui| {
                         content_changed |= ui
                             .add(
@@ -471,7 +557,11 @@ fn render_designer_properties(
                     ui.end_row();
                 }
 
-                ui.label(RichText::new("Font Size").small().color(muted));
+                ui.label(
+                    RichText::new(lang.t("Font Size", "Yazı Boyutu"))
+                        .small()
+                        .color(muted),
+                );
                 if ui
                     .add(
                         egui::DragValue::new(&mut widget.style.font_size)
@@ -484,19 +574,31 @@ fn render_designer_properties(
                 }
                 ui.end_row();
 
-                ui.label(RichText::new("Enabled").small().color(muted));
+                ui.label(
+                    RichText::new(lang.t("Enabled", "Etkin"))
+                        .small()
+                        .color(muted),
+                );
                 if ui.checkbox(&mut widget.style.enabled, "").changed() {
                     content_changed = true;
                 }
                 ui.end_row();
 
-                ui.label(RichText::new("Visible").small().color(muted));
+                ui.label(
+                    RichText::new(lang.t("Visible", "Görünür"))
+                        .small()
+                        .color(muted),
+                );
                 if ui.checkbox(&mut widget.style.visible, "").changed() {
                     content_changed = true;
                 }
                 ui.end_row();
 
-                ui.label(RichText::new("Background").small().color(muted));
+                ui.label(
+                    RichText::new(lang.t("Background", "Arka Plan"))
+                        .small()
+                        .color(muted),
+                );
                 ui.horizontal(|ui| {
                     let mut has_bg = widget.style.background.is_some();
                     if ui.checkbox(&mut has_bg, "").changed() {
@@ -511,7 +613,11 @@ fn render_designer_properties(
                 });
                 ui.end_row();
 
-                ui.label(RichText::new("Foreground").small().color(muted));
+                ui.label(
+                    RichText::new(lang.t("Foreground", "Ön Plan"))
+                        .small()
+                        .color(muted),
+                );
                 ui.horizontal(|ui| {
                     let mut has_fg = widget.style.foreground.is_some();
                     if ui.checkbox(&mut has_fg, "").changed() {
@@ -534,7 +640,7 @@ fn render_designer_properties(
     // --- 5. Events (`events` BTreeMap) ---
     ui.add_space(8.0);
     ui.separator();
-    ui.label(RichText::new("Events (Olaylar)").strong().small());
+    ui.label(RichText::new(lang.t("Events", "Olaylar")).strong().small());
     ui.add_space(4.0);
 
     let mut events_changed = false;
@@ -551,13 +657,17 @@ fn render_designer_properties(
             ui.horizontal(|ui| {
                 ui.label(RichText::new(&event_name).small().color(muted));
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if ui.small_button("×").on_hover_text("Clear event").clicked() {
+                    if ui
+                        .small_button("×")
+                        .on_hover_text(lang.t("Clear event", "Olayı temizle"))
+                        .clicked()
+                    {
                         widget.events.remove(&event_name);
                         events_changed = true;
                     }
                     if ui
-                        .small_button("Auto")
-                        .on_hover_text("Generate handler name")
+                        .small_button(lang.t("Auto", "Otomatik"))
+                        .on_hover_text(lang.t("Generate handler name", "Olay işleyici adı üret"))
                         .clicked()
                     {
                         let auto_name = default_event_handler_name(&widget.id, &event_name);
@@ -572,7 +682,7 @@ fn render_designer_properties(
                 .add(
                     egui::TextEdit::singleline(&mut handler_val)
                         .desired_width(f32::INFINITY)
-                        .hint_text("Handler function name..."),
+                        .hint_text(lang.t("Handler function name...", "İşleyici fonksiyon adı...")),
                 )
                 .changed()
             {
@@ -588,7 +698,11 @@ fn render_designer_properties(
 
         // Custom event adder
         ui.add_space(4.0);
-        ui.label(RichText::new("Add Custom Event").small().color(muted));
+        ui.label(
+            RichText::new(lang.t("Add Custom Event", "Özel Olay Ekle"))
+                .small()
+                .color(muted),
+        );
         ui.horizontal(|ui| {
             ui.add(
                 egui::TextEdit::singleline(&mut state.custom_event_key)
@@ -621,37 +735,65 @@ fn render_code_document_properties(
     ui: &mut Ui,
     active_tab: Option<&EditorTab>,
     profiles: &ProfileRegistry,
+    lang: UiLanguage,
     muted: Color32,
     accent: Color32,
 ) {
     if let Some(tab) = active_tab {
-        ui.label(RichText::new("Active Document").strong().small());
+        ui.label(
+            RichText::new(lang.t("Active Document", "Aktif Belge"))
+                .strong()
+                .small(),
+        );
         ui.add_space(4.0);
 
         egui::Grid::new("doc_properties_grid")
             .num_columns(2)
             .spacing([12.0, 4.0])
             .show(ui, |ui| {
-                ui.label(RichText::new("Title").small().color(muted));
+                ui.label(
+                    RichText::new(lang.t("Title", "Başlık"))
+                        .small()
+                        .color(muted),
+                );
                 ui.label(RichText::new(&tab.title).small());
                 ui.end_row();
 
-                ui.label(RichText::new("Lines").small().color(muted));
+                ui.label(RichText::new(lang.t("Lines", "Satır")).small().color(muted));
                 ui.label(RichText::new(tab.line_count().to_string()).small());
                 ui.end_row();
 
-                ui.label(RichText::new("Chars").small().color(muted));
+                ui.label(
+                    RichText::new(lang.t("Chars", "Karakter"))
+                        .small()
+                        .color(muted),
+                );
                 ui.label(RichText::new(tab.buffer.len_chars().to_string()).small());
                 ui.end_row();
 
-                ui.label(RichText::new("Modified").small().color(muted));
-                ui.label(RichText::new(if tab.is_dirty() { "Yes" } else { "No" }).small());
+                ui.label(
+                    RichText::new(lang.t("Modified", "Değiştirildi"))
+                        .small()
+                        .color(muted),
+                );
+                ui.label(
+                    RichText::new(if tab.is_dirty() {
+                        lang.t("Yes", "Evet")
+                    } else {
+                        lang.t("No", "Hayır")
+                    })
+                    .small(),
+                );
                 ui.end_row();
             });
 
         ui.add_space(10.0);
         ui.separator();
-        ui.label(RichText::new("Matched Language Profile").strong().small());
+        ui.label(
+            RichText::new(lang.t("Matched Language Profile", "Eşleşen Dil Profili"))
+                .strong()
+                .small(),
+        );
         ui.add_space(4.0);
 
         if let Some(profile) = tab.path.as_deref().and_then(|p| profiles.find_for_path(p)) {
@@ -659,11 +801,19 @@ fn render_code_document_properties(
                 .num_columns(2)
                 .spacing([12.0, 4.0])
                 .show(ui, |ui| {
-                    ui.label(RichText::new("Language").small().color(muted));
+                    ui.label(
+                        RichText::new(lang.t("Language", "Dil"))
+                            .small()
+                            .color(muted),
+                    );
                     ui.label(RichText::new(&profile.name).small().color(accent));
                     ui.end_row();
 
-                    ui.label(RichText::new("Extensions").small().color(muted));
+                    ui.label(
+                        RichText::new(lang.t("Extensions", "Uzantılar"))
+                            .small()
+                            .color(muted),
+                    );
                     ui.label(RichText::new(profile.extensions.join(", ")).small());
                     ui.end_row();
 
@@ -671,55 +821,80 @@ fn render_code_document_properties(
                     ui.label(RichText::new(&profile.lsp_command).small());
                     ui.end_row();
 
-                    ui.label(RichText::new("Build").small().color(muted));
+                    ui.label(RichText::new(lang.t("Build", "Derle")).small().color(muted));
                     ui.label(RichText::new(profile.build_command.as_display_string()).small());
                     ui.end_row();
 
-                    ui.label(RichText::new("Run").small().color(muted));
+                    ui.label(
+                        RichText::new(lang.t("Run", "Çalıştır"))
+                            .small()
+                            .color(muted),
+                    );
                     ui.label(RichText::new(profile.run_command.as_display_string()).small());
                     ui.end_row();
 
-                    ui.label(RichText::new("Designer").small().color(muted));
+                    ui.label(
+                        RichText::new(lang.t("Designer", "Tasarımcı"))
+                            .small()
+                            .color(muted),
+                    );
                     ui.label(
                         RichText::new(if profile.supports_designer {
-                            "Supported"
+                            lang.t("Supported", "Destekleniyor")
                         } else {
-                            "Disabled"
+                            lang.t("Disabled", "Devre Dışı")
                         })
                         .small(),
                     );
                     ui.end_row();
 
-                    ui.label(RichText::new("Codegen").small().color(muted));
+                    ui.label(
+                        RichText::new(lang.t("Codegen", "Kod Üretimi"))
+                            .small()
+                            .color(muted),
+                    );
                     ui.label(RichText::new(&profile.codegen_target).small());
                     ui.end_row();
                 });
         } else {
             ui.label(
-                RichText::new("No TOML language profile matched this file extension.")
-                    .small()
-                    .italics()
-                    .color(muted),
+                RichText::new(lang.t(
+                    "No TOML language profile matched this file extension.",
+                    "Bu dosya uzantısıyla eşleşen bir TOML dil profili yok.",
+                ))
+                .small()
+                .italics()
+                .color(muted),
             );
         }
     } else {
         ui.label(
-            RichText::new("Select a file or form widget to inspect its properties.")
-                .small()
-                .italics()
-                .color(muted),
+            RichText::new(lang.t(
+                "Select a file or form widget to inspect its properties.",
+                "Özelliklerini incelemek için bir dosya veya form bileşeni seçin.",
+            ))
+            .small()
+            .italics()
+            .color(muted),
         );
     }
 
     ui.add_space(12.0);
     ui.separator();
-    ui.label(RichText::new("Loaded Profiles").strong().small());
+    ui.label(
+        RichText::new(lang.t("Loaded Profiles", "Yüklü Profiller"))
+            .strong()
+            .small(),
+    );
     ui.add_space(4.0);
     if profiles.is_empty() {
         ui.label(
-            RichText::new("No profiles loaded from profiles/*.toml")
-                .small()
-                .color(muted),
+            RichText::new(lang.t(
+                "No profiles loaded from profiles/*.toml",
+                "profiles/*.toml klasöründen profil yüklenmedi",
+            ))
+            .small()
+            .color(muted),
         );
     } else {
         for profile in profiles.profiles() {
@@ -732,6 +907,17 @@ fn render_code_document_properties(
                 .small(),
             );
         }
+    }
+}
+
+fn dock_mode_label(mode: DockMode, lang: UiLanguage) -> &'static str {
+    match mode {
+        DockMode::None => lang.t("None", "Yok"),
+        DockMode::Top => lang.t("Top", "Üst"),
+        DockMode::Bottom => lang.t("Bottom", "Alt"),
+        DockMode::Left => lang.t("Left", "Sol"),
+        DockMode::Right => lang.t("Right", "Sağ"),
+        DockMode::Fill => lang.t("Fill", "Doldur"),
     }
 }
 

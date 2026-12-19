@@ -1,13 +1,28 @@
 use crossbeam_channel::{unbounded, Receiver, Sender};
 use ide_core::{
     extract_sha256_for_asset, is_newer_version, parse_latest_release_for_asset,
-    platform_asset_name, ReleaseInfo, CURRENT_VERSION, RELEASES_API_URL,
+    platform_asset_name, ReleaseInfo, UiLanguage, CURRENT_VERSION, RELEASES_API_URL,
 };
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU8, Ordering};
 use std::sync::Arc;
 use tokio::process::Command;
 use tokio::runtime::Runtime;
 use tracing::{info, warn};
+
+fn encode_lang(lang: UiLanguage) -> u8 {
+    match lang {
+        UiLanguage::English => 0,
+        UiLanguage::Turkish => 1,
+    }
+}
+
+fn decode_lang(code: u8) -> UiLanguage {
+    match code {
+        1 => UiLanguage::Turkish,
+        _ => UiLanguage::English,
+    }
+}
 
 #[derive(Debug, Clone)]
 pub enum UpdateCommand {
@@ -40,17 +55,23 @@ pub struct UpdateWorker {
     tx: Sender<UpdateEvent>,
     rx: Receiver<UpdateEvent>,
     repaint_ctx: egui::Context,
+    lang: Arc<AtomicU8>,
 }
 
 impl UpdateWorker {
-    pub fn new(runtime: Arc<Runtime>, repaint_ctx: egui::Context) -> Self {
+    pub fn new(runtime: Arc<Runtime>, repaint_ctx: egui::Context, lang: UiLanguage) -> Self {
         let (tx, rx) = unbounded();
         Self {
             runtime,
             tx,
             rx,
             repaint_ctx,
+            lang: Arc::new(AtomicU8::new(encode_lang(lang))),
         }
+    }
+
+    pub fn set_language(&self, lang: UiLanguage) {
+        self.lang.store(encode_lang(lang), Ordering::Relaxed);
     }
 
     pub fn receiver(&self) -> &Receiver<UpdateEvent> {
@@ -60,10 +81,11 @@ impl UpdateWorker {
     pub fn dispatch(&self, cmd: UpdateCommand) {
         let tx = self.tx.clone();
         let ctx = self.repaint_ctx.clone();
+        let lang = decode_lang(self.lang.load(Ordering::Relaxed));
 
         self.runtime.spawn(async move {
             match cmd {
-                UpdateCommand::Check { silent } => match check_latest_release().await {
+                UpdateCommand::Check { silent } => match check_latest_release(lang).await {
                     Ok(Some(info)) => {
                         let _ = tx.send(UpdateEvent::UpdateAvailable { info, silent });
                     }
@@ -76,7 +98,7 @@ impl UpdateWorker {
                     }
                 },
                 UpdateCommand::Install(info) => {
-                    match download_and_install(&info, &tx, &ctx).await {
+                    match download_and_install(&info, &tx, &ctx, lang).await {
                         Ok(msg) => {
                             let _ = tx.send(UpdateEvent::ReadyToRestart(msg));
                         }
@@ -104,7 +126,7 @@ fn silent_command(program: &str) -> Command {
     cmd
 }
 
-async fn curl_text(url: &str) -> Result<String, String> {
+async fn curl_text(url: &str, lang: UiLanguage) -> Result<String, String> {
     let curl = if cfg!(target_os = "windows") {
         "curl.exe"
     } else {
@@ -125,24 +147,41 @@ async fn curl_text(url: &str) -> Result<String, String> {
         ])
         .output()
         .await
-        .map_err(|err| format!("curl çalıştırılamadı: {err}"))?;
+        .map_err(|err| {
+            format!(
+                "{}: {err}",
+                lang.t("Could not run curl", "curl çalıştırılamadı")
+            )
+        })?;
 
     if !output.status.success() {
         let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
         return Err(if stderr.is_empty() {
-            format!(
-                "GitHub sürüm bilgisi alınamadı (HTTP/curl hatası: {}).",
-                output.status
-            )
+            match lang {
+                UiLanguage::English => format!(
+                    "Could not fetch GitHub release info (HTTP/curl error: {}).",
+                    output.status
+                ),
+                UiLanguage::Turkish => format!(
+                    "GitHub sürüm bilgisi alınamadı (HTTP/curl hatası: {}).",
+                    output.status
+                ),
+            }
         } else {
-            format!("Güncelleme sunucusuna ulaşılamadı: {stderr}")
+            format!(
+                "{}: {stderr}",
+                lang.t(
+                    "Could not reach update server",
+                    "Güncelleme sunucusuna ulaşılamadı"
+                )
+            )
         });
     }
 
     Ok(String::from_utf8_lossy(&output.stdout).into_owned())
 }
 
-async fn curl_download(url: &str, dest: &Path) -> Result<(), String> {
+async fn curl_download(url: &str, dest: &Path, lang: UiLanguage) -> Result<(), String> {
     let curl = if cfg!(target_os = "windows") {
         "curl.exe"
     } else {
@@ -163,17 +202,28 @@ async fn curl_download(url: &str, dest: &Path) -> Result<(), String> {
         .arg(url)
         .output()
         .await
-        .map_err(|err| format!("İndirme başlatılamadı: {err}"))?;
+        .map_err(|err| {
+            format!(
+                "{}: {err}",
+                lang.t("Could not start download", "İndirme başlatılamadı")
+            )
+        })?;
 
     if !output.status.success() {
         let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
-        return Err(format!("Sürüm arşivi indirilemedi: {stderr}"));
+        return Err(format!(
+            "{}: {stderr}",
+            lang.t(
+                "Could not download release archive",
+                "Sürüm arşivi indirilemedi"
+            )
+        ));
     }
     Ok(())
 }
 
-async fn check_latest_release() -> Result<Option<ReleaseInfo>, String> {
-    let body = curl_text(RELEASES_API_URL).await?;
+async fn check_latest_release(lang: UiLanguage) -> Result<Option<ReleaseInfo>, String> {
+    let body = curl_text(RELEASES_API_URL, lang).await?;
     let target_asset = platform_asset_name();
     let Some(latest) = parse_latest_release_for_asset(&body, target_asset) else {
         return Ok(None);
@@ -185,7 +235,7 @@ async fn check_latest_release() -> Result<Option<ReleaseInfo>, String> {
     }
 }
 
-async fn verify_sha256(file: &Path, expected_hex: &str) -> Result<(), String> {
+async fn verify_sha256(file: &Path, expected_hex: &str, lang: UiLanguage) -> Result<(), String> {
     #[cfg(target_os = "windows")]
     let actual = {
         let output = silent_command("certutil")
@@ -194,9 +244,19 @@ async fn verify_sha256(file: &Path, expected_hex: &str) -> Result<(), String> {
             .arg("SHA256")
             .output()
             .await
-            .map_err(|err| format!("SHA-256 hesaplanamadı: {err}"))?;
+            .map_err(|err| {
+                format!(
+                    "{}: {err}",
+                    lang.t("Could not compute SHA-256", "SHA-256 hesaplanamadı")
+                )
+            })?;
         if !output.status.success() {
-            return Err("SHA-256 doğrulaması başarısız oldu.".to_string());
+            return Err(lang
+                .t(
+                    "SHA-256 verification failed.",
+                    "SHA-256 doğrulaması başarısız oldu.",
+                )
+                .to_string());
         }
         let stdout = String::from_utf8_lossy(&output.stdout);
         stdout
@@ -204,7 +264,13 @@ async fn verify_sha256(file: &Path, expected_hex: &str) -> Result<(), String> {
             .map(|l| l.trim().replace(' ', ""))
             .find(|l| l.len() == 64 && l.chars().all(|c| c.is_ascii_hexdigit()))
             .map(|s| s.to_ascii_lowercase())
-            .ok_or_else(|| "certutil çıktısından SHA-256 okunamadı.".to_string())?
+            .ok_or_else(|| {
+                lang.t(
+                    "Could not parse SHA-256 from certutil output.",
+                    "certutil çıktısından SHA-256 okunamadı.",
+                )
+                .to_string()
+            })?
     };
 
     #[cfg(not(target_os = "windows"))]
@@ -213,9 +279,19 @@ async fn verify_sha256(file: &Path, expected_hex: &str) -> Result<(), String> {
             .arg(file)
             .output()
             .await
-            .map_err(|err| format!("sha256sum çalıştırılamadı: {err}"))?;
+            .map_err(|err| {
+                format!(
+                    "{}: {err}",
+                    lang.t("Could not run sha256sum", "sha256sum çalıştırılamadı")
+                )
+            })?;
         if !output.status.success() {
-            return Err("SHA-256 doğrulaması başarısız oldu.".to_string());
+            return Err(lang
+                .t(
+                    "SHA-256 verification failed.",
+                    "SHA-256 doğrulaması başarısız oldu.",
+                )
+                .to_string());
         }
         let stdout = String::from_utf8_lossy(&output.stdout);
         stdout
@@ -223,13 +299,24 @@ async fn verify_sha256(file: &Path, expected_hex: &str) -> Result<(), String> {
             .next()
             .map(|s| s.to_ascii_lowercase())
             .filter(|s| s.len() == 64)
-            .ok_or_else(|| "sha256sum çıktısı okunamadı.".to_string())?
+            .ok_or_else(|| {
+                lang.t(
+                    "Could not parse sha256sum output.",
+                    "sha256sum çıktısı okunamadı.",
+                )
+                .to_string()
+            })?
     };
 
     if actual != expected_hex.to_ascii_lowercase() {
-        return Err(format!(
-            "SHA-256 güvenlik doğrulaması eşleşmedi (beklenen: {expected_hex}, bulunan: {actual})."
-        ));
+        return Err(match lang {
+            UiLanguage::English => format!(
+                "SHA-256 checksum mismatch (expected: {expected_hex}, got: {actual})."
+            ),
+            UiLanguage::Turkish => format!(
+                "SHA-256 güvenlik doğrulaması eşleşmedi (beklenen: {expected_hex}, bulunan: {actual})."
+            ),
+        });
     }
     Ok(())
 }
@@ -238,6 +325,7 @@ async fn download_and_install(
     info: &ReleaseInfo,
     tx: &Sender<UpdateEvent>,
     ctx: &egui::Context,
+    lang: UiLanguage,
 ) -> Result<String, String> {
     let report = |msg: &str| {
         let _ = tx.send(UpdateEvent::Progress(msg.to_string()));
@@ -250,24 +338,34 @@ async fn download_and_install(
         .unwrap_or(0);
     let staging = std::env::temp_dir().join(format!("formix-update-{nanos}"));
     let extract_dir = staging.join("extracted");
-    std::fs::create_dir_all(&extract_dir)
-        .map_err(|err| format!("Geçici güncelleme klasörü oluşturulamadı: {err}"))?;
+    std::fs::create_dir_all(&extract_dir).map_err(|err| {
+        format!(
+            "{}: {err}",
+            lang.t(
+                "Could not create temporary update folder",
+                "Geçici güncelleme klasörü oluşturulamadı"
+            )
+        )
+    })?;
 
     let archive_path = staging.join(&info.asset_name);
 
-    report(&format!("{} indiriliyor...", info.tag_name));
-    curl_download(&info.asset_download_url, &archive_path).await?;
+    report(&match lang {
+        UiLanguage::English => format!("Downloading {}...", info.tag_name),
+        UiLanguage::Turkish => format!("{} indiriliyor...", info.tag_name),
+    });
+    curl_download(&info.asset_download_url, &archive_path, lang).await?;
 
     if let Some(sums_url) = &info.checksums_url {
-        report("SHA-256 doğrulanıyor...");
-        if let Ok(sums_body) = curl_text(sums_url).await {
+        report(lang.t("Verifying SHA-256...", "SHA-256 doğrulanıyor..."));
+        if let Ok(sums_body) = curl_text(sums_url, lang).await {
             if let Some(expected) = extract_sha256_for_asset(&sums_body, &info.asset_name) {
-                verify_sha256(&archive_path, &expected).await?;
+                verify_sha256(&archive_path, &expected, lang).await?;
             }
         }
     }
 
-    report("Paket açılıyor...");
+    report(lang.t("Extracting archive...", "Paket açılıyor..."));
     let tar_cmd = if cfg!(target_os = "windows") {
         "tar.exe"
     } else {
@@ -280,17 +378,32 @@ async fn download_and_install(
         .arg(&extract_dir)
         .output()
         .await
-        .map_err(|err| format!("Arşiv açılamadı: {err}"))?;
+        .map_err(|err| {
+            format!(
+                "{}: {err}",
+                lang.t("Could not extract archive", "Arşiv açılamadı")
+            )
+        })?;
     if !tar_out.status.success() {
         let stderr = String::from_utf8_lossy(&tar_out.stderr).trim().to_string();
-        return Err(format!("Arşiv açma hatası: {stderr}"));
+        return Err(format!(
+            "{}: {stderr}",
+            lang.t("Archive extraction error", "Arşiv açma hatası")
+        ));
     }
 
-    let current_exe =
-        std::env::current_exe().map_err(|err| format!("Mevcut uygulama yolu bulunamadı: {err}"))?;
+    let current_exe = std::env::current_exe().map_err(|err| {
+        format!(
+            "{}: {err}",
+            lang.t(
+                "Could not resolve current executable path",
+                "Mevcut uygulama yolu bulunamadı"
+            )
+        )
+    })?;
 
-    report("Güncelleme uygulanıyor...");
-    apply_extracted_update(&staging, &extract_dir, &current_exe, &info.tag_name)
+    report(lang.t("Applying update...", "Güncelleme uygulanıyor..."));
+    apply_extracted_update(&staging, &extract_dir, &current_exe, &info.tag_name, lang)
 }
 
 #[cfg(target_os = "windows")]
@@ -304,17 +417,27 @@ fn apply_extracted_update(
     extract_dir: &Path,
     current_exe: &Path,
     tag_name: &str,
+    lang: UiLanguage,
 ) -> Result<String, String> {
-    let new_exe = find_file_recursive(extract_dir, "formix.exe")
-        .ok_or_else(|| "İndirilen pakette formix.exe bulunamadı.".to_string())?;
+    let new_exe = find_file_recursive(extract_dir, "formix.exe").ok_or_else(|| {
+        lang.t(
+            "formix.exe not found in downloaded archive.",
+            "İndirilen pakette formix.exe bulunamadı.",
+        )
+        .to_string()
+    })?;
     let new_profiles = new_exe
         .parent()
         .map(|p| p.join("profiles"))
         .filter(|p| p.is_dir());
 
-    let target_dir = current_exe
-        .parent()
-        .ok_or_else(|| "Hedef kurulum klasörü belirlenemedi.".to_string())?;
+    let target_dir = current_exe.parent().ok_or_else(|| {
+        lang.t(
+            "Could not determine target installation folder.",
+            "Hedef kurulum klasörü belirlenemedi.",
+        )
+        .to_string()
+    })?;
     let target_profiles = target_dir.join("profiles");
 
     let src_exe_s = escape_cmd_percent(&new_exe);
@@ -345,8 +468,15 @@ fn apply_extracted_update(
         "start \"\" /b cmd /c \"timeout /t 2 /nobreak >nul & rmdir /s /q \\\"{staging_s}\\\"\"\r\n"
     ));
 
-    std::fs::write(&script_path, script)
-        .map_err(|err| format!("Güncelleme betiği yazılamadı: {err}"))?;
+    std::fs::write(&script_path, script).map_err(|err| {
+        format!(
+            "{}: {err}",
+            lang.t(
+                "Could not write update script",
+                "Güncelleme betiği yazılamadı"
+            )
+        )
+    })?;
 
     use std::os::windows::process::CommandExt;
     const DETACHED_PROCESS: u32 = 0x0000_0008;
@@ -356,12 +486,21 @@ fn apply_extracted_update(
         .arg(&script_path)
         .creation_flags(DETACHED_PROCESS | CREATE_NO_WINDOW)
         .spawn()
-        .map_err(|err| format!("Güncelleme yardımcısı başlatılamadı: {err}"))?;
+        .map_err(|err| {
+            format!(
+                "{}: {err}",
+                lang.t(
+                    "Could not launch update helper",
+                    "Güncelleme yardımcısı başlatılamadı"
+                )
+            )
+        })?;
 
     info!("Scheduled Windows self-update to {}", tag_name);
-    Ok(format!(
-        "Formix {tag_name} hazır! Uygulama yeniden başlatılıyor..."
-    ))
+    Ok(match lang {
+        UiLanguage::English => format!("Formix {tag_name} is ready! Restarting application..."),
+        UiLanguage::Turkish => format!("Formix {tag_name} hazır! Uygulama yeniden başlatılıyor..."),
+    })
 }
 
 #[cfg(not(target_os = "windows"))]
@@ -370,27 +509,47 @@ fn apply_extracted_update(
     extract_dir: &Path,
     current_exe: &Path,
     tag_name: &str,
+    lang: UiLanguage,
 ) -> Result<String, String> {
     use std::os::unix::fs::PermissionsExt;
 
-    let new_bin = find_file_recursive(extract_dir, "formix")
-        .ok_or_else(|| "İndirilen pakette formix ikili dosyası bulunamadı.".to_string())?;
-    let target_dir = current_exe
-        .parent()
-        .ok_or_else(|| "Hedef kurulum klasörü belirlenemedi.".to_string())?;
+    let new_bin = find_file_recursive(extract_dir, "formix").ok_or_else(|| {
+        lang.t(
+            "formix binary not found in downloaded archive.",
+            "İndirilen pakette formix ikili dosyası bulunamadı.",
+        )
+        .to_string()
+    })?;
+    let target_dir = current_exe.parent().ok_or_else(|| {
+        lang.t(
+            "Could not determine target installation folder.",
+            "Hedef kurulum klasörü belirlenemedi.",
+        )
+        .to_string()
+    })?;
 
     let tmp_target = target_dir.join(".formix.update.tmp");
     if let Err(err) = std::fs::copy(&new_bin, &tmp_target) {
         let _ = std::fs::remove_dir_all(staging);
-        return Err(format!(
-            "Hedef dizine yazma izni yok ({}): {err}. Sistem paketi için 'yay -Syu formix-bin' veya install-linux.sh kullanın.",
-            target_dir.display()
-        ));
+        return Err(match lang {
+            UiLanguage::English => format!(
+                "No write permission for target folder ({}): {err}. For system packages use 'yay -Syu formix-bin' or install-linux.sh.",
+                target_dir.display()
+            ),
+            UiLanguage::Turkish => format!(
+                "Hedef dizine yazma izni yok ({}): {err}. Sistem paketi için 'yay -Syu formix-bin' veya install-linux.sh kullanın.",
+                target_dir.display()
+            ),
+        });
     }
 
     let _ = std::fs::set_permissions(&tmp_target, std::fs::Permissions::from_mode(0o755));
-    std::fs::rename(&tmp_target, current_exe)
-        .map_err(|err| format!("Yeni sürüm taşınamadı: {err}"))?;
+    std::fs::rename(&tmp_target, current_exe).map_err(|err| {
+        format!(
+            "{}: {err}",
+            lang.t("Could not replace executable", "Yeni sürüm taşınamadı")
+        )
+    })?;
 
     if let Some(src_profiles) = new_bin
         .parent()
@@ -415,9 +574,10 @@ fn apply_extracted_update(
     let _ = std::process::Command::new(current_exe).spawn();
 
     info!("Applied Linux self-update to {}", tag_name);
-    Ok(format!(
-        "Formix {tag_name} kuruldu! Yeni sürüm başlatılıyor..."
-    ))
+    Ok(match lang {
+        UiLanguage::English => format!("Formix {tag_name} installed! Launching new version..."),
+        UiLanguage::Turkish => format!("Formix {tag_name} kuruldu! Yeni sürüm başlatılıyor..."),
+    })
 }
 
 fn find_file_recursive(dir: &Path, filename: &str) -> Option<PathBuf> {

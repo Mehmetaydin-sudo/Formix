@@ -1,7 +1,7 @@
 use crate::panels::split::PaneId;
 use egui::text::{CCursor, CCursorRange, LayoutJob};
 use egui::{Color32, FontId, Pos2, RichText, ScrollArea, Stroke, TextFormat, Ui};
-use ide_core::{ProfileRegistry, SyntaxPalette, ThemePalette};
+use ide_core::{ProfileRegistry, SyntaxPalette, ThemePalette, UiLanguage};
 use ide_editor::{HighlightSpan, TabId, TabManager, TextEditDelta, TokenKind};
 use ide_lsp::{
     char_index_to_utf8_offset, lsp_to_utf8_offset, utf8_offset_to_char_index, CompletionItem,
@@ -88,6 +88,7 @@ pub fn render_editor_panel(
     show_line_numbers: bool,
     word_wrap: bool,
     font_size: f32,
+    lang: UiLanguage,
     palette: &ThemePalette,
 ) -> EditorAction {
     let mut action = EditorAction::default();
@@ -151,25 +152,37 @@ pub fn render_editor_panel(
                             completion_popup.close();
                         }
                         resp.context_menu(|ui| {
-                            if ui.button("Kapat (Ctrl+W)").clicked() {
+                            if ui
+                                .button(lang.t("Close (Ctrl+W)", "Kapat (Ctrl+W)"))
+                                .clicked()
+                            {
                                 action.close_tab = Some(tid);
                                 ui.close_menu();
                             }
-                            if ui.button("Diğerlerini Kapat").clicked() {
+                            if ui
+                                .button(lang.t("Close Others", "Diğerlerini Kapat"))
+                                .clicked()
+                            {
                                 action.close_others = Some(tid);
                                 ui.close_menu();
                             }
-                            if ui.button("Tümünü Kapat").clicked() {
+                            if ui.button(lang.t("Close All", "Tümünü Kapat")).clicked() {
                                 action.close_all = true;
                                 ui.close_menu();
                             }
                             ui.separator();
-                            if ui.button("Sağa Böl (Ctrl+\\)").clicked() {
+                            if ui
+                                .button(lang.t("Split Right (Ctrl+\\)", "Sağa Böl (Ctrl+\\)"))
+                                .clicked()
+                            {
                                 action.split_right = Some(tid);
                                 ui.close_menu();
                             }
                             if let Some(p) = &tab_path_opt {
-                                if ui.button("Dosya Yolunu Kopyala").clicked() {
+                                if ui
+                                    .button(lang.t("Copy File Path", "Dosya Yolunu Kopyala"))
+                                    .clicked()
+                                {
                                     let s = p.display().to_string();
                                     ui.ctx().copy_text(s.clone());
                                     action.copied_path = Some(s);
@@ -179,7 +192,7 @@ pub fn render_editor_panel(
                         });
                         if ui
                             .small_button("×")
-                            .on_hover_text("Kapat (Orta Tık)")
+                            .on_hover_text(lang.t("Close (Middle Click)", "Kapat (Orta Tık)"))
                             .clicked()
                         {
                             action.close_tab = Some(tab.id);
@@ -190,7 +203,7 @@ pub fn render_editor_panel(
 
                     if ui
                         .small_button("+")
-                        .on_hover_text("Yeni Dosya (Ctrl+N)")
+                        .on_hover_text(lang.t("New File (Ctrl+N)", "Yeni Dosya (Ctrl+N)"))
                         .clicked()
                     {
                         action.focus_pane = true;
@@ -204,23 +217,29 @@ pub fn render_editor_panel(
             if pane_id == PaneId::Primary {
                 if ui
                     .small_button(if split_open {
-                        "[|] Birleştir"
+                        lang.t("[|] Merge", "[|] Birleştir")
                     } else {
-                        "[|] Böl"
+                        lang.t("[|] Split", "[|] Böl")
                     })
-                    .on_hover_text("Bölünmüş Ekran (Ctrl+\\)")
+                    .on_hover_text(lang.t("Split View (Ctrl+\\)", "Bölünmüş Ekran (Ctrl+\\)"))
                     .clicked()
                 {
                     action.toggle_split = true;
                 }
                 ui.separator();
-                ui.selectable_value(center_mode, CenterMode::Designer, "Designer");
-                ui.selectable_value(center_mode, CenterMode::Code, "Code");
+                ui.selectable_value(
+                    center_mode,
+                    CenterMode::Designer,
+                    lang.t("Designer", "Tasarımcı"),
+                );
+                ui.selectable_value(center_mode, CenterMode::Code, lang.t("Code", "Kod"));
                 ui.separator();
             } else {
                 if ui
-                    .small_button("× Bölme")
-                    .on_hover_text("Sağ Bölmeyi Kapat (Ctrl+\\)")
+                    .small_button(lang.t("× Pane", "× Bölme"))
+                    .on_hover_text(
+                        lang.t("Close Right Pane (Ctrl+\\)", "Sağ Bölmeyi Kapat (Ctrl+\\)"),
+                    )
                     .clicked()
                 {
                     action.close_secondary = true;
@@ -240,24 +259,33 @@ pub fn render_editor_panel(
                 .unwrap_or((false, false, false));
 
             if ui
-                .add_enabled(can_save, egui::Button::new("Save").small())
-                .on_hover_text("Kaydet (Ctrl+S)")
+                .add_enabled(
+                    can_save,
+                    egui::Button::new(lang.t("Save", "Kaydet")).small(),
+                )
+                .on_hover_text(lang.t("Save (Ctrl+S)", "Kaydet (Ctrl+S)"))
                 .clicked()
             {
                 action.focus_pane = true;
                 action.save_active = true;
             }
             if ui
-                .add_enabled(can_redo, egui::Button::new("Redo").small())
-                .on_hover_text("Yinele (Ctrl+Y)")
+                .add_enabled(
+                    can_redo,
+                    egui::Button::new(lang.t("Redo", "Yinele")).small(),
+                )
+                .on_hover_text(lang.t("Redo (Ctrl+Y)", "Yinele (Ctrl+Y)"))
                 .clicked()
             {
                 action.focus_pane = true;
                 action.redo = true;
             }
             if ui
-                .add_enabled(can_undo, egui::Button::new("Undo").small())
-                .on_hover_text("Geri Al (Ctrl+Z)")
+                .add_enabled(
+                    can_undo,
+                    egui::Button::new(lang.t("Undo", "Geri Al")).small(),
+                )
+                .on_hover_text(lang.t("Undo (Ctrl+Z)", "Geri Al (Ctrl+Z)"))
                 .clicked()
             {
                 action.focus_pane = true;
@@ -277,13 +305,16 @@ pub fn render_editor_panel(
 
         // Breadcrumbs bar (`Proje > src > MainForm.cs`) + language badge
         ui.horizontal(|ui| {
-            let breadcrumb_text = format_breadcrumbs(tab.path.as_deref(), workspace_root);
+            let breadcrumb_text = format_breadcrumbs(tab.path.as_deref(), workspace_root, lang);
             let bc_resp = ui
                 .add(
                     egui::Label::new(RichText::new(&breadcrumb_text).small().color(muted))
                         .sense(egui::Sense::click()),
                 )
-                .on_hover_text("Tam yolu kopyalamak için tıklayın");
+                .on_hover_text(lang.t(
+                    "Click to copy full path",
+                    "Tam yolu kopyalamak için tıklayın",
+                ));
             if bc_resp.clicked() {
                 if let Some(p) = &tab.path {
                     let s = p.display().to_string();
@@ -295,16 +326,21 @@ pub fn render_editor_panel(
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 if let Some(profile) = matched_profile {
                     let grammar = profile.treesitter_grammar.as_deref().unwrap_or("plain");
+                    let target_label = lang.t("Target", "Hedef");
                     ui.label(
                         RichText::new(format!(
-                            "{} ({grammar}) | LSP: {} | Target: {}",
+                            "{} ({grammar}) | LSP: {} | {target_label}: {}",
                             profile.name, profile.lsp_command, profile.codegen_target
                         ))
                         .small()
                         .color(accent),
                     );
                 } else {
-                    ui.label(RichText::new("Plain Text").small().color(muted));
+                    ui.label(
+                        RichText::new(lang.t("Plain Text", "Düz Metin"))
+                            .small()
+                            .color(muted),
+                    );
                 }
             });
         });
@@ -544,12 +580,16 @@ pub fn render_editor_panel(
                                         ui.set_max_width(440.0);
                                         for diag in matching {
                                             let (badge, col) = match diag.severity {
-                                                DiagnosticSeverity::Error => ("Error", err_color),
+                                                DiagnosticSeverity::Error => {
+                                                    (lang.t("Error", "Hata"), err_color)
+                                                }
                                                 DiagnosticSeverity::Warning => {
-                                                    ("Warning", warn_color)
+                                                    (lang.t("Warning", "Uyarı"), warn_color)
                                                 }
                                                 DiagnosticSeverity::Information
-                                                | DiagnosticSeverity::Hint => ("Info", info_color),
+                                                | DiagnosticSeverity::Hint => {
+                                                    (lang.t("Info", "Bilgi"), info_color)
+                                                }
                                             };
                                             ui.horizontal_wrapped(|ui| {
                                                 ui.label(
@@ -621,21 +661,30 @@ pub fn render_editor_panel(
             ui.vertical_centered(|ui| {
                 ui.add_space(48.0);
                 ui.heading(if pane_id == PaneId::Secondary {
-                    "Sağ Bölme (Split View)"
+                    lang.t("Right Pane (Split View)", "Sağ Bölme (Bölünmüş Ekran)")
                 } else {
                     "Formix IDE"
                 });
                 ui.add_space(8.0);
                 ui.label(
                     RichText::new(if pane_id == PaneId::Secondary {
-                        "Explorer'dan bir dosya seçin veya bir sekmeye sağ tıklayıp 'Sağa Böl' deyin."
+                        lang.t(
+                            "Select a file from Explorer or right-click a tab and choose 'Split Right'.",
+                            "Gezginden bir dosya seçin veya bir sekmeye sağ tıklayıp 'Sağa Böl' deyin.",
+                        )
                     } else {
-                        "Open a file from the Explorer panel or create a new untitled tab."
+                        lang.t(
+                            "Open a file from the Explorer panel or create a new untitled tab.",
+                            "Gezgin panelinden bir dosya açın veya yeni bir sekme oluşturun.",
+                        )
                     })
                     .color(muted),
                 );
                 ui.add_space(12.0);
-                if ui.button("Yeni Dosya (Ctrl+N)").clicked() {
+                if ui
+                    .button(lang.t("New File (Ctrl+N)", "Yeni Dosya (Ctrl+N)"))
+                    .clicked()
+                {
                     action.focus_pane = true;
                     action.new_untitled = true;
                 }
@@ -651,14 +700,14 @@ pub fn render_editor_panel(
 
 /// Formats a file path as clickable breadcrumbs relative to `workspace_root`
 /// (e.g. `Formix > crates > ide-ui > src > app.rs`).
-pub fn format_breadcrumbs(path: Option<&Path>, workspace_root: &Path) -> String {
+pub fn format_breadcrumbs(path: Option<&Path>, workspace_root: &Path, lang: UiLanguage) -> String {
     let Some(path) = path else {
-        return "Kaydedilmemiş Tampon".to_string();
+        return lang.t("Unsaved Buffer", "Kaydedilmemiş Tampon").to_string();
     };
     let root_name = workspace_root
         .file_name()
         .and_then(|s| s.to_str())
-        .unwrap_or("Workspace");
+        .unwrap_or_else(|| lang.t("Workspace", "Çalışma Alanı"));
     if let Ok(rel) = path.strip_prefix(workspace_root) {
         let mut parts = vec![root_name.to_string()];
         for comp in rel.components() {

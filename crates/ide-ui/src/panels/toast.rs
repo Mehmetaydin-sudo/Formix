@@ -1,5 +1,5 @@
 use egui::{Align, Color32, Layout, Pos2, RichText, Stroke};
-use ide_core::ThemePalette;
+use ide_core::{ThemePalette, UiLanguage};
 use std::time::{Duration, Instant};
 
 const DEFAULT_TOAST_DURATION: Duration = Duration::from_millis(3500);
@@ -70,7 +70,7 @@ impl ToastManager {
             .retain(|item| now.duration_since(item.created_at) < item.duration);
     }
 
-    pub fn render(&mut self, ctx: &egui::Context, palette: &ThemePalette) {
+    pub fn render(&mut self, ctx: &egui::Context, lang: UiLanguage, palette: &ThemePalette) {
         self.prune_expired();
         if self.items.is_empty() {
             return;
@@ -120,10 +120,10 @@ impl ToastManager {
                 ),
             };
             let badge = match item.level {
-                ToastLevel::Info => "Bilgi",
-                ToastLevel::Success => "Başarılı",
-                ToastLevel::Warning => "Uyarı",
-                ToastLevel::Error => "Hata",
+                ToastLevel::Info => lang.t("Info", "Bilgi"),
+                ToastLevel::Success => lang.t("Success", "Başarılı"),
+                ToastLevel::Warning => lang.t("Warning", "Uyarı"),
+                ToastLevel::Error => lang.t("Error", "Hata"),
             };
 
             let est_h = 54.0_f32;

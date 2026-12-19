@@ -3,7 +3,7 @@ use ide_codegen::{
     create_project_from_template, write_generated_files, CodegenRegistry, CreatedProject,
     ProjectTemplateKind, WriteReport,
 };
-use ide_core::Notification;
+use ide_core::{Notification, UiLanguage};
 use ide_designer::FormDesign;
 use ide_editor::{HighlightSpan, TabId, TextEditDelta, TreeSitterHighlighter};
 use ide_fs::{
@@ -13,9 +13,24 @@ use ide_fs::{
 use ide_git::{GitBranch, GitDiff, GitError, GitStatus};
 use std::collections::HashMap;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicU8, Ordering};
 use std::sync::Arc;
 use tokio::runtime::Runtime;
 use tracing::warn;
+
+fn encode_lang(lang: UiLanguage) -> u8 {
+    match lang {
+        UiLanguage::English => 0,
+        UiLanguage::Turkish => 1,
+    }
+}
+
+fn decode_lang(code: u8) -> UiLanguage {
+    match code {
+        1 => UiLanguage::Turkish,
+        _ => UiLanguage::English,
+    }
+}
 
 #[derive(Debug)]
 pub enum WorkerCommand {
@@ -87,17 +102,23 @@ pub struct BackgroundWorker {
     tx: Sender<WorkerEvent>,
     rx: Receiver<WorkerEvent>,
     repaint_ctx: egui::Context,
+    lang: Arc<AtomicU8>,
 }
 
 impl BackgroundWorker {
-    pub fn new(runtime: Arc<Runtime>, repaint_ctx: egui::Context) -> Self {
+    pub fn new(runtime: Arc<Runtime>, repaint_ctx: egui::Context, lang: UiLanguage) -> Self {
         let (tx, rx) = unbounded();
         Self {
             runtime,
             tx,
             rx,
             repaint_ctx,
+            lang: Arc::new(AtomicU8::new(encode_lang(lang))),
         }
+    }
+
+    pub fn set_language(&self, lang: UiLanguage) {
+        self.lang.store(encode_lang(lang), Ordering::Relaxed);
     }
 
     pub fn receiver(&self) -> &Receiver<WorkerEvent> {
@@ -107,6 +128,7 @@ impl BackgroundWorker {
     pub fn dispatch(&self, cmd: WorkerCommand) {
         let tx = self.tx.clone();
         let ctx = self.repaint_ctx.clone();
+        let lang = decode_lang(self.lang.load(Ordering::Relaxed));
 
         self.runtime.spawn_blocking(move || {
             match cmd {
@@ -123,9 +145,11 @@ impl BackgroundWorker {
                         }
                         Err(err) => {
                             warn!("Workspace scan failed: {}", err);
-                            let _ = tx.send(WorkerEvent::Notification(Notification::error(
-                                format!("Workspace scan failed: {err}"),
-                            )));
+                            let _ =
+                                tx.send(WorkerEvent::Notification(Notification::error(format!(
+                                    "{}: {err}",
+                                    lang.t("Workspace scan failed", "Çalışma alanı taranamadı")
+                                ))));
                         }
                     }
                 }
@@ -135,10 +159,15 @@ impl BackgroundWorker {
                     }
                     Err(err) => {
                         warn!("Failed to open {:?}: {}", path, err);
-                        let _ = tx.send(WorkerEvent::Notification(Notification::error(format!(
-                            "Could not open '{}': {err}",
-                            path.display()
-                        ))));
+                        let _ =
+                            tx.send(WorkerEvent::Notification(Notification::error(match lang {
+                                UiLanguage::English => {
+                                    format!("Could not open '{}': {err}", path.display())
+                                }
+                                UiLanguage::Turkish => {
+                                    format!("'{}' açılamadı: {err}", path.display())
+                                }
+                            })));
                     }
                 },
                 WorkerCommand::SaveFile { path, content } => {
@@ -149,7 +178,14 @@ impl BackgroundWorker {
                         Err(err) => {
                             warn!("Failed to save {:?}: {}", path, err);
                             let _ = tx.send(WorkerEvent::Notification(Notification::error(
-                                format!("Could not save '{}': {err}", path.display()),
+                                match lang {
+                                    UiLanguage::English => {
+                                        format!("Could not save '{}': {err}", path.display())
+                                    }
+                                    UiLanguage::Turkish => {
+                                        format!("'{}' kaydedilemedi: {err}", path.display())
+                                    }
+                                },
                             )));
                         }
                     }
@@ -176,7 +212,14 @@ impl BackgroundWorker {
                         Err(err) => {
                             warn!("Failed to create {:?}: {}", path, err);
                             let _ = tx.send(WorkerEvent::Notification(Notification::error(
-                                format!("Could not create '{}': {err}", path.display()),
+                                match lang {
+                                    UiLanguage::English => {
+                                        format!("Could not create '{}': {err}", path.display())
+                                    }
+                                    UiLanguage::Turkish => {
+                                        format!("'{}' oluşturulamadı: {err}", path.display())
+                                    }
+                                },
                             )));
                         }
                     }
@@ -205,18 +248,25 @@ impl BackgroundWorker {
                                         "Codegen write failed for target '{}': {}",
                                         target_id, err
                                     );
-                                    let _ =
-                                        tx.send(WorkerEvent::Notification(Notification::error(
-                                            format!("Kod dosyası yazılamadı: {err}"),
-                                        )));
+                                    let _ = tx.send(WorkerEvent::Notification(
+                                        Notification::error(format!(
+                                            "{}: {err}",
+                                            lang.t(
+                                                "Could not write generated code",
+                                                "Kod dosyası yazılamadı"
+                                            )
+                                        )),
+                                    ));
                                 }
                             }
                         }
                         Err(err) => {
                             warn!("Codegen failed for target '{}': {}", target_id, err);
-                            let _ = tx.send(WorkerEvent::Notification(Notification::error(
-                                format!("Kod üretimi başarısız: {err}"),
-                            )));
+                            let _ =
+                                tx.send(WorkerEvent::Notification(Notification::error(format!(
+                                    "{}: {err}",
+                                    lang.t("Code generation failed", "Kod üretimi başarısız")
+                                ))));
                         }
                     }
                 }
@@ -231,7 +281,8 @@ impl BackgroundWorker {
                     Err(err) => {
                         warn!("Project template creation failed: {}", err);
                         let _ = tx.send(WorkerEvent::Notification(Notification::error(format!(
-                            "Proje oluşturulamadı: {err}"
+                            "{}: {err}",
+                            lang.t("Could not create project", "Proje oluşturulamadı")
                         ))));
                     }
                 },
@@ -459,17 +510,23 @@ pub struct GitWorker {
     tx: Sender<GitEvent>,
     rx: Receiver<GitEvent>,
     repaint_ctx: egui::Context,
+    lang: Arc<AtomicU8>,
 }
 
 impl GitWorker {
-    pub fn new(runtime: Arc<Runtime>, repaint_ctx: egui::Context) -> Self {
+    pub fn new(runtime: Arc<Runtime>, repaint_ctx: egui::Context, lang: UiLanguage) -> Self {
         let (tx, rx) = unbounded();
         Self {
             runtime,
             tx,
             rx,
             repaint_ctx,
+            lang: Arc::new(AtomicU8::new(encode_lang(lang))),
         }
+    }
+
+    pub fn set_language(&self, lang: UiLanguage) {
+        self.lang.store(encode_lang(lang), Ordering::Relaxed);
     }
 
     pub fn receiver(&self) -> &Receiver<GitEvent> {
@@ -479,6 +536,7 @@ impl GitWorker {
     pub fn dispatch(&self, cmd: GitCommand) {
         let tx = self.tx.clone();
         let ctx = self.repaint_ctx.clone();
+        let lang = decode_lang(self.lang.load(Ordering::Relaxed));
 
         self.runtime.spawn(async move {
             match cmd {
@@ -488,7 +546,7 @@ impl GitWorker {
                 GitCommand::Init { repo_dir } => match ide_git::init(&repo_dir).await {
                     Ok(()) => {
                         let _ = tx.send(GitEvent::OperationMessage(Notification::info(
-                            "Git deposu başlatıldı.",
+                            lang.t("Git repository initialized.", "Git deposu başlatıldı."),
                         )));
                         send_refresh(&repo_dir, &tx).await;
                     }
@@ -517,7 +575,8 @@ impl GitWorker {
                 } => match ide_git::discard(&repo_dir, &file, untracked).await {
                     Ok(()) => {
                         let _ = tx.send(GitEvent::OperationMessage(Notification::info(format!(
-                            "Değişiklik geri alındı: {file}"
+                            "{}: {file}",
+                            lang.t("Discarded changes", "Değişiklik geri alındı")
                         ))));
                         send_refresh(&repo_dir, &tx).await;
                     }
@@ -526,7 +585,9 @@ impl GitWorker {
                 GitCommand::Commit { repo_dir, message } => {
                     match ide_git::commit(&repo_dir, &message).await {
                         Ok(out) => {
-                            let first_line = out.lines().next().unwrap_or("Commit tamamlandı.");
+                            let first_line = out.lines().next().unwrap_or_else(|| {
+                                lang.t("Commit completed.", "Commit tamamlandı.")
+                            });
                             let _ = tx.send(GitEvent::CommitSucceeded(first_line.to_string()));
                             send_refresh(&repo_dir, &tx).await;
                         }
@@ -536,7 +597,7 @@ impl GitWorker {
                 GitCommand::Push { repo_dir } => match ide_git::push(&repo_dir).await {
                     Ok(_) => {
                         let _ = tx.send(GitEvent::OperationMessage(Notification::info(
-                            "Git push tamamlandı.",
+                            lang.t("Git push completed.", "Git push tamamlandı."),
                         )));
                         send_refresh(&repo_dir, &tx).await;
                     }
@@ -545,7 +606,7 @@ impl GitWorker {
                 GitCommand::Pull { repo_dir } => match ide_git::pull(&repo_dir).await {
                     Ok(_) => {
                         let _ = tx.send(GitEvent::OperationMessage(Notification::info(
-                            "Git pull tamamlandı.",
+                            lang.t("Git pull completed.", "Git pull tamamlandı."),
                         )));
                         send_refresh(&repo_dir, &tx).await;
                     }
@@ -554,9 +615,11 @@ impl GitWorker {
                 GitCommand::Checkout { repo_dir, branch } => {
                     match ide_git::checkout(&repo_dir, &branch).await {
                         Ok(()) => {
-                            let _ = tx.send(GitEvent::OperationMessage(Notification::info(
-                                format!("Branch değiştirildi: {branch}"),
-                            )));
+                            let _ =
+                                tx.send(GitEvent::OperationMessage(Notification::info(format!(
+                                    "{}: {branch}",
+                                    lang.t("Switched to branch", "Dal değiştirildi")
+                                ))));
                             send_refresh(&repo_dir, &tx).await;
                         }
                         Err(err) => send_git_err(err, &tx),

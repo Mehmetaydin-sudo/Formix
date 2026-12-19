@@ -1,5 +1,5 @@
 use egui::{Color32, RichText, Ui};
-use ide_core::{Notification, NotificationLevel, ProfileRegistry, ThemePalette};
+use ide_core::{Notification, NotificationLevel, ProfileRegistry, ThemePalette, UiLanguage};
 use ide_dap::DapStatus;
 use ide_editor::EditorTab;
 use ide_lsp::LspStatus;
@@ -15,6 +15,7 @@ pub fn render_status_bar(
     active_lsp_status: Option<&LspStatus>,
     dap_status: &DapStatus,
     last_notification: Option<&Notification>,
+    lang: UiLanguage,
     palette: &ThemePalette,
 ) {
     let muted = Color32::from_rgb(
@@ -41,15 +42,23 @@ pub fn render_status_bar(
             ui.separator();
         }
         ui.label(
-            RichText::new(format!("Workspace: {}", workspace_root.display()))
-                .small()
-                .color(muted),
+            RichText::new(format!(
+                "{}: {}",
+                lang.t("Workspace", "Çalışma Alanı"),
+                workspace_root.display()
+            ))
+            .small()
+            .color(muted),
         );
         ui.separator();
         ui.label(
-            RichText::new(format!("Profiles: {}", profiles.len()))
-                .small()
-                .color(muted),
+            RichText::new(format!(
+                "{}: {}",
+                lang.t("Profiles", "Profiller"),
+                profiles.len()
+            ))
+            .small()
+            .color(muted),
         );
 
         if let Some(lsp_status) = active_lsp_status {
@@ -60,9 +69,12 @@ pub fn render_status_bar(
                 }
                 LspStatus::Starting(cmd) => {
                     ui.label(
-                        RichText::new(format!("LSP: starting {cmd}..."))
-                            .small()
-                            .color(muted),
+                        RichText::new(format!(
+                            "LSP: {} {cmd}...",
+                            lang.t("starting", "başlatılıyor")
+                        ))
+                        .small()
+                        .color(muted),
                     );
                 }
                 LspStatus::Unavailable(msg) => {
@@ -73,7 +85,11 @@ pub fn render_status_bar(
                     );
                 }
                 LspStatus::Stopped => {
-                    ui.label(RichText::new("LSP: stopped").small().color(muted));
+                    ui.label(
+                        RichText::new(format!("LSP: {}", lang.t("stopped", "durdu")))
+                            .small()
+                            .color(muted),
+                    );
                 }
             }
         }
@@ -81,12 +97,16 @@ pub fn render_status_bar(
         match dap_status {
             DapStatus::Running => {
                 ui.separator();
-                ui.label(RichText::new("DAP: Running").small().color(ok_color));
+                ui.label(
+                    RichText::new(format!("DAP: {}", lang.t("Running", "Çalışıyor")))
+                        .small()
+                        .color(ok_color),
+                );
             }
             DapStatus::Paused { line, .. } => {
                 ui.separator();
                 ui.label(
-                    RichText::new(format!("DAP: Paused L{line}"))
+                    RichText::new(format!("DAP: {} L{line}", lang.t("Paused", "Duraklatıldı")))
                         .small()
                         .color(warn_color),
                 );
@@ -94,9 +114,12 @@ pub fn render_status_bar(
             DapStatus::Starting(cmd) => {
                 ui.separator();
                 ui.label(
-                    RichText::new(format!("DAP: starting {cmd}..."))
-                        .small()
-                        .color(muted),
+                    RichText::new(format!(
+                        "DAP: {} {cmd}...",
+                        lang.t("starting", "başlatılıyor")
+                    ))
+                    .small()
+                    .color(muted),
                 );
             }
             DapStatus::Unavailable(msg) => {
@@ -130,14 +153,22 @@ pub fn render_status_bar(
 
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             if let Some(tab) = active_tab {
-                let lang = tab.language_name.as_deref().unwrap_or("Plain Text");
+                let lang_name = tab
+                    .language_name
+                    .as_deref()
+                    .unwrap_or_else(|| lang.t("Plain Text", "Düz Metin"));
                 ui.label(
-                    RichText::new(format!("{}  |  {} lines  |  UTF-8", lang, tab.line_count()))
-                        .small()
-                        .color(muted),
+                    RichText::new(format!(
+                        "{}  |  {} {}  |  UTF-8",
+                        lang_name,
+                        tab.line_count(),
+                        lang.t("lines", "satır")
+                    ))
+                    .small()
+                    .color(muted),
                 );
             } else {
-                ui.label(RichText::new("Ready").small().color(muted));
+                ui.label(RichText::new(lang.t("Ready", "Hazır")).small().color(muted));
             }
         });
     });

@@ -21,7 +21,7 @@ use crossbeam_channel::{unbounded, Receiver};
 use ide_codegen::{sanitize_project_name, ProjectTemplateKind};
 use ide_core::{
     AppSettings, AppState, Notification, NotificationLevel, ProfileRegistry, ThemeMode,
-    ThemePalette, CURRENT_VERSION,
+    ThemePalette, UiLanguage, CURRENT_VERSION,
 };
 use ide_dap::{
     DapClient, DapCommand, DapEvent, DapLaunchConfig, DapStatus, StackFrameInfo, VariableInfo,
@@ -131,21 +131,36 @@ impl FormixApp {
         apply_theme(&cc.egui_ctx, settings.theme);
         cc.egui_ctx.set_zoom_factor(settings.ui_scale);
 
+        let lang = settings.language;
         let (profiles, startup_notification) = match ProfileRegistry::load_from_dir(&profiles_dir) {
             Ok(reg) => {
                 let warn_count = reg.warnings().len();
                 let msg = if warn_count > 0 {
-                    Notification::warning(format!(
-                        "Loaded {} language profiles ({} skipped with warnings).",
-                        reg.len(),
-                        warn_count
-                    ))
+                    Notification::warning(match lang {
+                        UiLanguage::English => format!(
+                            "Loaded {} language profiles ({} skipped with warnings).",
+                            reg.len(),
+                            warn_count
+                        ),
+                        UiLanguage::Turkish => format!(
+                            "{} dil profili yüklendi ({} uyarı nedeniyle atlandı).",
+                            reg.len(),
+                            warn_count
+                        ),
+                    })
                 } else {
-                    Notification::info(format!(
-                        "Loaded {} language profiles from {}",
-                        reg.len(),
-                        profiles_dir.display()
-                    ))
+                    Notification::info(match lang {
+                        UiLanguage::English => format!(
+                            "Loaded {} language profiles from {}",
+                            reg.len(),
+                            profiles_dir.display()
+                        ),
+                        UiLanguage::Turkish => format!(
+                            "{} dil profili yüklendi: {}",
+                            reg.len(),
+                            profiles_dir.display()
+                        ),
+                    })
                 };
                 (reg, Some(msg))
             }
@@ -153,24 +168,25 @@ impl FormixApp {
                 warn!("Could not load language profiles: {}", err);
                 (
                     ProfileRegistry::new(),
-                    Some(Notification::warning(format!(
-                        "Language profiles unavailable: {err}"
-                    ))),
+                    Some(Notification::warning(match lang {
+                        UiLanguage::English => format!("Language profiles unavailable: {err}"),
+                        UiLanguage::Turkish => format!("Dil profilleri yüklenemedi: {err}"),
+                    })),
                 )
             }
         };
 
-        let worker = BackgroundWorker::new(Arc::clone(&runtime), cc.egui_ctx.clone());
+        let worker = BackgroundWorker::new(Arc::clone(&runtime), cc.egui_ctx.clone(), lang);
         worker.dispatch(WorkerCommand::ScanWorkspace {
             root: workspace_root.clone(),
         });
 
-        let git_worker = GitWorker::new(Arc::clone(&runtime), cc.egui_ctx.clone());
+        let git_worker = GitWorker::new(Arc::clone(&runtime), cc.egui_ctx.clone(), lang);
         git_worker.dispatch(GitCommand::Refresh {
             repo_dir: workspace_root.clone(),
         });
 
-        let update_worker = UpdateWorker::new(Arc::clone(&runtime), cc.egui_ctx.clone());
+        let update_worker = UpdateWorker::new(Arc::clone(&runtime), cc.egui_ctx.clone(), lang);
         update_worker.dispatch(UpdateCommand::Check { silent: true });
 
         let highlighter = HighlightWorker::new(&runtime, cc.egui_ctx.clone());
@@ -293,7 +309,12 @@ impl FormixApp {
         }
     }
 
+    fn lang(&self) -> UiLanguage {
+        self.settings.language
+    }
+
     fn drain_background_events(&mut self) {
+        let lang = self.lang();
         // 1. Filesystem background worker events.
         while let Ok(event) = self.worker.receiver().try_recv() {
             match event {
@@ -331,8 +352,14 @@ impl FormixApp {
                             }
                             Err(err) => {
                                 self.center_mode = CenterMode::Code;
-                                let msg =
-                                    format!("Geçersiz .uidesign.json (metin olarak açıldı): {err}");
+                                let msg = match lang {
+                                    UiLanguage::English => {
+                                        format!("Invalid .uidesign.json (opened as text): {err}")
+                                    }
+                                    UiLanguage::Turkish => format!(
+                                        "Geçersiz .uidesign.json (metin olarak açıldı): {err}"
+                                    ),
+                                };
                                 self.toasts.warning(msg.clone());
                                 self.last_notification = Some(Notification::warning(msg));
                             }
@@ -372,8 +399,11 @@ impl FormixApp {
                     if self.suppress_next_open_notification {
                         self.suppress_next_open_notification = false;
                     } else {
-                        self.last_notification =
-                            Some(Notification::info(format!("Opened {}", path.display())));
+                        self.last_notification = Some(Notification::info(format!(
+                            "{} {}",
+                            lang.t("Opened", "Açıldı:"),
+                            path.display()
+                        )));
                     }
                 }
                 WorkerEvent::FileSaved { path } => {
@@ -392,12 +422,18 @@ impl FormixApp {
                             }
                         }
                     }
-                    self.last_notification =
-                        Some(Notification::info(format!("Saved {}", path.display())));
+                    self.last_notification = Some(Notification::info(format!(
+                        "{} {}",
+                        lang.t("Saved", "Kaydedildi:"),
+                        path.display()
+                    )));
                 }
                 WorkerEvent::FileCreated { path } => {
-                    self.last_notification =
-                        Some(Notification::info(format!("Created {}", path.display())));
+                    self.last_notification = Some(Notification::info(format!(
+                        "{} {}",
+                        lang.t("Created", "Oluşturuldu:"),
+                        path.display()
+                    )));
                     self.worker.dispatch(WorkerCommand::ScanWorkspace {
                         root: self.workspace_root.clone(),
                     });
@@ -439,19 +475,22 @@ impl FormixApp {
                     }
 
                     let stub_note = if report.user_stub_created {
-                        format!(
-                            " (+ {} oluşturuldu)",
-                            report
-                                .user_stub_path
-                                .file_name()
-                                .and_then(|n| n.to_str())
-                                .unwrap_or("stub")
-                        )
+                        let stub_name = report
+                            .user_stub_path
+                            .file_name()
+                            .and_then(|n| n.to_str())
+                            .unwrap_or("stub");
+                        match lang {
+                            UiLanguage::English => format!(" (+ {stub_name} created)"),
+                            UiLanguage::Turkish => format!(" (+ {stub_name} oluşturuldu)"),
+                        }
                     } else {
-                        " (kullanıcı kodu korundu)".to_string()
+                        lang.t(" (user code preserved)", " (kullanıcı kodu korundu)")
+                            .to_string()
                     };
                     let gen_msg = format!(
-                        "Kod üretildi: {}{stub_note}",
+                        "{}: {}{stub_note}",
+                        lang.t("Code generated", "Kod üretildi"),
                         report.designer_path.display()
                     );
                     self.toasts.success(gen_msg.clone());
@@ -488,7 +527,8 @@ impl FormixApp {
                         path: created.design_file,
                     });
                     self.last_notification = Some(Notification::info(format!(
-                        "Yeni proje oluşturuldu: {} ({})",
+                        "{}: {} ({})",
+                        lang.t("New project created", "Yeni proje oluşturuldu"),
                         created.project_name,
                         created.project_dir.display()
                     )));
@@ -605,9 +645,13 @@ impl FormixApp {
                     if stopped {
                         self.terminal_state.push_styled_output(
                             OutputLineStyle::Stderr,
-                            format!("=== [{label}] Durduruldu ({elapsed_ms} ms) ==="),
+                            format!(
+                                "=== [{label}] {} ({elapsed_ms} ms) ===",
+                                lang.t("Stopped", "Durduruldu")
+                            ),
                         );
-                        self.toasts.warning(format!("{label} durduruldu."));
+                        self.toasts
+                            .warning(format!("{label} {}.", lang.t("stopped", "durduruldu")));
                     } else {
                         let code = exit_code.unwrap_or(-1);
                         let style = if code == 0 {
@@ -617,15 +661,23 @@ impl FormixApp {
                         };
                         self.terminal_state.push_styled_output(
                             style,
-                            format!("=== [{label}] Exit code: {code} ({elapsed_ms} ms) ==="),
+                            format!(
+                                "=== [{label}] {}: {code} ({elapsed_ms} ms) ===",
+                                lang.t("Exit code", "Çıkış kodu")
+                            ),
                         );
                         if is_final {
                             if code == 0 {
-                                self.toasts
-                                    .success(format!("{label} tamamlandı ({elapsed_ms} ms)."));
+                                self.toasts.success(format!(
+                                    "{label} {} ({elapsed_ms} ms).",
+                                    lang.t("completed", "tamamlandı")
+                                ));
                             } else {
-                                self.toasts
-                                    .error(format!("{label} başarısız (Exit code: {code})."));
+                                self.toasts.error(format!(
+                                    "{label} {} ({}: {code}).",
+                                    lang.t("failed", "başarısız"),
+                                    lang.t("Exit code", "Çıkış kodu")
+                                ));
                             }
                         }
                     }
@@ -634,7 +686,10 @@ impl FormixApp {
                     self.process_runner.clear_finished();
                     self.terminal_state.push_styled_output(
                         OutputLineStyle::Error,
-                        format!("=== [{label}] Başlatılamadı: {reason} ==="),
+                        format!(
+                            "=== [{label}] {}: {reason} ===",
+                            lang.t("Failed to start", "Başlatılamadı")
+                        ),
                     );
                     self.toasts.error(format!("{label}: {reason}"));
                     self.last_notification = Some(Notification::error(reason));
@@ -784,16 +839,29 @@ impl FormixApp {
                 UpdateEvent::UpToDate { silent } => {
                     self.update_state = UpdateUiState::Idle;
                     if !silent {
-                        let msg = format!("Formix güncel (v{CURRENT_VERSION}).");
+                        let msg = match lang {
+                            UiLanguage::English => {
+                                format!("Formix is up to date (v{CURRENT_VERSION}).")
+                            }
+                            UiLanguage::Turkish => {
+                                format!("Formix güncel (v{CURRENT_VERSION}).")
+                            }
+                        };
                         self.toasts.info(msg.clone());
                         self.last_notification = Some(Notification::info(msg));
                     }
                 }
                 UpdateEvent::UpdateAvailable { info, silent } => {
-                    let msg = format!(
-                        "Yeni sürüm hazır: {}! Sağ üstteki 'Güncelle' butonuna tıklayın.",
-                        info.tag_name
-                    );
+                    let msg = match lang {
+                        UiLanguage::English => format!(
+                            "New release available: {}! Click 'Update' at the top right.",
+                            info.tag_name
+                        ),
+                        UiLanguage::Turkish => format!(
+                            "Yeni sürüm hazır: {}! Sağ üstteki 'Güncelle' butonuna tıklayın.",
+                            info.tag_name
+                        ),
+                    };
                     self.update_state = UpdateUiState::Available(info);
                     if !silent {
                         self.toasts.success(msg.clone());
@@ -902,13 +970,14 @@ impl FormixApp {
         let Some((pane, tab_id)) = self.pending_close_dirty else {
             return;
         };
+        let lang = self.lang();
         let title = self
             .tabs
             .tabs()
             .iter()
             .find(|t| t.id == tab_id)
             .map(|t| t.title.clone())
-            .unwrap_or_else(|| "Dosya".to_string());
+            .unwrap_or_else(|| lang.t("File", "Dosya").to_string());
         let has_path = self
             .tabs
             .tabs()
@@ -917,29 +986,42 @@ impl FormixApp {
             .is_some_and(|t| t.path.is_some());
 
         let mut close_modal = false;
-        egui::Window::new("Kaydedilmemiş Değişiklikler")
+        egui::Window::new(lang.t("Unsaved Changes", "Kaydedilmemiş Değişiklikler"))
+            .id(egui::Id::new("formix_dirty_close_modal"))
             .collapsible(false)
             .resizable(false)
             .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
             .show(ctx, |ui| {
-                ui.label(format!(
-                    "'{title}' dosyasında kaydedilmemiş değişiklikler var. Kapatmadan önce kaydetmek ister misiniz?"
-                ));
+                ui.label(match lang {
+                    UiLanguage::English => format!(
+                        "'{title}' has unsaved changes. Would you like to save before closing?"
+                    ),
+                    UiLanguage::Turkish => format!(
+                        "'{title}' dosyasında kaydedilmemiş değişiklikler var. Kapatmadan önce kaydetmek ister misiniz?"
+                    ),
+                });
                 ui.add_space(10.0);
                 ui.horizontal(|ui| {
-                    if has_path && ui.button("Kaydet ve Kapat").clicked() {
+                    if has_path
+                        && ui
+                            .button(lang.t("Save & Close", "Kaydet ve Kapat"))
+                            .clicked()
+                    {
                         self.split_panes
-                        .set_active_in_pane(PaneId::Primary, tab_id);
-                    self.tabs.set_active(tab_id);
+                            .set_active_in_pane(PaneId::Primary, tab_id);
+                        self.tabs.set_active(tab_id);
                         self.save_active_tab();
                         self.force_close_tab_in_pane(pane, tab_id);
                         close_modal = true;
                     }
-                    if ui.button("Kaydetmeden Kapat").clicked() {
+                    if ui
+                        .button(lang.t("Close Without Saving", "Kaydetmeden Kapat"))
+                        .clicked()
+                    {
                         self.force_close_tab_in_pane(pane, tab_id);
                         close_modal = true;
                     }
-                    if ui.button("İptal").clicked() {
+                    if ui.button(lang.t("Cancel", "İptal")).clicked() {
                         close_modal = true;
                     }
                 });
@@ -957,6 +1039,7 @@ impl FormixApp {
             &mut self.designer_canvas,
             &self.profiles,
             self.settings.theme,
+            self.settings.language,
             palette,
         );
 
@@ -1043,6 +1126,7 @@ impl FormixApp {
             self.settings.show_line_numbers,
             self.settings.word_wrap,
             self.settings.editor_font_size,
+            self.settings.language,
             palette,
         );
 
@@ -1095,7 +1179,10 @@ impl FormixApp {
             self.split_panes.close_secondary_pane();
         }
         if let Some(copied) = action.copied_path {
-            let msg = format!("Yol kopyalandı: {copied}");
+            let msg = format!(
+                "{}: {copied}",
+                self.lang().t("Path copied", "Yol kopyalandı")
+            );
             self.toasts.info(msg.clone());
             self.last_notification = Some(Notification::info(msg));
         }
@@ -1174,6 +1261,9 @@ impl FormixApp {
 
     fn apply_and_save_settings(&mut self, ctx: &egui::Context) {
         self.settings.sanitize();
+        self.worker.set_language(self.settings.language);
+        self.git_worker.set_language(self.settings.language);
+        self.update_worker.set_language(self.settings.language);
         apply_theme(ctx, self.settings.theme);
         ctx.set_zoom_factor(self.settings.ui_scale);
         self.designer_doc.design.grid_size = self.settings.designer_grid_size;
@@ -1305,7 +1395,11 @@ impl FormixApp {
             }
             Err(err) => {
                 self.last_notification = Some(Notification::error(format!(
-                    "Failed to serialize form design: {err}"
+                    "{}: {err}",
+                    self.lang().t(
+                        "Failed to serialize form design",
+                        "Form tasarımı serileştirilemedi"
+                    )
                 )));
             }
         }
@@ -1369,9 +1463,10 @@ impl FormixApp {
             return;
         };
         let Some(path) = tab.path.clone() else {
-            self.last_notification = Some(Notification::warning(
+            self.last_notification = Some(Notification::warning(self.lang().t(
                 "Untitled buffers do not have a path yet. Create a named file in Explorer first.",
-            ));
+                "Adsız tamponların henüz bir dosya yolu yok. Önce Gezginden adlandırılmış bir dosya oluşturun.",
+            )));
             return;
         };
         let content = tab.buffer.text();
@@ -1380,13 +1475,18 @@ impl FormixApp {
     }
 
     fn trigger_build(&mut self, also_run: bool) {
+        let lang = self.lang();
         // Auto-save active Designer form (and regenerate designer code) before building/running.
         if self.center_mode == CenterMode::Designer && self.designer_doc.is_dirty() {
             if let Some(path) = self.designer_doc.file_path.clone() {
                 if let Ok(json) = self.designer_doc.to_json_pretty() {
                     if let Err(err) = ide_fs::write_string_to_file(&path, &json) {
                         self.last_notification = Some(Notification::error(format!(
-                            "Derleme öncesi form kaydedilemedi: {err}"
+                            "{}: {err}",
+                            lang.t(
+                                "Could not save form before build",
+                                "Derleme öncesi form kaydedilemedi"
+                            )
                         )));
                         return;
                     }
@@ -1415,7 +1515,11 @@ impl FormixApp {
                     let content = tab.buffer.text();
                     if let Err(err) = ide_fs::write_string_to_file(&path, &content) {
                         self.last_notification = Some(Notification::error(format!(
-                            "Derleme öncesi dosya kaydedilemedi: {err}"
+                            "{}: {err}",
+                            lang.t(
+                                "Could not save file before build",
+                                "Derleme öncesi dosya kaydedilemedi"
+                            )
                         )));
                         return;
                     }
@@ -1442,27 +1546,34 @@ impl FormixApp {
 
         // 2. Fall back to single-file language profile commands.
         let Some(tab) = self.tabs.active_tab() else {
-            self.last_notification = Some(Notification::warning(
+            self.last_notification = Some(Notification::warning(lang.t(
+                "Open a project or source file before building.",
                 "Derlemek için önce bir proje veya kaynak dosya açın.",
-            ));
+            )));
             return;
         };
         let Some(path) = tab.path.clone() else {
-            self.last_notification = Some(Notification::warning(
-                "Kaydedilmemiş sekme derlenemez. Önce dosyayı Explorer'dan oluşturun.",
-            ));
+            self.last_notification = Some(Notification::warning(lang.t(
+                "Cannot build an unsaved tab. Create a file in Explorer first.",
+                "Kaydedilmemiş sekme derlenemez. Önce Gezginden bir dosya oluşturun.",
+            )));
             return;
         };
         let Some(profile) = self.profiles.find_for_path(&path).cloned() else {
-            self.last_notification = Some(Notification::warning(format!(
-                "'{}' uzantısı için tanımlı dil profili bulunamadı.",
-                path.display()
-            )));
+            self.last_notification = Some(Notification::warning(match lang {
+                UiLanguage::English => format!("No language profile matched '{}'.", path.display()),
+                UiLanguage::Turkish => format!(
+                    "'{}' uzantısı için tanımlı dil profili bulunamadı.",
+                    path.display()
+                ),
+            }));
             return;
         };
 
         let ctx = CommandContext::new(self.workspace_root.clone(), Some(path));
         let mut steps = Vec::new();
+        let build_word = lang.t("Build", "Derle");
+        let run_word = lang.t("Run", "Çalıştır");
 
         if also_run {
             let run_spec = match BuildTaskSpec::from_profile_run(&profile, &ctx) {
@@ -1478,7 +1589,10 @@ impl FormixApp {
             if !is_self_building_run {
                 match BuildTaskSpec::from_profile_build(&profile, &ctx) {
                     Ok(build_spec) => {
-                        steps.push((format!("Derle ({})", profile.name), build_spec.command));
+                        steps.push((
+                            format!("{build_word} ({})", profile.name),
+                            build_spec.command,
+                        ));
                     }
                     Err(err) => {
                         self.last_notification = Some(Notification::error(err.to_string()));
@@ -1486,11 +1600,14 @@ impl FormixApp {
                     }
                 }
             }
-            steps.push((format!("Çalıştır ({})", profile.name), run_spec.command));
+            steps.push((format!("{run_word} ({})", profile.name), run_spec.command));
         } else {
             match BuildTaskSpec::from_profile_build(&profile, &ctx) {
                 Ok(build_spec) => {
-                    steps.push((format!("Derle ({})", profile.name), build_spec.command));
+                    steps.push((
+                        format!("{build_word} ({})", profile.name),
+                        build_spec.command,
+                    ));
                 }
                 Err(err) => {
                     self.last_notification = Some(Notification::error(err.to_string()));
@@ -1506,20 +1623,28 @@ impl FormixApp {
     }
 
     fn stop_running_process(&mut self) {
+        let lang = self.lang();
         if self.dap_client.is_active() {
             self.dap_client.stop();
             self.dap_status = DapStatus::Terminated;
             self.dap_stack.clear();
             self.dap_locals.clear();
-            self.last_notification = Some(Notification::info("Debug oturumu durduruldu."));
+            self.last_notification = Some(Notification::info(lang.t(
+                "Debug session stopped.",
+                "Hata ayıklama oturumu durduruldu.",
+            )));
             return;
         }
         if self.process_runner.stop() {
-            self.last_notification = Some(Notification::info("Çalışan süreç durduruluyor..."));
+            self.last_notification = Some(Notification::info(lang.t(
+                "Stopping running process...",
+                "Çalışan süreç durduruluyor...",
+            )));
         }
     }
 
     fn start_debug_session(&mut self) {
+        let lang = self.lang();
         let active_path = self.tabs.active_tab().and_then(|t| t.path.clone());
         let profile_opt = active_path
             .as_deref()
@@ -1534,9 +1659,10 @@ impl FormixApp {
             });
 
         let Some(profile) = profile_opt else {
-            self.last_notification = Some(Notification::warning(
+            self.last_notification = Some(Notification::warning(lang.t(
+                "No DAP-enabled language profile found for the active file or workspace.",
                 "Aktif dosya veya çalışma alanı için DAP destekli dil profili bulunamadı.",
-            ));
+            )));
             return;
         };
 
@@ -1576,8 +1702,16 @@ impl FormixApp {
     }
 
     fn switch_workspace(&mut self, new_root: PathBuf) {
+        let lang = self.lang();
         if !new_root.exists() || !new_root.is_dir() {
-            let msg = format!("Çalışma alanı klasörü bulunamadı: {}", new_root.display());
+            let msg = format!(
+                "{}: {}",
+                lang.t(
+                    "Workspace folder not found",
+                    "Çalışma alanı klasörü bulunamadı"
+                ),
+                new_root.display()
+            );
             self.toasts.error(msg.clone());
             self.last_notification = Some(Notification::error(msg));
             return;
@@ -1606,7 +1740,11 @@ impl FormixApp {
 
         self.watcher = WorkspaceWatcher::new(&new_root).ok();
         self.restart_terminal();
-        let msg = format!("Çalışma alanı açıldı: {}", new_root.display());
+        let msg = format!(
+            "{}: {}",
+            lang.t("Workspace opened", "Çalışma alanı açıldı"),
+            new_root.display()
+        );
         self.toasts.info(msg.clone());
         self.last_notification = Some(Notification::info(msg));
     }
@@ -1824,6 +1962,10 @@ impl FormixApp {
                 self.settings.theme = self.settings.theme.next();
                 self.apply_and_save_settings(ctx);
             }
+            CommandId::ToggleLanguage => {
+                self.settings.language = self.settings.language.toggle();
+                self.apply_and_save_settings(ctx);
+            }
             CommandId::OpenSettings => {
                 self.settings_modal.open = true;
             }
@@ -1871,20 +2013,22 @@ impl FormixApp {
             return;
         }
 
+        let lang = self.lang();
         let mut should_create = false;
         let mut should_close = false;
 
-        egui::Window::new("Yeni Proje Oluştur (New Project)")
+        egui::Window::new(lang.t("New Project", "Yeni Proje Oluştur"))
+            .id(egui::Id::new("formix_new_project_modal"))
             .collapsible(false)
             .resizable(false)
             .anchor(egui::Align2::CENTER_CENTER, egui::vec2(0.0, -30.0))
             .fixed_size(egui::vec2(460.0, 315.0))
             .show(ctx, |ui| {
-                ui.label("Proje Adı:");
+                ui.label(lang.t("Project Name:", "Proje Adı:"));
                 let resp = ui.add(
                     egui::TextEdit::singleline(&mut self.new_project_name)
                         .desired_width(f32::INFINITY)
-                        .hint_text("ör. MyDesktopApp"),
+                        .hint_text(lang.t("e.g. MyDesktopApp", "ör. MyDesktopApp")),
                 );
                 if self.new_project_focus {
                     resp.request_focus();
@@ -1893,13 +2037,16 @@ impl FormixApp {
 
                 let sanitized = sanitize_project_name(&self.new_project_name);
                 ui.label(
-                    egui::RichText::new(format!("Sanitize edilmiş ad: {sanitized}"))
-                        .small()
-                        .italics(),
+                    egui::RichText::new(format!(
+                        "{}: {sanitized}",
+                        lang.t("Sanitized name", "Düzenlenmiş ad")
+                    ))
+                    .small()
+                    .italics(),
                 );
 
                 ui.add_space(6.0);
-                ui.label("Hedef Klasör:");
+                ui.label(lang.t("Target Folder:", "Hedef Klasör:"));
                 ui.add(
                     egui::TextEdit::singleline(&mut self.new_project_parent_dir)
                         .desired_width(f32::INFINITY)
@@ -1907,13 +2054,14 @@ impl FormixApp {
                 );
 
                 ui.add_space(8.0);
-                ui.label("Şablon Türü:");
+                ui.label(lang.t("Template:", "Şablon Türü:"));
                 for tpl in ProjectTemplateKind::ALL {
+                    let (tpl_name, tpl_desc) = template_display_and_desc(tpl, lang);
                     let selected = self.new_project_template == tpl;
-                    if ui.radio(selected, tpl.display_name()).clicked() {
+                    if ui.radio(selected, tpl_name).clicked() {
                         self.new_project_template = tpl;
                     }
-                    ui.label(egui::RichText::new(format!("    {}", tpl.description())).small());
+                    ui.label(egui::RichText::new(format!("    {tpl_desc}")).small());
                 }
 
                 if ui.input(|i| i.key_pressed(egui::Key::Enter)) {
@@ -1925,12 +2073,15 @@ impl FormixApp {
                     let valid = !self.new_project_name.trim().is_empty()
                         && !self.new_project_parent_dir.trim().is_empty();
                     if ui
-                        .add_enabled(valid, egui::Button::new("Oluştur (Enter)"))
+                        .add_enabled(
+                            valid,
+                            egui::Button::new(lang.t("Create (Enter)", "Oluştur (Enter)")),
+                        )
                         .clicked()
                     {
                         should_create = true;
                     }
-                    if ui.button("İptal (Esc)").clicked() {
+                    if ui.button(lang.t("Cancel (Esc)", "İptal (Esc)")).clicked() {
                         should_close = true;
                     }
                 });
@@ -1976,22 +2127,31 @@ impl FormixApp {
             return;
         }
 
+        let lang = self.lang();
         let mut should_create = false;
         let mut should_close = false;
 
-        egui::Window::new("Yeni Dosya Oluştur")
+        egui::Window::new(lang.t("New File", "Yeni Dosya Oluştur"))
+            .id(egui::Id::new("formix_new_file_modal"))
             .collapsible(false)
             .resizable(false)
             .anchor(egui::Align2::CENTER_CENTER, egui::vec2(0.0, -40.0))
             .fixed_size(egui::vec2(380.0, 130.0))
             .show(ctx, |ui| {
-                ui.label(format!("Konum: {}", self.workspace_root.display()));
+                ui.label(format!(
+                    "{}: {}",
+                    lang.t("Location", "Konum"),
+                    self.workspace_root.display()
+                ));
                 ui.add_space(4.0);
 
                 let resp = ui.add(
                     egui::TextEdit::singleline(&mut self.new_file_modal_input)
                         .desired_width(f32::INFINITY)
-                        .hint_text("ör. hello.c, src/main.cpp, Program.cs"),
+                        .hint_text(lang.t(
+                            "e.g. hello.c, src/main.cpp, Program.cs",
+                            "ör. hello.c, src/main.cpp, Program.cs",
+                        )),
                 );
 
                 if self.new_file_modal_focus {
@@ -2015,7 +2175,9 @@ impl FormixApp {
 
                 if !quick_exts.is_empty() {
                     ui.horizontal_wrapped(|ui| {
-                        ui.label(egui::RichText::new("Hızlı uzantı:").small());
+                        ui.label(
+                            egui::RichText::new(lang.t("Quick ext:", "Hızlı uzantı:")).small(),
+                        );
                         for ext in quick_exts {
                             if ui.small_button(&ext).clicked() {
                                 apply_extension_chip(&mut self.new_file_modal_input, &ext);
@@ -2029,14 +2191,14 @@ impl FormixApp {
                 ui.horizontal(|ui| {
                     let valid = !self.new_file_modal_input.trim().is_empty();
                     let label = if self.save_design_on_create {
-                        "Kaydet (Enter)"
+                        lang.t("Save (Enter)", "Kaydet (Enter)")
                     } else {
-                        "Oluştur (Enter)"
+                        lang.t("Create (Enter)", "Oluştur (Enter)")
                     };
                     if ui.add_enabled(valid, egui::Button::new(label)).clicked() {
                         should_create = true;
                     }
-                    if ui.button("İptal (Esc)").clicked() {
+                    if ui.button(lang.t("Cancel (Esc)", "İptal (Esc)")).clicked() {
                         should_close = true;
                     }
                 });
@@ -2119,25 +2281,41 @@ impl eframe::App for FormixApp {
         }
         self.handle_shortcuts(ctx);
 
+        let lang = self.lang();
         let palette = ThemePalette::for_mode(self.settings.theme);
 
         // Top menu bar + Build/Run/Stop toolbar
         egui::TopBottomPanel::top("formix_menu_bar").show(ctx, |ui| {
             egui::menu::bar(ui, |ui| {
-                ui.menu_button("File", |ui| {
-                    if ui.button("New Project...").clicked() {
+                ui.menu_button(lang.t("File", "Dosya"), |ui| {
+                    if ui
+                        .button(lang.t("New Project...", "Yeni Proje..."))
+                        .clicked()
+                    {
                         self.open_new_project_modal();
                         ui.close_menu();
                     }
-                    if ui.button("New File... (Ctrl+N)").clicked() {
+                    if ui
+                        .button(lang.t("New File... (Ctrl+N)", "Yeni Dosya... (Ctrl+N)"))
+                        .clicked()
+                    {
                         self.open_new_file_modal();
                         ui.close_menu();
                     }
-                    if ui.button("New Form (.uidesign.json)...").clicked() {
+                    if ui
+                        .button(lang.t(
+                            "New Form (.uidesign.json)...",
+                            "Yeni Form (.uidesign.json)...",
+                        ))
+                        .clicked()
+                    {
                         self.open_new_form_modal();
                         ui.close_menu();
                     }
-                    if ui.button("New Scratch Tab").clicked() {
+                    if ui
+                        .button(lang.t("New Scratch Tab", "Yeni Boş Sekme"))
+                        .clicked()
+                    {
                         let id = self.tabs.new_untitled();
                         self.activate_tab_in_focused(id);
                         if !self.split_panes.secondary_open
@@ -2147,14 +2325,20 @@ impl eframe::App for FormixApp {
                         }
                         ui.close_menu();
                     }
-                    if ui.button("Save Active (Ctrl+S)").clicked() {
+                    if ui
+                        .button(lang.t("Save Active (Ctrl+S)", "Aktif Dosyayı Kaydet (Ctrl+S)"))
+                        .clicked()
+                    {
                         match self.center_mode {
                             CenterMode::Designer => self.save_active_design(),
                             CenterMode::Code => self.save_active_tab(),
                         }
                         ui.close_menu();
                     }
-                    if ui.button("Refresh Workspace").clicked() {
+                    if ui
+                        .button(lang.t("Refresh Workspace", "Çalışma Alanını Yenile"))
+                        .clicked()
+                    {
                         self.worker.dispatch(WorkerCommand::ScanWorkspace {
                             root: self.workspace_root.clone(),
                         });
@@ -2163,49 +2347,80 @@ impl eframe::App for FormixApp {
                         });
                         ui.close_menu();
                     }
-                    if ui.button("Ayarlar (Ctrl+,)...").clicked() {
+                    if ui
+                        .button(lang.t("Settings (Ctrl+,)...", "Ayarlar (Ctrl+,)..."))
+                        .clicked()
+                    {
                         self.settings_modal.open = true;
                         ui.close_menu();
                     }
                     ui.separator();
-                    if ui.button("Exit").clicked() {
+                    if ui.button(lang.t("Exit", "Çıkış")).clicked() {
                         ctx.send_viewport_cmd(egui::ViewportCommand::Close);
                     }
                 });
 
-                ui.menu_button("View", |ui| {
-                    ui.checkbox(&mut self.settings.show_line_numbers, "Line Numbers");
+                ui.menu_button(lang.t("View", "Görünüm"), |ui| {
+                    ui.checkbox(
+                        &mut self.settings.show_line_numbers,
+                        lang.t("Line Numbers", "Satır Numaraları"),
+                    );
                     ui.checkbox(
                         &mut self.settings.show_right_inspector,
-                        "Properties Inspector",
+                        lang.t("Properties Inspector", "Özellikler Paneli"),
                     );
-                    ui.checkbox(&mut self.settings.show_bottom_terminal, "Bottom Panel");
+                    ui.checkbox(
+                        &mut self.settings.show_bottom_terminal,
+                        lang.t("Bottom Panel", "Alt Panel"),
+                    );
                     ui.separator();
                     let next = self.settings.theme.next();
                     if ui
-                        .button(format!("Tema: {}", next.display_name()))
+                        .button(format!(
+                            "{}: {}",
+                            lang.t("Theme", "Tema"),
+                            next.display_name(lang)
+                        ))
                         .clicked()
                     {
                         self.settings.theme = next;
                         self.apply_and_save_settings(ctx);
                         ui.close_menu();
                     }
-                    if ui.button("Ayarlar (Ctrl+,)...").clicked() {
+                    let next_lang = self.settings.language.toggle();
+                    if ui
+                        .button(format!(
+                            "{}: {}",
+                            lang.t("Language", "Dil"),
+                            next_lang.display_name()
+                        ))
+                        .clicked()
+                    {
+                        self.settings.language = next_lang;
+                        self.apply_and_save_settings(ctx);
+                        ui.close_menu();
+                    }
+                    if ui
+                        .button(lang.t("Settings (Ctrl+,)...", "Ayarlar (Ctrl+,)..."))
+                        .clicked()
+                    {
                         self.settings_modal.open = true;
                         ui.close_menu();
                     }
                 });
 
-                ui.menu_button("Profiles", |ui| {
+                ui.menu_button(lang.t("Profiles", "Profiller"), |ui| {
                     if self.profiles.is_empty() {
-                        ui.label("No profiles loaded");
+                        ui.label(lang.t("No profiles loaded", "Yüklü profil yok"));
                     } else {
+                        let grammar_word = lang.t("Grammar", "Gramer");
+                        let none_word = lang.t("none", "yok");
                         for profile in self.profiles.profiles() {
                             ui.label(format!(
-                                "{}  [{}]  (Grammar: {}, LSP: {})",
+                                "{}  [{}]  ({grammar_word}: {}, LSP: {})",
                                 profile.name,
                                 profile.extensions.join(", "),
-                                profile.treesitter_grammar.as_deref().unwrap_or("none"),
+                                profile.treesitter_grammar.as_deref().unwrap_or(none_word),
                                 profile.lsp_command
                             ));
                         }
@@ -2214,7 +2429,10 @@ impl eframe::App for FormixApp {
 
                 ui.separator();
 
-                if ui.small_button("+ Yeni Proje").clicked() {
+                if ui
+                    .small_button(lang.t("+ New Project", "+ Yeni Proje"))
+                    .clicked()
+                {
                     self.open_new_project_modal();
                 }
 
@@ -2241,7 +2459,7 @@ impl eframe::App for FormixApp {
                 if ui
                     .add_enabled(
                         has_build_target && !is_running && !is_debugging,
-                        egui::Button::new("Derle (F7)").small(),
+                        egui::Button::new(lang.t("Build (F7)", "Derle (F7)")).small(),
                     )
                     .clicked()
                 {
@@ -2251,7 +2469,7 @@ impl eframe::App for FormixApp {
                     if ui
                         .add_enabled(
                             has_build_target && !is_running,
-                            egui::Button::new("▶ Çalıştır (F5)").small(),
+                            egui::Button::new(lang.t("▶ Run (F5)", "▶ Çalıştır (F5)")).small(),
                         )
                         .clicked()
                     {
@@ -2260,30 +2478,47 @@ impl eframe::App for FormixApp {
                     if ui
                         .add_enabled(
                             has_build_target && !is_running,
-                            egui::Button::new("Debug (Ctrl+F5)").small(),
+                            egui::Button::new(lang.t(
+                                "Debug (Ctrl+F5)",
+                                "Hata Ayıkla (Ctrl+F5)",
+                            ))
+                            .small(),
                         )
                         .clicked()
                     {
                         self.start_debug_session();
                     }
                 } else {
-                    if ui.small_button("▶ Devam (F5)").clicked() {
+                    if ui
+                        .small_button(lang.t("▶ Continue (F5)", "▶ Devam (F5)"))
+                        .clicked()
+                    {
                         self.dap_client.send(DapCommand::Continue);
                     }
-                    if ui.small_button("Step Over (F10)").clicked() {
+                    if ui
+                        .small_button(lang.t("Step Over (F10)", "Adım Atla (F10)"))
+                        .clicked()
+                    {
                         self.dap_client.send(DapCommand::StepOver);
                     }
-                    if ui.small_button("Step In (F11)").clicked() {
+                    if ui
+                        .small_button(lang.t("Step In (F11)", "İçine Gir (F11)"))
+                        .clicked()
+                    {
                         self.dap_client.send(DapCommand::StepIn);
                     }
-                    if ui.small_button("Step Out (Shift+F11)").clicked() {
+                    if ui
+                        .small_button(lang.t("Step Out (Shift+F11)", "Dışına Çık (Shift+F11)"))
+                        .clicked()
+                    {
                         self.dap_client.send(DapCommand::StepOut);
                     }
                 }
                 if ui
                     .add_enabled(
                         is_running || is_debugging,
-                        egui::Button::new("■ Durdur (Shift+F5)").small(),
+                        egui::Button::new(lang.t("■ Stop (Shift+F5)", "■ Durdur (Shift+F5)"))
+                            .small(),
                     )
                     .clicked()
                 {
@@ -2309,26 +2544,34 @@ impl eframe::App for FormixApp {
                                 ui.add_enabled(
                                     false,
                                     egui::Button::new(
-                                        egui::RichText::new("Kontrol ediliyor...").color(muted),
+                                        egui::RichText::new(
+                                            lang.t("Checking...", "Kontrol ediliyor..."),
+                                        )
+                                        .color(muted),
                                     )
                                     .small(),
                                 );
                             }
                             UpdateUiState::Available(info) => {
-                                let label =
-                                    egui::RichText::new(format!("Güncelle: {}", info.tag_name))
-                                        .strong()
-                                        .color(ok_col);
+                                let label = egui::RichText::new(format!(
+                                    "{}: {}",
+                                    lang.t("Update", "Güncelle"),
+                                    info.tag_name
+                                ))
+                                .strong()
+                                .color(ok_col);
                                 if ui
                                     .add(egui::Button::new(label).small())
-                                    .on_hover_text(
+                                    .on_hover_text(lang.t(
+                                        "One-click download, SHA-256 verify, and restart to update",
                                         "Tek tıkla yeni sürümü indir, SHA-256 doğrula ve yeniden başlat",
-                                    )
+                                    ))
                                     .clicked()
                                 {
                                     self.update_state = UpdateUiState::Installing(format!(
-                                        "{} hazırlanıyor...",
-                                        info.tag_name
+                                        "{} {}",
+                                        info.tag_name,
+                                        lang.t("preparing...", "hazırlanıyor...")
                                     ));
                                     self.update_worker.dispatch(UpdateCommand::Install(info));
                                 }
@@ -2361,6 +2604,7 @@ impl eframe::App for FormixApp {
                     active_lsp.as_ref(),
                     &self.dap_status,
                     self.last_notification.as_ref(),
+                    lang,
                     &palette,
                 );
             });
@@ -2387,6 +2631,7 @@ impl eframe::App for FormixApp {
                         self.terminal_running,
                         self.process_runner.is_running(),
                         self.settings.terminal_font_size,
+                        lang,
                         &palette,
                     )
                 });
@@ -2396,8 +2641,10 @@ impl eframe::App for FormixApp {
             if let Some(line) = term_action.send_line {
                 if let Some(session) = self.terminal_session.as_mut() {
                     if let Err(err) = session.send_line(&line) {
-                        self.last_notification =
-                            Some(Notification::error(format!("Terminal write failed: {err}")));
+                        self.last_notification = Some(Notification::error(format!(
+                            "{}: {err}",
+                            lang.t("Terminal write failed", "Uçbirime yazılamadı")
+                        )));
                     }
                 }
             }
@@ -2465,6 +2712,7 @@ impl eframe::App for FormixApp {
                     self.file_tree.as_ref(),
                     active_path.as_deref(),
                     &self.designer_doc,
+                    lang,
                     &palette,
                 )
             });
@@ -2559,6 +2807,7 @@ impl eframe::App for FormixApp {
                         self.tabs.active_tab(),
                         &mut self.designer_doc,
                         &self.profiles,
+                        lang,
                         &palette,
                     );
                 });
@@ -2568,7 +2817,13 @@ impl eframe::App for FormixApp {
         // Center Editor / Visual Designer panel (single or Split View Primary + Secondary)
         egui::CentralPanel::default().show(ctx, |ui| {
             if let Some(diff_snapshot) = self.git_state.active_diff.clone() {
-                if render_diff_view(ui, &diff_snapshot, &palette, self.settings.editor_font_size) {
+                if render_diff_view(
+                    ui,
+                    &diff_snapshot,
+                    lang,
+                    &palette,
+                    self.settings.editor_font_size,
+                ) {
                     self.git_state.active_diff = None;
                 }
                 return;
@@ -2645,7 +2900,7 @@ impl eframe::App for FormixApp {
                     CenterMode::Code => {
                         if self.split_panes.tabs_for(PaneId::Primary).is_empty() {
                             let recent = self.app_state.recent_workspaces.clone();
-                            let w_action = render_welcome_view(ui, &recent, &palette);
+                            let w_action = render_welcome_view(ui, &recent, lang, &palette);
                             if w_action.new_project {
                                 self.open_new_project_modal();
                             }
@@ -2690,8 +2945,13 @@ impl eframe::App for FormixApp {
             self.apply_and_save_settings(ctx);
         }
 
-        let pal_action =
-            render_palette_overlay(ctx, &mut self.palette_state, &self.indexed_files, &palette);
+        let pal_action = render_palette_overlay(
+            ctx,
+            &mut self.palette_state,
+            &self.indexed_files,
+            self.settings.language,
+            &palette,
+        );
         if let Some(cmd) = pal_action.run_command {
             self.execute_palette_command(cmd, ctx);
         }
@@ -2715,7 +2975,7 @@ impl eframe::App for FormixApp {
             }
         }
 
-        self.toasts.render(ctx, &palette);
+        self.toasts.render(ctx, self.settings.language, &palette);
 
         // Periodic gentle repaint to flush debounced LSP edits and file watcher events.
         ctx.request_repaint_after(Duration::from_millis(120));
@@ -2772,6 +3032,35 @@ fn apply_extension_chip(input: &mut String, ext: &str) {
         _ => PathBuf::from(new_file),
     };
     *input = updated.to_string_lossy().into_owned();
+}
+
+fn template_display_and_desc(
+    tpl: ProjectTemplateKind,
+    lang: UiLanguage,
+) -> (&'static str, &'static str) {
+    match tpl {
+        ProjectTemplateKind::CSharpAvalonia => (
+            lang.t("C# Avalonia Desktop App", "C# Avalonia Masaüstü Uygulaması"),
+            lang.t(
+                ".NET 8 + Avalonia UI cross-platform desktop app with visual form designer",
+                ".NET 8 + Avalonia UI görsel form tasarımcılı çapraz platform masaüstü uygulaması",
+            ),
+        ),
+        ProjectTemplateKind::CppGtk4 => (
+            lang.t("C++ GTK4 Desktop App", "C++ GTK4 Masaüstü Uygulaması"),
+            lang.t(
+                "C++20 + CMake + GTK4 native Linux/cross-platform desktop app",
+                "C++20 + CMake + GTK4 yerel Linux/çapraz platform masaüstü uygulaması",
+            ),
+        ),
+        ProjectTemplateKind::PythonPySide6 => (
+            lang.t("Python PySide6 Desktop App", "Python PySide6 Masaüstü Uygulaması"),
+            lang.t(
+                "Python 3 + PySide6 (Qt 6) cross-platform desktop app with visual form designer",
+                "Python 3 + PySide6 (Qt 6) görsel form tasarımcılı çapraz platform masaüstü uygulaması",
+            ),
+        ),
+    }
 }
 
 fn apply_theme(ctx: &egui::Context, mode: ThemeMode) {

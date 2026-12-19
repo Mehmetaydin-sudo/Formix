@@ -1,6 +1,6 @@
 use crate::panels::git::{render_git_panel, GitPanelAction, GitPanelState};
 use egui::{Color32, RichText, ScrollArea, Sense, Ui};
-use ide_core::ThemePalette;
+use ide_core::{ThemePalette, UiLanguage};
 use ide_designer::{DesignerDocument, WidgetKind};
 use ide_fs::{FsNode, SearchMatch, SearchOptions};
 use std::path::{Path, PathBuf};
@@ -69,6 +69,7 @@ pub fn render_left_panel(
     tree: Option<&FsNode>,
     active_file: Option<&Path>,
     designer_doc: &DesignerDocument,
+    lang: UiLanguage,
     palette: &ThemePalette,
 ) -> ExplorerAction {
     let mut action = ExplorerAction::default();
@@ -88,16 +89,28 @@ pub fn render_left_panel(
         .unwrap_or_else(|| "Git".to_string());
 
     ui.horizontal_wrapped(|ui| {
-        ui.selectable_value(&mut state.active_tab, LeftPanelTab::Explorer, "Explorer");
-        ui.selectable_value(&mut state.active_tab, LeftPanelTab::Search, "Arama");
+        ui.selectable_value(
+            &mut state.active_tab,
+            LeftPanelTab::Explorer,
+            lang.t("Explorer", "Gezgin"),
+        );
+        ui.selectable_value(
+            &mut state.active_tab,
+            LeftPanelTab::Search,
+            lang.t("Search", "Arama"),
+        );
         ui.selectable_value(&mut state.active_tab, LeftPanelTab::Git, git_badge);
-        ui.selectable_value(&mut state.active_tab, LeftPanelTab::Toolbox, "Toolbox");
+        ui.selectable_value(
+            &mut state.active_tab,
+            LeftPanelTab::Toolbox,
+            lang.t("Toolbox", "Araç Kutusu"),
+        );
     });
     ui.separator();
 
     match state.active_tab {
         LeftPanelTab::Git => {
-            action.git_action = render_git_panel(ui, git_state, palette);
+            action.git_action = render_git_panel(ui, git_state, lang, palette);
         }
         LeftPanelTab::Search => {
             let err_col = Color32::from_rgb(
@@ -106,9 +119,12 @@ pub fn render_left_panel(
                 palette.error_color[2],
             );
             ui.label(
-                RichText::new("Proje Geneli Arama (Ctrl+Shift+F)")
-                    .strong()
-                    .small(),
+                RichText::new(lang.t(
+                    "Workspace Search (Ctrl+Shift+F)",
+                    "Proje Geneli Arama (Ctrl+Shift+F)",
+                ))
+                .strong()
+                .small(),
             );
             ui.add_space(4.0);
 
@@ -117,14 +133,14 @@ pub fn render_left_panel(
                 let resp = ui.add(
                     egui::TextEdit::singleline(&mut state.search_query)
                         .desired_width(input_w)
-                        .hint_text("Metin veya Regex..."),
+                        .hint_text(lang.t("Text or Regex...", "Metin veya Regex...")),
                 );
                 if state.search_focus {
                     resp.request_focus();
                     state.search_focus = false;
                 }
                 let enter = resp.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
-                if ui.small_button("Ara").clicked() || enter {
+                if ui.small_button(lang.t("Find", "Ara")).clicked() || enter {
                     state.search_running = true;
                     state.search_error = None;
                     action.run_search = Some((
@@ -140,14 +156,18 @@ pub fn render_left_panel(
 
             ui.horizontal(|ui| {
                 ui.checkbox(&mut state.search_case_sensitive, "Aa")
-                    .on_hover_text("Büyük/Küçük Harf Duyarlı");
+                    .on_hover_text(lang.t("Match Case", "Büyük/Küçük Harf Duyarlı"));
                 ui.checkbox(&mut state.search_use_regex, ".*")
-                    .on_hover_text("Regex Kullan");
+                    .on_hover_text(lang.t("Use Regular Expression", "Regex Kullan"));
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     let status = if state.search_running {
-                        "Aranıyor...".to_string()
+                        lang.t("Searching...", "Aranıyor...").to_string()
                     } else {
-                        format!("{} sonuç", state.search_results.len())
+                        format!(
+                            "{} {}",
+                            state.search_results.len(),
+                            lang.t("results", "sonuç")
+                        )
                     };
                     ui.label(RichText::new(status).small().color(muted));
                 });
@@ -165,10 +185,13 @@ pub fn render_left_panel(
                 .show(ui, |ui| {
                     if state.search_results.is_empty() && !state.search_running {
                         ui.label(
-                            RichText::new("Sonuç yok. Aramak için yazıp Enter'a basın.")
-                                .small()
-                                .italics()
-                                .color(muted),
+                            RichText::new(lang.t(
+                                "No results. Type a query and press Enter.",
+                                "Sonuç yok. Aramak için yazıp Enter'a basın.",
+                            ))
+                            .small()
+                            .italics()
+                            .color(muted),
                         );
                     } else {
                         for m in &state.search_results {
@@ -189,12 +212,16 @@ pub fn render_left_panel(
         }
         LeftPanelTab::Explorer => {
             ui.horizontal(|ui| {
-                ui.label(RichText::new("Workspace").small().color(muted));
+                ui.label(
+                    RichText::new(lang.t("Workspace", "Çalışma Alanı"))
+                        .small()
+                        .color(muted),
+                );
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if ui.small_button("Refresh").clicked() {
+                    if ui.small_button(lang.t("Refresh", "Yenile")).clicked() {
                         action.refresh_tree = true;
                     }
-                    if ui.small_button("+ File").clicked() {
+                    if ui.small_button(lang.t("+ File", "+ Dosya")).clicked() {
                         state.show_new_file_row = !state.show_new_file_row;
                     }
                 });
@@ -207,14 +234,16 @@ pub fn render_left_panel(
                 let response = ui.add(
                     egui::TextEdit::singleline(&mut state.workspace_input)
                         .desired_width(input_w)
-                        .hint_text("Workspace folder path..."),
+                        .hint_text(
+                            lang.t("Workspace folder path...", "Çalışma alanı klasör yolu..."),
+                        ),
                 );
                 if state.workspace_focus {
                     response.request_focus();
                     state.workspace_focus = false;
                 }
                 let submit = response.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
-                if ui.small_button("Open").clicked() || submit {
+                if ui.small_button(lang.t("Open", "Aç")).clicked() || submit {
                     let trimmed = state.workspace_input.trim();
                     if !trimmed.is_empty() {
                         action.change_workspace = Some(PathBuf::from(trimmed));
@@ -229,10 +258,12 @@ pub fn render_left_panel(
                     let resp = ui.add(
                         egui::TextEdit::singleline(&mut state.new_file_input)
                             .desired_width(input_w)
-                            .hint_text("e.g. MainForm.uidesign.json"),
+                            .hint_text(
+                                lang.t("e.g. MainForm.uidesign.json", "ör. MainForm.uidesign.json"),
+                            ),
                     );
                     let enter = resp.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
-                    if ui.small_button("Create").clicked() || enter {
+                    if ui.small_button(lang.t("Create", "Oluştur")).clicked() || enter {
                         let rel = state.new_file_input.trim().to_string();
                         if !rel.is_empty() {
                             action.create_file_relative = Some(rel);
@@ -250,22 +281,29 @@ pub fn render_left_panel(
                 .auto_shrink([false, false])
                 .show(ui, |ui| {
                     if let Some(root) = tree {
-                        render_tree_node(ui, root, active_file, true, palette, &mut action);
+                        render_tree_node(ui, root, active_file, true, lang, palette, &mut action);
                     } else {
                         ui.label(
-                            RichText::new("Scanning workspace...")
-                                .italics()
-                                .color(muted),
+                            RichText::new(
+                                lang.t("Scanning workspace...", "Çalışma alanı taranıyor..."),
+                            )
+                            .italics()
+                            .color(muted),
                         );
                     }
                 });
         }
         LeftPanelTab::Toolbox => {
-            ui.label(RichText::new("Visual Form Toolbox").strong());
             ui.label(
-                RichText::new("Tuvale sürükleyip bırakın veya '+' ile ekleyin.")
-                    .small()
-                    .color(muted),
+                RichText::new(lang.t("Visual Form Toolbox", "Görsel Form Araç Kutusu")).strong(),
+            );
+            ui.label(
+                RichText::new(lang.t(
+                    "Drag onto canvas or click '+' to add.",
+                    "Tuvale sürükleyip bırakın veya '+' ile ekleyin.",
+                ))
+                .small()
+                .color(muted),
             );
             ui.separator();
 
@@ -279,7 +317,8 @@ pub fn render_left_panel(
                             let label = format!("[{}]", kind.display_name());
                             let btn = egui::Button::new(RichText::new(label).color(accent))
                                 .sense(Sense::click_and_drag());
-                            let resp = ui.add(btn).on_hover_text(kind.description());
+                            let desc = widget_description(kind, lang);
+                            let resp = ui.add(btn).on_hover_text(desc);
 
                             if resp.drag_started() {
                                 action.start_toolbox_drag = Some(kind);
@@ -287,14 +326,18 @@ pub fn render_left_panel(
                                 action.quick_add_widget = Some(kind);
                             }
 
-                            ui.label(RichText::new(kind.description()).small().color(muted));
+                            ui.label(RichText::new(desc).small().color(muted));
 
                             ui.with_layout(
                                 egui::Layout::right_to_left(egui::Align::Center),
                                 |ui| {
                                     if ui
                                         .small_button("+")
-                                        .on_hover_text(format!("Add {}", kind.display_name()))
+                                        .on_hover_text(format!(
+                                            "{} {}",
+                                            lang.t("Add", "Ekle:"),
+                                            kind.display_name()
+                                        ))
                                         .clicked()
                                     {
                                         action.quick_add_widget = Some(kind);
@@ -308,7 +351,11 @@ pub fn render_left_panel(
 
             ui.add_space(6.0);
             ui.separator();
-            ui.label(RichText::new("Document Outline").strong().small());
+            ui.label(
+                RichText::new(lang.t("Document Outline", "Belge Anahattı"))
+                    .strong()
+                    .small(),
+            );
             ui.add_space(2.0);
 
             ScrollArea::vertical()
@@ -341,6 +388,7 @@ fn render_tree_node(
     node: &FsNode,
     active_file: Option<&Path>,
     default_open: bool,
+    lang: UiLanguage,
     palette: &ThemePalette,
     action: &mut ExplorerAction,
 ) {
@@ -357,10 +405,15 @@ fn render_tree_node(
                         palette.text_muted[1],
                         palette.text_muted[2],
                     );
-                    ui.label(RichText::new("(empty)").small().italics().color(muted));
+                    ui.label(
+                        RichText::new(lang.t("(empty)", "(boş)"))
+                            .small()
+                            .italics()
+                            .color(muted),
+                    );
                 } else {
                     for child in &node.children {
-                        render_tree_node(ui, child, active_file, false, palette, action);
+                        render_tree_node(ui, child, active_file, false, lang, palette, action);
                     }
                 }
             });
@@ -370,5 +423,28 @@ fn render_tree_node(
         if response.clicked() {
             action.open_file = Some(node.path.clone());
         }
+    }
+}
+
+fn widget_description(kind: WidgetKind, lang: UiLanguage) -> &'static str {
+    match kind {
+        WidgetKind::Window => lang.t("Top-level form window", "Üst düzey form penceresi"),
+        WidgetKind::Panel => lang.t("Absolute-positioned container", "Sabit konumlu kapsayıcı"),
+        WidgetKind::StackPanel => lang.t(
+            "Flexible horizontal/vertical stack",
+            "Esnek yatay/dikey yığın kapsayıcı",
+        ),
+        WidgetKind::Grid => lang.t(
+            "Responsive row/column grid layout",
+            "Esnek satır/sütun ızgara düzeni",
+        ),
+        WidgetKind::Button => lang.t("Clickable push button", "Tıklanabilir buton"),
+        WidgetKind::Label => lang.t("Static text label", "Sabit metin etiketi"),
+        WidgetKind::TextBox => lang.t("Single-line text input", "Tek satırlı metin kutusu"),
+        WidgetKind::CheckBox => lang.t("Boolean toggle checkbox", "Onay kutusu"),
+        WidgetKind::ComboBox => lang.t("Dropdown selection list", "Açılır seçim listesi"),
+        WidgetKind::Slider => lang.t("Numeric range slider", "Sayısal aralık kaydırıcısı"),
+        WidgetKind::ProgressBar => lang.t("Horizontal progress indicator", "Yatay ilerleme çubuğu"),
+        WidgetKind::ListBox => lang.t("Scrollable item list", "Kaydırılabilir öğe listesi"),
     }
 }
