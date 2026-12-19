@@ -330,11 +330,9 @@ impl WidgetKind {
     pub const fn supported_events(self) -> &'static [&'static str] {
         match self {
             Self::Window => &["on_load", "on_close"],
-            Self::Panel
-            | Self::StackPanel
-            | Self::Grid
-            | Self::GroupBox
-            | Self::ScrollViewer => &["on_click"],
+            Self::Panel | Self::StackPanel | Self::Grid | Self::GroupBox | Self::ScrollViewer => {
+                &["on_click"]
+            }
             Self::TabControl => &["on_selection_changed"],
             Self::Button | Self::LinkButton => &["on_click"],
             Self::ToggleButton => &["on_checked_changed", "on_click"],

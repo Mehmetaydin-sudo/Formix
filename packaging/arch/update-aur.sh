@@ -5,9 +5,9 @@ set -euo pipefail
 # packaging/arch/PKGBUILD-bin and packaging/arch/.SRCINFO-bin automatically.
 #
 # Usage:
-#   ./packaging/arch/update-aur.sh v1.0.0-rc.1
+#   ./packaging/arch/update-aur.sh v1.0.0
 
-TAG="${1:-v1.0.0-rc.1}"
+TAG="${1:-v1.0.0}"
 PKGVER="$(echo "${TAG#v}" | tr -d '-')"
 REPO="Mehmetaydin-sudo/Formix"
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"

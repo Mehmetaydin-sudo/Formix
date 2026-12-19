@@ -11,16 +11,23 @@ pub enum ProjectTemplateKind {
     CSharpAvalonia,
     CppGtk4,
     PythonPySide6,
+    RustEgui,
 }
 
 impl ProjectTemplateKind {
-    pub const ALL: [Self; 3] = [Self::CSharpAvalonia, Self::CppGtk4, Self::PythonPySide6];
+    pub const ALL: [Self; 4] = [
+        Self::CSharpAvalonia,
+        Self::CppGtk4,
+        Self::PythonPySide6,
+        Self::RustEgui,
+    ];
 
     pub const fn display_name(self) -> &'static str {
         match self {
             Self::CSharpAvalonia => "C# Avalonia Desktop (.NET 8)",
             Self::CppGtk4 => "C++ GTK4 Desktop (CMake)",
             Self::PythonPySide6 => "Python PySide6 Desktop (Qt6)",
+            Self::RustEgui => "Rust egui Desktop (eframe)",
         }
     }
 
@@ -33,6 +40,9 @@ impl ProjectTemplateKind {
             Self::PythonPySide6 => {
                 "Cross-platform Python 3 + PySide6 (Qt6) desktop app ready for F5 Run."
             }
+            Self::RustEgui => {
+                "Native pure-Rust eframe/egui desktop app ready for F5 Cargo Build & Run."
+            }
         }
     }
 
@@ -41,6 +51,7 @@ impl ProjectTemplateKind {
             Self::CSharpAvalonia => "csharp_avalonia",
             Self::CppGtk4 => "cpp_gtk4",
             Self::PythonPySide6 => "python_pyside6",
+            Self::RustEgui => "rust_egui",
         }
     }
 }
@@ -99,6 +110,9 @@ pub fn create_project_from_template(
         }
         ProjectTemplateKind::PythonPySide6 => {
             write_python_pyside6_project_files(&project_dir)?;
+        }
+        ProjectTemplateKind::RustEgui => {
+            write_rust_egui_project_files(&project_dir, &project_name)?;
         }
     }
 
@@ -288,6 +302,51 @@ if __name__ == "__main__":
     Ok(())
 }
 
+fn write_rust_egui_project_files(
+    project_dir: &Path,
+    project_name: &str,
+) -> Result<(), CodegenError> {
+    let crate_name = to_snake_case(project_name, "formix_app");
+    let cargo_toml = format!(
+        r#"[package]
+name = "{crate_name}"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+eframe = "0.31"
+"#
+    );
+
+    let main_rs = r#"#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
+mod main_form;
+mod main_form_ui;
+
+fn main() -> eframe::Result<()> {
+    let options = eframe::NativeOptions {
+        viewport: eframe::egui::ViewportBuilder::default()
+            .with_inner_size(main_form_ui::MainFormState::WINDOW_SIZE),
+        ..Default::default()
+    };
+    eframe::run_native(
+        main_form_ui::MainFormState::WINDOW_TITLE,
+        options,
+        Box::new(|_cc| Ok(Box::new(main_form::MainForm::default()))),
+    )
+}
+"#;
+
+    let src_dir = project_dir.join("src");
+    fs::create_dir_all(&src_dir).map_err(|source| CodegenError::CreateDir {
+        path: src_dir.clone(),
+        source,
+    })?;
+    write_file(&project_dir.join("Cargo.toml"), &cargo_toml)?;
+    write_file(&src_dir.join("main.rs"), main_rs)?;
+    Ok(())
+}
+
 fn write_file(path: &Path, content: &str) -> Result<(), CodegenError> {
     fs::write(path, content).map_err(|source| CodegenError::WriteFile {
         path: path.to_path_buf(),
@@ -394,6 +453,39 @@ mod tests {
         let main_py = fs::read_to_string(created.project_dir.join("main.py")).expect("read main");
         assert!(main_py.contains("QApplication"));
         assert!(main_py.contains("MainForm"));
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn scaffolds_complete_rust_egui_desktop_project() {
+        let root = unique_temp_dir("rust");
+        let created =
+            create_project_from_template(&root, "RustDesktopApp", ProjectTemplateKind::RustEgui)
+                .expect("create rust project");
+
+        assert_eq!(created.project_name, "RustDesktopApp");
+        assert_eq!(created.codegen_target, "rust_egui");
+        assert!(created.project_dir.join("Cargo.toml").is_file());
+        assert!(created.project_dir.join("src/main.rs").is_file());
+        assert!(created.project_dir.join("MainForm.uidesign.json").is_file());
+        assert!(created.project_dir.join("src/main_form_ui.rs").is_file());
+        assert!(created.project_dir.join("src/main_form.rs").is_file());
+
+        let cargo =
+            fs::read_to_string(created.project_dir.join("Cargo.toml")).expect("read Cargo.toml");
+        assert!(cargo.contains("name = \"rust_desktop_app\""));
+        assert!(cargo.contains("eframe = \"0.31\""));
+
+        let main_rs =
+            fs::read_to_string(created.project_dir.join("src/main.rs")).expect("read main.rs");
+        assert!(main_rs.contains("eframe::run_native"));
+        assert!(main_rs.contains("main_form::MainForm::default()"));
+
+        let ui_rs = fs::read_to_string(created.project_dir.join("src/main_form_ui.rs"))
+            .expect("read main_form_ui.rs");
+        assert!(ui_rs.contains("pub struct MainFormState"));
+        assert!(ui_rs.contains("form.btn_greet_click();"));
 
         let _ = fs::remove_dir_all(&root);
     }

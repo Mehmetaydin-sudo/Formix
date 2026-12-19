@@ -1,7 +1,7 @@
 # Maintainer: MehmetAydın <161177418+Mehmetaydin-sudo@users.noreply.github.com>
 pkgname=formix-bin
-pkgver=1.0.0rc1
-_tag=v1.0.0-rc.1
+pkgver=1.0.0
+_tag=v1.0.0
 pkgrel=1
 pkgdesc="Universal, modular Rust IDE with a drag-and-drop visual form designer, LSP/DAP, built-in Git, and JSON UI IR (prebuilt binary)"
 arch=('x86_64')
@@ -20,6 +20,7 @@ optdepends=(
     'python: Python runtime for scripts and PySide6 desktop projects'
     'pyside6: Qt6 bindings for generated Python PySide6 desktop applications'
     'pyright: Python language server (pyright-langserver) for LSP diagnostics and completion'
+    'rust-analyzer: Rust language server for LSP diagnostics and completion in Rust egui projects'
 )
 source=("${pkgname}-${pkgver}-x86_64.tar.gz::${url}/releases/download/${_tag}/formix-linux-x86_64.tar.gz")
 sha256sums=('SKIP')

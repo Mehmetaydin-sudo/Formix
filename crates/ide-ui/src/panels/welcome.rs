@@ -57,8 +57,8 @@ pub fn render_welcome_view(
                     );
                     ui.label(
                         RichText::new(lang.t(
-                            "Universal Rust IDE & Visual Form Designer — C, C++, C#, Python",
-                            "Evrensel Rust IDE ve Görsel Form Tasarımcısı — C, C++, C#, Python",
+                            "Universal Rust IDE & Visual Form Designer — C, C++, C#, Python, Rust",
+                            "Evrensel Rust IDE ve Görsel Form Tasarımcısı — C, C++, C#, Python, Rust",
                         ))
                         .color(muted),
                     );
@@ -81,8 +81,8 @@ pub fn render_welcome_view(
                                 card_w,
                                 lang.t("+ New Project", "+ Yeni Proje"),
                                 lang.t(
-                                    "C# Avalonia, C++ GTK4, or Python PySide6",
-                                    "C# Avalonia, C++ GTK4 veya Python PySide6",
+                                    "C# Avalonia, C++ GTK4, Python PySide6, or Rust egui",
+                                    "C# Avalonia, C++ GTK4, Python PySide6 veya Rust egui",
                                 ),
                                 card_bg,
                                 accent,

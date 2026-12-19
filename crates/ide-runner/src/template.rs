@@ -196,6 +196,28 @@ pub fn detect_project_steps(
         return Ok(Some(steps));
     }
 
+    // 4. Rust / Cargo project (`Cargo.toml` in workspace root)
+    if project_dir.join("Cargo.toml").is_file() {
+        let steps = if also_run {
+            vec![(
+                "Çalıştır (Cargo)".to_string(),
+                ResolvedCommand {
+                    program: "cargo".to_string(),
+                    args: vec!["run".to_string()],
+                },
+            )]
+        } else {
+            vec![(
+                "Derle (Cargo)".to_string(),
+                ResolvedCommand {
+                    program: "cargo".to_string(),
+                    args: vec!["build".to_string()],
+                },
+            )]
+        };
+        return Ok(Some(steps));
+    }
+
     Ok(None)
 }
 
@@ -433,5 +455,21 @@ mod tests {
         assert!(py_run[0].1.program == "python" || py_run[0].1.program == "python3");
         assert!(py_run[0].1.args[0].ends_with("main.py"));
         let _ = std::fs::remove_dir_all(&py_dir);
+
+        let rs_dir = std::env::temp_dir().join(format!("formix_runner_rs_{nanos}"));
+        let _ = std::fs::create_dir_all(&rs_dir);
+        std::fs::write(rs_dir.join("Cargo.toml"), "[package]\nname = \"demo\"\n")
+            .expect("write Cargo.toml");
+        let rs_build = detect_project_steps(&rs_dir, false)
+            .expect("detect rust build")
+            .expect("some rust build");
+        assert_eq!(rs_build[0].1.program, "cargo");
+        assert_eq!(rs_build[0].1.args, vec!["build"]);
+        let rs_run = detect_project_steps(&rs_dir, true)
+            .expect("detect rust run")
+            .expect("some rust run");
+        assert_eq!(rs_run[0].1.program, "cargo");
+        assert_eq!(rs_run[0].1.args, vec!["run"]);
+        let _ = std::fs::remove_dir_all(&rs_dir);
     }
 }

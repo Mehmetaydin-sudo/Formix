@@ -429,9 +429,10 @@ fn emit_widget_py(
     for (event_key, handler_raw) in &widget.events {
         let handler = sanitize_ident(handler_raw, "on_event");
         let signal = match (widget.kind, event_key.as_str()) {
-            (WidgetKind::Button | WidgetKind::ToggleButton | WidgetKind::LinkButton, "on_click") => {
-                Some("clicked")
-            }
+            (
+                WidgetKind::Button | WidgetKind::ToggleButton | WidgetKind::LinkButton,
+                "on_click",
+            ) => Some("clicked"),
             (
                 WidgetKind::CheckBox
                 | WidgetKind::RadioButton

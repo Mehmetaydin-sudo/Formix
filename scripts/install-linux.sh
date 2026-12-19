@@ -7,10 +7,10 @@ set -euo pipefail
 #
 # Usage:
 #   curl -fsSL https://raw.githubusercontent.com/Mehmetaydin-sudo/Formix/main/scripts/install-linux.sh | bash
-#   FORMIX_VERSION=v1.0.0-rc.1 curl -fsSL https://raw.githubusercontent.com/Mehmetaydin-sudo/Formix/main/scripts/install-linux.sh | bash
+#   FORMIX_VERSION=v1.0.0 curl -fsSL https://raw.githubusercontent.com/Mehmetaydin-sudo/Formix/main/scripts/install-linux.sh | bash
 
 REPO="Mehmetaydin-sudo/Formix"
-VERSION="${FORMIX_VERSION:-v1.0.0-rc.1}"
+VERSION="${FORMIX_VERSION:-v1.0.0}"
 ARCH="$(uname -m)"
 
 if [[ "${ARCH}" != "x86_64" ]]; then

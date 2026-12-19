@@ -1,0 +1,11 @@
+name = "Rust"
+extensions = [".rs"]
+treesitter_grammar = "rust"
+lsp_command = "rust-analyzer"
+lsp_args = []
+dap_command = "lldb-dap"
+dap_args = []
+build_command = "cargo build"
+run_command = "cargo run"
+supports_designer = true
+codegen_target = "rust_egui"

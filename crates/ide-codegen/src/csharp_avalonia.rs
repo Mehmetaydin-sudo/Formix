@@ -254,7 +254,10 @@ fn emit_widget_init_cs(
             );
             let _ = writeln!(out, "            CornerRadius = new CornerRadius(4),");
         }
-        WidgetKind::ScrollViewer | WidgetKind::TabControl | WidgetKind::Image | WidgetKind::Separator => {}
+        WidgetKind::ScrollViewer
+        | WidgetKind::TabControl
+        | WidgetKind::Image
+        | WidgetKind::Separator => {}
         WidgetKind::Button => {
             let _ = writeln!(
                 out,
@@ -352,7 +355,11 @@ fn emit_widget_init_cs(
         WidgetKind::NumericUpDown => {
             let max_v = widget.max_value.max(widget.min_value + 1.0);
             let val = widget.value.clamp(widget.min_value, max_v);
-            let _ = writeln!(out, "            Minimum = (decimal){:.1},", widget.min_value);
+            let _ = writeln!(
+                out,
+                "            Minimum = (decimal){:.1},",
+                widget.min_value
+            );
             let _ = writeln!(out, "            Maximum = (decimal){:.1},", max_v);
             let _ = writeln!(out, "            Value = (decimal){:.1},", val);
             let _ = writeln!(out, "            FontSize = {:.1},", widget.style.font_size);

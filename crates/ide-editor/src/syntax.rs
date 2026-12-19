@@ -32,6 +32,7 @@ pub enum GrammarId {
     Cpp,
     CSharp,
     Python,
+    Rust,
 }
 
 impl GrammarId {
@@ -41,6 +42,7 @@ impl GrammarId {
             "cpp" | "c++" | "cxx" => Some(Self::Cpp),
             "csharp" | "c-sharp" | "c_sharp" | "c#" => Some(Self::CSharp),
             "python" | "py" => Some(Self::Python),
+            "rust" | "rs" => Some(Self::Rust),
             _ => None,
         }
     }
@@ -51,6 +53,7 @@ impl GrammarId {
             Self::Cpp => tree_sitter_cpp::LANGUAGE.into(),
             Self::CSharp => tree_sitter_c_sharp::LANGUAGE.into(),
             Self::Python => tree_sitter_python::LANGUAGE.into(),
+            Self::Rust => tree_sitter_rust::LANGUAGE.into(),
         }
     }
 }
@@ -190,7 +193,7 @@ fn push_span(spans: &mut Vec<HighlightSpan>, start: usize, end: usize, token_kin
 
 fn classify_compound_node(kind: &str) -> Option<TokenKind> {
     match kind {
-        "comment" => Some(TokenKind::Comment),
+        "comment" | "line_comment" | "block_comment" => Some(TokenKind::Comment),
         "string"
         | "string_literal"
         | "raw_string_literal"
@@ -198,9 +201,8 @@ fn classify_compound_node(kind: &str) -> Option<TokenKind> {
         | "char_literal"
         | "character_literal"
         | "system_lib_string" => Some(TokenKind::String),
-        "number_literal" | "integer_literal" | "real_literal" | "integer" | "float" => {
-            Some(TokenKind::Number)
-        }
+        "number_literal" | "integer_literal" | "float_literal" | "real_literal" | "integer"
+        | "float" => Some(TokenKind::Number),
         _ => None,
     }
 }
@@ -220,7 +222,7 @@ fn classify_leaf_node(node: Node<'_>, source: &str) -> Option<TokenKind> {
 
     // Comments, strings, and numbers that appear directly as leaves.
     match kind {
-        "comment" => return Some(TokenKind::Comment),
+        "comment" | "line_comment" | "block_comment" => return Some(TokenKind::Comment),
         "string_literal_fragment"
         | "string_content"
         | "escape_sequence"
@@ -228,14 +230,16 @@ fn classify_leaf_node(node: Node<'_>, source: &str) -> Option<TokenKind> {
         | "system_lib_string"
         | "\""
         | "'" => return Some(TokenKind::String),
-        "number_literal" | "integer_literal" | "real_literal" | "integer" | "float" => {
+        "number_literal" | "integer_literal" | "float_literal" | "real_literal" | "integer"
+        | "float" => {
             return Some(TokenKind::Number);
         }
         "primitive_type" | "type_identifier" | "predefined_type" | "sized_type_specifier" => {
             return Some(TokenKind::Type);
         }
         "preproc_directive" | "preproc_arg" => return Some(TokenKind::Preprocessor),
-        "true" | "false" | "none" | "null" | "nullptr" | "boolean_literal" | "null_literal" => {
+        "true" | "false" | "none" | "null" | "nullptr" | "boolean_literal" | "null_literal"
+        | "mutable_specifier" | "self" | "crate" | "super" => {
             return Some(TokenKind::Keyword);
         }
         _ => {}
@@ -313,15 +317,25 @@ fn classify_identifier_by_context(node: Node<'_>, kind: &str) -> Option<TokenKin
     let parent_kind = parent.kind();
 
     match parent_kind {
-        // Function/method definitions & declarations in C, C++, C#, Python
+        // Function/method definitions & declarations in C, C++, C#, Python, Rust
         "function_declarator"
         | "function_definition"
+        | "function_item"
+        | "function_signature_item"
         | "method_declaration"
         | "local_function_statement"
         | "constructor_declaration"
         | "destructor_declaration" => {
             if is_name_or_declarator_child(node, parent) {
                 return Some(TokenKind::Function);
+            }
+        }
+        // Rust macro invocations: `println!(...)`, `vec![...]`
+        "macro_invocation" => {
+            if let Some(mac) = parent.child_by_field_name("macro") {
+                if mac.id() == node.id() {
+                    return Some(TokenKind::Function);
+                }
             }
         }
         // Direct function calls: `printf(...)`, `DoWork(...)`, `print(...)`
@@ -463,6 +477,7 @@ fn is_keyword_text(text: &str) -> bool {
             | "final"
             | "finally"
             | "fixed"
+            | "fn"
             | "for"
             | "foreach"
             | "friend"
@@ -471,6 +486,7 @@ fn is_keyword_text(text: &str) -> bool {
             | "global"
             | "goto"
             | "if"
+            | "impl"
             | "implicit"
             | "import"
             | "in"
@@ -480,8 +496,13 @@ fn is_keyword_text(text: &str) -> bool {
             | "internal"
             | "is"
             | "lambda"
+            | "let"
             | "lock"
+            | "loop"
             | "match"
+            | "mod"
+            | "move"
+            | "mut"
             | "mutable"
             | "namespace"
             | "new"
@@ -500,6 +521,7 @@ fn is_keyword_text(text: &str) -> bool {
             | "pass"
             | "private"
             | "protected"
+            | "pub"
             | "public"
             | "raise"
             | "readonly"
@@ -509,19 +531,24 @@ fn is_keyword_text(text: &str) -> bool {
             | "requires"
             | "return"
             | "sealed"
+            | "self"
+            | "Self"
             | "set"
             | "sizeof"
             | "stackalloc"
             | "static"
             | "static_assert"
             | "struct"
+            | "super"
             | "switch"
             | "template"
             | "this"
             | "throw"
+            | "trait"
             | "true"
             | "True"
             | "try"
+            | "type"
             | "typedef"
             | "typeid"
             | "typename"
@@ -530,6 +557,7 @@ fn is_keyword_text(text: &str) -> bool {
             | "union"
             | "unsafe"
             | "unsigned"
+            | "use"
             | "using"
             | "var"
             | "virtual"
@@ -539,6 +567,8 @@ fn is_keyword_text(text: &str) -> bool {
             | "while"
             | "with"
             | "yield"
+            | "crate"
+            | "dyn"
     )
 }
 
@@ -729,5 +759,38 @@ class Greeter:
         assert!(has_token(&spans, src, "\"Merhaba\"", TokenKind::String));
         assert!(has_token(&spans, src, "42", TokenKind::Number));
         assert!(has_token(&spans, src, "return", TokenKind::Keyword));
+    }
+
+    #[test]
+    fn highlights_rust_source_correctly() {
+        let src = r#"// Rust greeting
+pub struct Greeter {
+    pub count: usize,
+}
+
+impl Greeter {
+    pub fn hello(&mut self) -> bool {
+        println!("Merhaba", 42);
+        true
+    }
+}
+"#;
+        let mut hl = TreeSitterHighlighter::new(GrammarId::Rust).expect("Rust grammar");
+        let spans = hl.parse_full(src);
+        assert!(!spans.is_empty());
+        assert!(has_token(
+            &spans,
+            src,
+            "// Rust greeting",
+            TokenKind::Comment
+        ));
+        assert!(has_token(&spans, src, "pub", TokenKind::Keyword));
+        assert!(has_token(&spans, src, "struct", TokenKind::Keyword));
+        assert!(has_token(&spans, src, "Greeter", TokenKind::Type));
+        assert!(has_token(&spans, src, "fn", TokenKind::Keyword));
+        assert!(has_token(&spans, src, "hello", TokenKind::Function));
+        assert!(has_token(&spans, src, "println", TokenKind::Function));
+        assert!(has_token(&spans, src, "\"Merhaba\"", TokenKind::String));
+        assert!(has_token(&spans, src, "42", TokenKind::Number));
     }
 }

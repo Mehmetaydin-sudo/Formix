@@ -238,7 +238,9 @@ mod tests {
 
             let id = format!("{}_{}", kind.id_prefix(), idx + 1);
             assert!(is_valid_widget_id(&id));
-            form.root.children.push(WidgetNode::new(id, kind, 16.0, 16.0));
+            form.root
+                .children
+                .push(WidgetNode::new(id, kind, 16.0, 16.0));
         }
 
         let json = form.to_json_pretty().expect("serialize all tools");
@@ -251,8 +253,11 @@ mod tests {
 
         let grp_id = doc.add_widget_at(WidgetKind::GroupBox, 160.0, 110.0);
         let grp_rect = doc.find_widget_canvas_rect(&grp_id).expect("grp rect");
-        let child_in_grp =
-            doc.add_widget_at(WidgetKind::RadioButton, grp_rect.center_x(), grp_rect.center_y());
+        let child_in_grp = doc.add_widget_at(
+            WidgetKind::RadioButton,
+            grp_rect.center_x(),
+            grp_rect.center_y(),
+        );
         assert_eq!(doc.find_widget(&grp_id).expect("grp").children.len(), 1);
         let child_rect = doc
             .find_widget_canvas_rect(&child_in_grp)
@@ -261,8 +266,11 @@ mod tests {
 
         let tab_id = doc.add_widget_at(WidgetKind::TabControl, 460.0, 130.0);
         let tab_rect = doc.find_widget_canvas_rect(&tab_id).expect("tab rect");
-        let child_in_tab =
-            doc.add_widget_at(WidgetKind::ToggleSwitch, tab_rect.center_x(), tab_rect.center_y());
+        let child_in_tab = doc.add_widget_at(
+            WidgetKind::ToggleSwitch,
+            tab_rect.center_x(),
+            tab_rect.center_y(),
+        );
         assert_eq!(doc.find_widget(&tab_id).expect("tab").children.len(), 1);
         let tab_child_rect = doc
             .find_widget_canvas_rect(&child_in_tab)

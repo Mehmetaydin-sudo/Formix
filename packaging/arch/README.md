@@ -23,7 +23,7 @@ makepkg -p PKGBUILD-bin -si
 
 After the GitHub Release publishes `SHA256SUMS.txt`, you can automatically sync `PKGBUILD-bin` and `.SRCINFO-bin` with:
 ```bash
-./packaging/arch/update-aur.sh v1.0.0-rc.1
+./packaging/arch/update-aur.sh v1.0.0
 ```
 
 Or manually replace `sha256sums=('SKIP')` with `updpkgsums` and regenerate `.SRCINFO`:
@@ -36,7 +36,7 @@ cd aur-formix
 updpkgsums
 makepkg --printsrcinfo > .SRCINFO
 git add PKGBUILD .SRCINFO
-git commit -m "chore: release formix 0.3.0"
+git commit -m "chore: release formix 1.0.0"
 git push
 ```
 
@@ -48,12 +48,12 @@ cd aur-formix-bin
 updpkgsums
 makepkg --printsrcinfo > .SRCINFO
 git add PKGBUILD .SRCINFO
-git commit -m "chore: release formix-bin 0.3.0"
+git commit -m "chore: release formix-bin 1.0.0"
 git push
 ```
 
 ## Installed Files
 - `/usr/bin/formix`
-- `/usr/share/formix/profiles/{c,cpp,csharp,python}.toml`
+- `/usr/share/formix/profiles/{c,cpp,csharp,python,rust}.toml`
 - `/usr/share/applications/formix.desktop`
 - `/usr/share/doc/formix/README.md`

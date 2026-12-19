@@ -5,6 +5,28 @@ All notable changes to **Formix** are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.0.0] - 2026-12-19
+
+### Added
+- **Rust (`egui` / `eframe`) Native Code Generator & Project Template (`rust_egui`):**
+  - Full 26-widget code generation producing auto-regenerated `src/<form>_ui.rs` (`State`, `Handlers` trait, `render_<form>`) alongside protected user logic `src/<form>.rs`.
+  - One-click **Rust egui Desktop (eframe)** template in the New Project Wizard (`Cargo.toml` + `src/main.rs` + `MainForm.uidesign.json`).
+  - Automatic `Cargo.toml` Build (`cargo build`) and Run (`cargo run`) detection in `ide-runner`.
+  - Built-in `profiles/rust.toml` (`rust-analyzer`, `lldb-dap`) and incremental `tree-sitter-rust` syntax highlighting.
+- **Drag-into-Container Reparenting (`ide-designer`, `ide-ui`):** Drag existing widgets directly onto `Panel`, `StackPanel`, `Grid`, `GroupBox`, `ScrollViewer`, or `TabControl` (or back out to `Window`) with live green drop-target highlights, cycle prevention, local coordinate preservation, and atomic Undo/Redo.
+- **In-Editor Find & Replace (`Ctrl+F` / `Ctrl+H`):** Match counter, `Enter`/`Shift+Enter` navigation, Case-Sensitive (`Aa`) & Regex (`.*`) toggles, single Replace, and Replace All.
+- **26 Categorized Toolbox Controls:** Expanded the Visual Form Designer toolbox across *Layout & Containers*, *Buttons & Actions*, *Inputs & Selection*, and *Display & Data* (`GroupBox`, `ScrollViewer`, `TabControl`, `ToggleButton`, `LinkButton`, `TextArea`, `PasswordBox`, `NumericUpDown`, `RadioButton`, `ToggleSwitch`, `DatePicker`, `Image`, `Separator`, `TreeView`, `StatusBar`) with full codegen support across C# Avalonia, C++ GTK4, Python PySide6, and Rust egui.
+- **Bilingual Localization (English & Turkish):** Complete runtime UI language switching via Settings (`Ctrl+,`).
+- **One-Click Self-Updater:** Background GitHub Releases update checker with top-right update button (shown only when a newer version is available) and SHA-256 verification.
+- **One-Line Cross-Platform Installers:** Added `scripts/install-windows.ps1` / `uninstall-windows.ps1` (with SHA-256 verification, User PATH setup, and Start Menu shortcut) alongside `scripts/install-linux.sh` / `uninstall-linux.sh`.
+- **Automated CI Pipeline (`.github/workflows/ci.yml`):** Enforces `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, and `cargo test --workspace --locked` on Linux and Windows.
+- **README Showcase Media:** Added interactive `demo.gif`, 1080p60 `demo.mp4`, `split-view.png`, and `welcome.png` under `docs/assets/`.
+
+### Changed
+- Improved UI typography, system font loading, high-contrast palettes, toolbox cards, and two-row responsive designer toolbar.
+- Hardened Git unicode/path safety, LSP/DAP bounds handling, Avalonia/GTK4 codegen edge cases, and self-updater retries.
+- Synchronized workspace, Arch AUR (`PKGBUILD`, `PKGBUILD-bin`, `.SRCINFO*`), and installer scripts to `1.0.0`.
+
 ## [1.0.0-rc.1] - 2026-12-19
 
 ### Added

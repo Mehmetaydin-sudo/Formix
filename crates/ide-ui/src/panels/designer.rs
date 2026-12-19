@@ -37,6 +37,7 @@ pub enum DesignerDragMode {
 pub struct DesignerCanvasState {
     pub drag_mode: DesignerDragMode,
     pub active_guides: Vec<SnapGuide>,
+    pub drop_target_container: Option<(String, CanvasRect)>,
     pub dragging_toolbox_kind: Option<WidgetKind>,
     pub show_json_preview: bool,
     pub selected_codegen_target: String,
@@ -48,6 +49,7 @@ impl Default for DesignerCanvasState {
         Self {
             drag_mode: DesignerDragMode::None,
             active_guides: Vec::new(),
+            drop_target_container: None,
             dragging_toolbox_kind: None,
             show_json_preview: false,
             selected_codegen_target: "csharp_avalonia".to_string(),
@@ -732,6 +734,35 @@ fn render_interactive_canvas(
         }
     }
 
+    // Highlight target container when dragging widgets over a different parent container.
+    if let Some((ref target_id, target_crect)) = state.drop_target_container {
+        let target_screen = Rect::from_min_max(
+            to_screen(target_crect.x, target_crect.y),
+            to_screen(
+                target_crect.x + target_crect.width,
+                target_crect.y + target_crect.height,
+            ),
+        );
+        let drop_col = Color32::from_rgb(63, 185, 80);
+        painter.rect_filled(
+            target_screen,
+            CornerRadius::same(4),
+            Color32::from_rgba_unmultiplied(63, 185, 80, 26),
+        );
+        painter.rect_stroke(
+            target_screen,
+            CornerRadius::same(4),
+            Stroke::new(2.0_f32, drop_col),
+            StrokeKind::Inside,
+        );
+        let label = format!("↳ {target_id}");
+        let galley = painter.layout_no_wrap(label, FontId::monospace(11.0), Color32::WHITE);
+        let tag_pos = Pos2::new(target_screen.min.x + 4.0, target_screen.min.y + 4.0);
+        let tag_bg = Rect::from_min_size(tag_pos, galley.size() + Vec2::new(8.0, 3.0));
+        painter.rect_filled(tag_bg, CornerRadius::same(3), drop_col);
+        painter.galley(tag_pos + Vec2::new(4.0, 1.5), galley, Color32::WHITE);
+    }
+
     // Draw active marquee multi-selection rectangle.
     if let DesignerDragMode::Marquee {
         start_canvas,
@@ -945,6 +976,14 @@ fn render_interactive_canvas(
                     let dx = current_canvas.x - drag_origin_canvas.x;
                     let dy = current_canvas.y - drag_origin_canvas.y;
                     state.active_guides = doc.move_group_from(start_positions, dx, dy);
+                    let moving_ids: Vec<String> = start_positions
+                        .iter()
+                        .map(|(id, _, _)| id.clone())
+                        .collect();
+                    let current_parent = moving_ids.first().and_then(|id| doc.find_parent_id(id));
+                    state.drop_target_container = doc
+                        .find_drop_container_for(&moving_ids, current_canvas.x, current_canvas.y)
+                        .filter(|(cid, _)| current_parent.as_deref() != Some(cid.as_str()));
                 }
                 DesignerDragMode::Resizing {
                     id,
@@ -970,23 +1009,37 @@ fn render_interactive_canvas(
     }
 
     if response.drag_stopped() {
-        if let DesignerDragMode::Marquee {
-            start_canvas,
-            current_canvas,
-        } = state.drag_mode
-        {
-            let marquee = CanvasRect {
-                x: start_canvas.x.min(current_canvas.x),
-                y: start_canvas.y.min(current_canvas.y),
-                width: (current_canvas.x - start_canvas.x).abs(),
-                height: (current_canvas.y - start_canvas.y).abs(),
-            };
-            if marquee.width > 4.0 || marquee.height > 4.0 {
-                doc.select_in_rect(marquee);
+        match &state.drag_mode {
+            DesignerDragMode::Moving {
+                start_positions, ..
+            } => {
+                if let Some((target_id, _)) = state.drop_target_container.take() {
+                    let moving_ids: Vec<String> = start_positions
+                        .iter()
+                        .map(|(id, _, _)| id.clone())
+                        .collect();
+                    let _ = doc.reparent_widgets(&moving_ids, &target_id);
+                }
             }
+            DesignerDragMode::Marquee {
+                start_canvas,
+                current_canvas,
+            } => {
+                let marquee = CanvasRect {
+                    x: start_canvas.x.min(current_canvas.x),
+                    y: start_canvas.y.min(current_canvas.y),
+                    width: (current_canvas.x - start_canvas.x).abs(),
+                    height: (current_canvas.y - start_canvas.y).abs(),
+                };
+                if marquee.width > 4.0 || marquee.height > 4.0 {
+                    doc.select_in_rect(marquee);
+                }
+            }
+            DesignerDragMode::Resizing { .. } | DesignerDragMode::None => {}
         }
         state.drag_mode = DesignerDragMode::None;
         state.active_guides.clear();
+        state.drop_target_container = None;
     }
 
     double_click_generate
@@ -1140,10 +1193,8 @@ fn paint_widget_recursive(
                 alpha_scale,
             );
             let title_h = (16.0 * zoom).clamp(10.0, 24.0);
-            let box_rect = Rect::from_min_max(
-                Pos2::new(rect.min.x, rect.min.y + title_h * 0.5),
-                rect.max,
-            );
+            let box_rect =
+                Rect::from_min_max(Pos2::new(rect.min.x, rect.min.y + title_h * 0.5), rect.max);
             painter.rect_filled(box_rect, CornerRadius::same(4), bg);
             painter.rect_stroke(
                 box_rect,
@@ -1199,7 +1250,10 @@ fn paint_widget_recursive(
             );
             let thumb = Rect::from_min_size(
                 Pos2::new(track.min.x + 1.0, track.min.y + 4.0),
-                Vec2::new((track.width() - 2.0).max(2.0), (track.height() * 0.42).max(12.0)),
+                Vec2::new(
+                    (track.width() - 2.0).max(2.0),
+                    (track.height() * 0.42).max(12.0),
+                ),
             );
             painter.rect_filled(
                 thumb,
@@ -1226,10 +1280,7 @@ fn paint_widget_recursive(
                 alpha_scale,
             );
             let tab_h = (24.0 * zoom).clamp(14.0, 34.0);
-            let body_rect = Rect::from_min_max(
-                Pos2::new(rect.min.x, rect.min.y + tab_h),
-                rect.max,
-            );
+            let body_rect = Rect::from_min_max(Pos2::new(rect.min.x, rect.min.y + tab_h), rect.max);
             painter.rect_filled(body_rect, CornerRadius::same(3), bg);
             painter.rect_stroke(
                 body_rect,
@@ -1247,7 +1298,8 @@ fn paint_widget_recursive(
             let mut tx = rect.min.x + 2.0 * zoom;
             let tab_font = FontId::proportional((11.0 * zoom).clamp(8.0, 16.0));
             for (idx, title) in tabs.iter().enumerate() {
-                let tw = ((title.len() as f32 * 7.0 + 22.0) * zoom).clamp(42.0 * zoom, 120.0 * zoom);
+                let tw =
+                    ((title.len() as f32 * 7.0 + 22.0) * zoom).clamp(42.0 * zoom, 120.0 * zoom);
                 if tx + 20.0 > rect.max.x {
                     break;
                 }
@@ -1264,7 +1316,11 @@ fn paint_widget_recursive(
                         ThemeMode::Light => Color32::from_rgb(222, 227, 236),
                     }
                 };
-                painter.rect_filled(t_rect, CornerRadius::same(3), apply_alpha(t_bg, alpha_scale));
+                painter.rect_filled(
+                    t_rect,
+                    CornerRadius::same(3),
+                    apply_alpha(t_bg, alpha_scale),
+                );
                 painter.rect_stroke(
                     t_rect,
                     CornerRadius::same(3),
@@ -1310,21 +1366,18 @@ fn paint_widget_recursive(
         }
         WidgetKind::ToggleButton => {
             let bg = apply_alpha(
-                node.style
-                    .background
-                    .map(color32)
-                    .unwrap_or_else(|| {
-                        if node.checked {
-                            color32(palette.accent)
-                        } else {
-                            match theme_mode {
-                                ThemeMode::Dark | ThemeMode::HighContrast => {
-                                    Color32::from_rgb(46, 54, 68)
-                                }
-                                ThemeMode::Light => Color32::from_rgb(224, 230, 240),
+                node.style.background.map(color32).unwrap_or_else(|| {
+                    if node.checked {
+                        color32(palette.accent)
+                    } else {
+                        match theme_mode {
+                            ThemeMode::Dark | ThemeMode::HighContrast => {
+                                Color32::from_rgb(46, 54, 68)
                             }
+                            ThemeMode::Light => Color32::from_rgb(224, 230, 240),
                         }
-                    }),
+                    }
+                }),
                 alpha_scale,
             );
             painter.rect_filled(rect, CornerRadius::same(4), bg);
@@ -1525,7 +1578,10 @@ fn paint_widget_recursive(
             let div_x = rect.max.x - spin_w;
             let border = Stroke::new(1.0_f32, Color32::from_rgb(80, 90, 110));
             painter.line_segment(
-                [Pos2::new(div_x, rect.min.y + 1.0), Pos2::new(div_x, rect.max.y - 1.0)],
+                [
+                    Pos2::new(div_x, rect.min.y + 1.0),
+                    Pos2::new(div_x, rect.max.y - 1.0),
+                ],
                 border,
             );
             painter.line_segment(
@@ -1540,10 +1596,34 @@ fn paint_widget_recursive(
             let dn_y = rect.min.y + rect.height() * 0.72;
             let s = (3.0 * zoom).clamp(2.0, 5.0);
             let arrow_st = Stroke::new((1.2_f32 * zoom).clamp(1.0, 2.0), muted);
-            painter.line_segment([Pos2::new(cx - s, up_y + s * 0.4), Pos2::new(cx, up_y - s * 0.5)], arrow_st);
-            painter.line_segment([Pos2::new(cx, up_y - s * 0.5), Pos2::new(cx + s, up_y + s * 0.4)], arrow_st);
-            painter.line_segment([Pos2::new(cx - s, dn_y - s * 0.4), Pos2::new(cx, dn_y + s * 0.5)], arrow_st);
-            painter.line_segment([Pos2::new(cx, dn_y + s * 0.5), Pos2::new(cx + s, dn_y - s * 0.4)], arrow_st);
+            painter.line_segment(
+                [
+                    Pos2::new(cx - s, up_y + s * 0.4),
+                    Pos2::new(cx, up_y - s * 0.5),
+                ],
+                arrow_st,
+            );
+            painter.line_segment(
+                [
+                    Pos2::new(cx, up_y - s * 0.5),
+                    Pos2::new(cx + s, up_y + s * 0.4),
+                ],
+                arrow_st,
+            );
+            painter.line_segment(
+                [
+                    Pos2::new(cx - s, dn_y - s * 0.4),
+                    Pos2::new(cx, dn_y + s * 0.5),
+                ],
+                arrow_st,
+            );
+            painter.line_segment(
+                [
+                    Pos2::new(cx, dn_y + s * 0.5),
+                    Pos2::new(cx + s, dn_y - s * 0.4),
+                ],
+                arrow_st,
+            );
         }
         WidgetKind::CheckBox => {
             let box_sz = (16.0 * zoom).clamp(10.0, 24.0);
@@ -1716,19 +1796,31 @@ fn paint_widget_recursive(
             let base_y = cy + icon_h * 0.35;
             let st = Stroke::new(1.3_f32, muted);
             painter.line_segment(
-                [Pos2::new(cx - icon_w * 0.5, base_y), Pos2::new(cx - icon_w * 0.12, base_y - icon_h * 0.75)],
+                [
+                    Pos2::new(cx - icon_w * 0.5, base_y),
+                    Pos2::new(cx - icon_w * 0.12, base_y - icon_h * 0.75),
+                ],
                 st,
             );
             painter.line_segment(
-                [Pos2::new(cx - icon_w * 0.12, base_y - icon_h * 0.75), Pos2::new(cx + icon_w * 0.15, base_y - icon_h * 0.25)],
+                [
+                    Pos2::new(cx - icon_w * 0.12, base_y - icon_h * 0.75),
+                    Pos2::new(cx + icon_w * 0.15, base_y - icon_h * 0.25),
+                ],
                 st,
             );
             painter.line_segment(
-                [Pos2::new(cx + icon_w * 0.15, base_y - icon_h * 0.25), Pos2::new(cx + icon_w * 0.3, base_y - icon_h * 0.55)],
+                [
+                    Pos2::new(cx + icon_w * 0.15, base_y - icon_h * 0.25),
+                    Pos2::new(cx + icon_w * 0.3, base_y - icon_h * 0.55),
+                ],
                 st,
             );
             painter.line_segment(
-                [Pos2::new(cx + icon_w * 0.3, base_y - icon_h * 0.55), Pos2::new(cx + icon_w * 0.5, base_y)],
+                [
+                    Pos2::new(cx + icon_w * 0.3, base_y - icon_h * 0.55),
+                    Pos2::new(cx + icon_w * 0.5, base_y),
+                ],
                 st,
             );
             painter.circle_stroke(
@@ -1756,7 +1848,10 @@ fn paint_widget_recursive(
             );
             let cy = rect.center().y;
             painter.line_segment(
-                [Pos2::new(rect.min.x + 2.0, cy), Pos2::new(rect.max.x - 2.0, cy)],
+                [
+                    Pos2::new(rect.min.x + 2.0, cy),
+                    Pos2::new(rect.max.x - 2.0, cy),
+                ],
                 Stroke::new((1.5_f32 * zoom).clamp(1.0, 3.0), line_col),
             );
         }

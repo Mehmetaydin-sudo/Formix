@@ -338,7 +338,7 @@ codegen_target = "csharp-avalonia"
             .expect("workspace profiles/ directory should load");
 
         assert!(registry.warnings().is_empty());
-        assert_eq!(registry.len(), 4);
+        assert_eq!(registry.len(), 5);
         let c = registry
             .find_for_path(Path::new("main.c"))
             .expect("C profile");
@@ -359,5 +359,11 @@ codegen_target = "csharp-avalonia"
             .expect("Python profile");
         assert_eq!(py.treesitter_grammar.as_deref(), Some("python"));
         assert_eq!(py.codegen_target, "python_pyside6");
+
+        let rs = registry
+            .find_for_path(Path::new("main.rs"))
+            .expect("Rust profile");
+        assert_eq!(rs.treesitter_grammar.as_deref(), Some("rust"));
+        assert_eq!(rs.codegen_target, "rust_egui");
     }
 }

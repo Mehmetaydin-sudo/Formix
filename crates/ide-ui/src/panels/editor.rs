@@ -16,6 +16,87 @@ pub enum CenterMode {
     Designer,
 }
 
+/// Interactive state for the in-editor Find & Replace bar (`Ctrl+F` / `Ctrl+H`).
+#[derive(Debug, Default)]
+pub struct EditorFindState {
+    pub open: bool,
+    pub show_replace: bool,
+    pub focus_find: bool,
+    pub query: String,
+    pub replacement: String,
+    pub case_sensitive: bool,
+    pub use_regex: bool,
+    pub active_match: usize,
+}
+
+impl EditorFindState {
+    pub fn open_find(&mut self) {
+        self.open = true;
+        self.show_replace = false;
+        self.focus_find = true;
+    }
+
+    pub fn open_replace(&mut self) {
+        self.open = true;
+        self.show_replace = true;
+        self.focus_find = true;
+    }
+
+    pub fn close(&mut self) {
+        self.open = false;
+        self.focus_find = false;
+    }
+}
+
+/// Finds all non-overlapping UTF-8 byte ranges `(start, end)` matching `query` in `text`.
+pub fn find_matches(
+    text: &str,
+    query: &str,
+    case_sensitive: bool,
+    use_regex: bool,
+) -> Result<Vec<(usize, usize)>, String> {
+    if query.is_empty() {
+        return Ok(Vec::new());
+    }
+    let pattern = if use_regex {
+        query.to_string()
+    } else {
+        regex::escape(query)
+    };
+    let re = regex::RegexBuilder::new(&pattern)
+        .case_insensitive(!case_sensitive)
+        .build()
+        .map_err(|e| e.to_string())?;
+    Ok(re
+        .find_iter(text)
+        .filter(|m| m.start() < m.end())
+        .map(|m| (m.start(), m.end()))
+        .collect())
+}
+
+/// Replaces all non-overlapping matches in `text` and returns `(updated_text, replaced_count)`.
+pub fn replace_all_matches(
+    text: &str,
+    query: &str,
+    replacement: &str,
+    case_sensitive: bool,
+    use_regex: bool,
+) -> Result<(String, usize), String> {
+    let matches = find_matches(text, query, case_sensitive, use_regex)?;
+    if matches.is_empty() {
+        return Ok((text.to_string(), 0));
+    }
+    let mut out = String::with_capacity(text.len());
+    let mut last = 0usize;
+    for &(start, end) in &matches {
+        out.push_str(&text[last..start]);
+        out.push_str(replacement);
+        last = end;
+    }
+    out.push_str(&text[last..]);
+    Ok((out, matches.len()))
+}
+
 /// Interactive state for the floating LSP autocomplete popup.
 #[derive(Debug, Default)]
 pub struct CompletionPopupState {
@@ -83,6 +164,7 @@ pub fn render_editor_panel(
     active_breakpoints: &[u32],
     paused_line: Option<u32>,
     completion_popup: &mut CompletionPopupState,
+    find_state: &mut EditorFindState,
     pending_jump: &mut Option<LspPosition>,
     center_mode: &mut CenterMode,
     show_line_numbers: bool,
@@ -346,6 +428,218 @@ pub fn render_editor_panel(
         });
         ui.separator();
 
+        // In-editor Find & Replace bar (`Ctrl+F` / `Ctrl+H`) in the focused pane.
+        let mut find_select_range: Option<(usize, usize)> = None;
+        if is_focused && find_state.open {
+            if ui.input(|i| i.key_pressed(egui::Key::Escape)) {
+                find_state.close();
+            } else {
+                let matches_result = find_matches(
+                    &tab.edit_cache,
+                    &find_state.query,
+                    find_state.case_sensitive,
+                    find_state.use_regex,
+                );
+                let (matches, regex_err) = match matches_result {
+                    Ok(m) => (m, None),
+                    Err(e) => (Vec::new(), Some(e)),
+                };
+                if !matches.is_empty() {
+                    find_state.active_match %= matches.len();
+                } else {
+                    find_state.active_match = 0;
+                }
+
+                egui::Frame::group(ui.style())
+                    .inner_margin(egui::Margin::symmetric(8, 5))
+                    .show(ui, |ui| {
+                        ui.horizontal(|ui| {
+                            let toggle_icon = if find_state.show_replace {
+                                "▾"
+                            } else {
+                                "▸"
+                            };
+                            if ui
+                                .small_button(toggle_icon)
+                                .on_hover_text(
+                                    lang.t(
+                                        "Toggle Replace (Ctrl+H)",
+                                        "Değiştirmeyi Aç/Kapat (Ctrl+H)",
+                                    ),
+                                )
+                                .clicked()
+                            {
+                                find_state.show_replace = !find_state.show_replace;
+                            }
+
+                            let find_resp = ui.add(
+                                egui::TextEdit::singleline(&mut find_state.query)
+                                    .desired_width(200.0)
+                                    .hint_text(lang.t("Find in file...", "Dosyada bul...")),
+                            );
+                            if find_state.focus_find {
+                                find_resp.request_focus();
+                                find_state.focus_find = false;
+                            }
+
+                            let enter_next = find_resp.has_focus()
+                                && ui.input(|i| {
+                                    i.key_pressed(egui::Key::Enter) && !i.modifiers.shift
+                                });
+                            let shift_enter_prev = find_resp.has_focus()
+                                && ui.input(|i| {
+                                    i.key_pressed(egui::Key::Enter) && i.modifiers.shift
+                                });
+
+                            if ui
+                                .selectable_label(find_state.case_sensitive, "Aa")
+                                .on_hover_text(lang.t("Match Case", "Büyük/Küçük Harf Duyarlı"))
+                                .clicked()
+                            {
+                                find_state.case_sensitive = !find_state.case_sensitive;
+                            }
+                            if ui
+                                .selectable_label(find_state.use_regex, ".*")
+                                .on_hover_text(
+                                    lang.t(
+                                        "Use Regular Expression",
+                                        "Düzenli İfade (Regex) Kullan",
+                                    ),
+                                )
+                                .clicked()
+                            {
+                                find_state.use_regex = !find_state.use_regex;
+                            }
+
+                            if let Some(err) = &regex_err {
+                                ui.label(
+                                    RichText::new(lang.t("Regex error", "Regex hatası"))
+                                        .small()
+                                        .color(color32(palette.error_color)),
+                                )
+                                .on_hover_text(err);
+                            } else {
+                                let count_text = if find_state.query.is_empty() {
+                                    String::new()
+                                } else if matches.is_empty() {
+                                    lang.t("No results", "Sonuç yok").to_string()
+                                } else {
+                                    format!("{} / {}", find_state.active_match + 1, matches.len())
+                                };
+                                ui.label(RichText::new(count_text).small().color(muted));
+                            }
+
+                            let prev_clicked = ui
+                                .small_button("▲")
+                                .on_hover_text(lang.t(
+                                    "Previous Match (Shift+Enter)",
+                                    "Önceki Eşleşme (Shift+Enter)",
+                                ))
+                                .clicked()
+                                || shift_enter_prev;
+                            let next_clicked = ui
+                                .small_button("▼")
+                                .on_hover_text(
+                                    lang.t("Next Match (Enter)", "Sonraki Eşleşme (Enter)"),
+                                )
+                                .clicked()
+                                || enter_next;
+
+                            if !matches.is_empty() {
+                                if next_clicked {
+                                    find_state.active_match =
+                                        (find_state.active_match + 1) % matches.len();
+                                    let (s, e) = matches[find_state.active_match];
+                                    find_select_range = Some((
+                                        utf8_offset_to_char_index(&tab.edit_cache, s),
+                                        utf8_offset_to_char_index(&tab.edit_cache, e),
+                                    ));
+                                } else if prev_clicked {
+                                    find_state.active_match = if find_state.active_match == 0 {
+                                        matches.len() - 1
+                                    } else {
+                                        find_state.active_match - 1
+                                    };
+                                    let (s, e) = matches[find_state.active_match];
+                                    find_select_range = Some((
+                                        utf8_offset_to_char_index(&tab.edit_cache, s),
+                                        utf8_offset_to_char_index(&tab.edit_cache, e),
+                                    ));
+                                }
+                            }
+
+                            ui.with_layout(
+                                egui::Layout::right_to_left(egui::Align::Center),
+                                |ui| {
+                                    if ui
+                                        .small_button("✕")
+                                        .on_hover_text(lang.t("Close (Esc)", "Kapat (Esc)"))
+                                        .clicked()
+                                    {
+                                        find_state.close();
+                                    }
+                                },
+                            );
+                        });
+
+                        if find_state.show_replace && find_state.open {
+                            ui.horizontal(|ui| {
+                                ui.add_space(22.0);
+                                ui.add(
+                                    egui::TextEdit::singleline(&mut find_state.replacement)
+                                        .desired_width(200.0)
+                                        .hint_text(
+                                            lang.t("Replace with...", "Bununla değiştir..."),
+                                        ),
+                                );
+
+                                let can_replace = !matches.is_empty();
+                                if ui
+                                    .add_enabled(
+                                        can_replace,
+                                        egui::Button::new(lang.t("Replace", "Değiştir")).small(),
+                                    )
+                                    .clicked()
+                                {
+                                    let (s, e) = matches[find_state.active_match];
+                                    tab.edit_cache.replace_range(s..e, &find_state.replacement);
+                                    let delta = tab.commit_cache_to_buffer();
+                                    action.text_edited = Some((tab.id, delta));
+                                    let new_end = s + find_state.replacement.len();
+                                    find_select_range = Some((
+                                        utf8_offset_to_char_index(&tab.edit_cache, s),
+                                        utf8_offset_to_char_index(&tab.edit_cache, new_end),
+                                    ));
+                                }
+
+                                if ui
+                                    .add_enabled(
+                                        can_replace,
+                                        egui::Button::new(lang.t("Replace All", "Tümünü Değiştir"))
+                                            .small(),
+                                    )
+                                    .clicked()
+                                {
+                                    if let Ok((updated, count)) = replace_all_matches(
+                                        &tab.edit_cache,
+                                        &find_state.query,
+                                        &find_state.replacement,
+                                        find_state.case_sensitive,
+                                        find_state.use_regex,
+                                    ) {
+                                        if count > 0 {
+                                            tab.edit_cache = updated;
+                                            let delta = tab.commit_cache_to_buffer();
+                                            action.text_edited = Some((tab.id, delta));
+                                        }
+                                    }
+                                }
+                            });
+                        }
+                    });
+            }
+        }
+
         // Intercept completion navigation keys BEFORE TextEdit processes them (focused pane only).
         let mut accept_completion_idx: Option<usize> = None;
         if is_focused && completion_popup.visible && !completion_popup.items.is_empty() {
@@ -500,8 +794,14 @@ pub fn render_editor_panel(
                         .layouter(&mut layouter)
                         .show(ui);
 
-                    // Update cursor if a jump or completion insertion occurred.
-                    if let Some(new_char_idx) = cursor_to_apply {
+                    // Update cursor if a jump, completion insertion, or Find match selection occurred.
+                    if let Some((start_char, end_char)) = find_select_range {
+                        output.state.cursor.set_char_range(Some(CCursorRange::two(
+                            CCursor::new(start_char),
+                            CCursor::new(end_char),
+                        )));
+                        output.state.store(ui.ctx(), output.response.id);
+                    } else if let Some(new_char_idx) = cursor_to_apply {
                         let ccursor = CCursor::new(new_char_idx);
                         output
                             .state
@@ -929,4 +1229,28 @@ fn token_color(kind: TokenKind, syntax: &SyntaxPalette) -> Color32 {
 
 fn color32(rgb: [u8; 3]) -> Color32 {
     Color32::from_rgb(rgb[0], rgb[1], rgb[2])
+}
+
+#[cfg(test)]
+mod find_tests {
+    use super::*;
+
+    #[test]
+    fn finds_and_replaces_case_insensitive_and_regex() {
+        let src = "Hello world, hello Rust, HELLO Formix!";
+        let ci = find_matches(src, "hello", false, false).expect("ci find");
+        assert_eq!(ci.len(), 3);
+
+        let cs = find_matches(src, "hello", true, false).expect("cs find");
+        assert_eq!(cs.len(), 1);
+        assert_eq!(&src[cs[0].0..cs[0].1], "hello");
+
+        let rx = find_matches(src, r"H\w+", true, true).expect("regex find");
+        assert_eq!(rx.len(), 2);
+
+        let (replaced, count) =
+            replace_all_matches(src, "hello", "Hi", false, false).expect("replace all");
+        assert_eq!(count, 3);
+        assert_eq!(replaced, "Hi world, Hi Rust, Hi Formix!");
+    }
 }

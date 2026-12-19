@@ -872,6 +872,105 @@ impl DesignerDocument {
         Ok(())
     }
 
+    /// Returns the immediate parent container ID of `id`, if `id` is not the root window.
+    pub fn find_parent_id(&self, id: &str) -> Option<String> {
+        if id == self.design.root.id {
+            return None;
+        }
+        find_parent_id_recursive(&self.design.root, id)
+    }
+
+    /// Finds the deepest container under `(px, py)` that can accept `moving_ids` without
+    /// creating an ancestry cycle (never returns any moving widget or its descendants).
+    pub fn find_drop_container_for(
+        &self,
+        moving_ids: &[String],
+        px: f32,
+        py: f32,
+    ) -> Option<(String, CanvasRect)> {
+        if moving_ids.is_empty() {
+            return None;
+        }
+        let mut excluded = HashSet::new();
+        for id in moving_ids {
+            if let Some(node) = self.find_widget(id) {
+                collect_ids(node, &mut excluded);
+            }
+        }
+        let rects = compute_layout_rects(&self.design.root);
+        if let Some((cid, crect)) =
+            find_drop_container_recursive(&self.design.root, &rects, &excluded, px, py)
+        {
+            return Some((cid, crect));
+        }
+        let root_rect = *rects.get(&self.design.root.id)?;
+        if root_rect.contains(px, py) {
+            Some((self.design.root.id.clone(), root_rect))
+        } else {
+            None
+        }
+    }
+
+    /// Reparents `widget_ids` into `new_parent_id`, preserving their visual canvas positions
+    /// by converting absolute coordinates into the new parent's local coordinate space.
+    /// Returns `true` if at least one widget changed parent.
+    pub fn reparent_widgets(&mut self, widget_ids: &[String], new_parent_id: &str) -> bool {
+        let Some(target_kind) = self.find_widget(new_parent_id).map(|n| n.kind) else {
+            return false;
+        };
+        if !target_kind.is_container() {
+            return false;
+        }
+
+        let rects = compute_layout_rects(&self.design.root);
+        let Some(&target_abs) = rects.get(new_parent_id) else {
+            return false;
+        };
+
+        let mut moved_any = false;
+        for id in widget_ids {
+            if id == &self.design.root.id || id == new_parent_id {
+                continue;
+            }
+            if self.find_parent_id(id).as_deref() == Some(new_parent_id) {
+                continue;
+            }
+            // Reject cycles (cannot move a container into its own descendant).
+            if let Some(node) = self.find_widget(id) {
+                let mut subtree_ids = HashSet::new();
+                collect_ids(node, &mut subtree_ids);
+                if subtree_ids.contains(new_parent_id) {
+                    continue;
+                }
+            } else {
+                continue;
+            }
+
+            let old_abs = rects.get(id).copied();
+            if let Some(mut extracted) = extract_node_recursive(&mut self.design.root, id) {
+                if let Some(abs) = old_abs {
+                    let mut local_x = (abs.x - target_abs.x).max(0.0);
+                    let mut local_y = (abs.y - target_abs.y).max(0.0);
+                    if self.design.snap_to_grid {
+                        local_x = snap_to_grid(local_x, self.design.grid_size);
+                        local_y = snap_to_grid(local_y, self.design.grid_size);
+                    }
+                    extracted.x = local_x;
+                    extracted.y = local_y;
+                }
+                if let Some(target_node) = self.find_widget_mut(new_parent_id) {
+                    target_node.children.push(extracted);
+                    moved_any = true;
+                }
+            }
+        }
+
+        if moved_any {
+            self.dirty = true;
+        }
+        moved_any
+    }
+
     /// Moves a single widget from drag-start `(start_local_x, start_local_y)` by `(dx, dy)`.
     pub fn move_widget_from(
         &mut self,
@@ -1459,6 +1558,42 @@ fn reorder_child_recursive(parent: &mut WidgetNode, id: &str, to_front: bool) ->
     false
 }
 
+fn extract_node_recursive(parent: &mut WidgetNode, id: &str) -> Option<WidgetNode> {
+    if let Some(pos) = parent.children.iter().position(|c| c.id == id) {
+        return Some(parent.children.remove(pos));
+    }
+    for child in &mut parent.children {
+        if let Some(found) = extract_node_recursive(child, id) {
+            return Some(found);
+        }
+    }
+    None
+}
+
+fn find_drop_container_recursive(
+    parent: &WidgetNode,
+    rects: &HashMap<String, CanvasRect>,
+    excluded: &HashSet<String>,
+    px: f32,
+    py: f32,
+) -> Option<(String, CanvasRect)> {
+    for child in parent.children.iter().rev() {
+        if excluded.contains(&child.id) || !child.kind.is_container() {
+            continue;
+        }
+        if let Some(&rect) = rects.get(&child.id) {
+            if rect.contains(px, py) {
+                if let Some(deeper) = find_drop_container_recursive(child, rects, excluded, px, py)
+                {
+                    return Some(deeper);
+                }
+                return Some((child.id.clone(), rect));
+            }
+        }
+    }
+    None
+}
+
 fn collect_sibling_rects(
     parent: &WidgetNode,
     target_id: &str,
@@ -1484,4 +1619,53 @@ fn collect_sibling_rects(
         }
     }
     false
+}
+
+#[cfg(test)]
+mod reparent_tests {
+    use super::*;
+
+    #[test]
+    fn reparents_widget_into_container_and_prevents_cycles() {
+        let mut doc = DesignerDocument::new_empty("MainForm");
+        let panel_id = doc.add_widget_at(WidgetKind::Panel, 100.0, 100.0);
+        let root_id = doc.design.root.id.clone();
+        doc.select(Some(root_id.clone()));
+        let btn_id = doc.add_widget_at(WidgetKind::Button, 20.0, 20.0);
+
+        assert_eq!(
+            doc.find_parent_id(&btn_id).as_deref(),
+            Some(root_id.as_str())
+        );
+
+        // Drop button into panel (panel spans roughly 100..300, 100..260)
+        let target = doc
+            .find_drop_container_for(std::slice::from_ref(&btn_id), 130.0, 140.0)
+            .expect("panel drop target");
+        assert_eq!(target.0, panel_id);
+        assert!(doc.reparent_widgets(std::slice::from_ref(&btn_id), &panel_id));
+        assert_eq!(
+            doc.find_parent_id(&btn_id).as_deref(),
+            Some(panel_id.as_str())
+        );
+
+        // Moving panel into its own nested child must be rejected
+        let nested_panel = doc.add_widget_at(WidgetKind::StackPanel, 120.0, 120.0);
+        assert_eq!(
+            doc.find_parent_id(&nested_panel).as_deref(),
+            Some(panel_id.as_str())
+        );
+        assert!(!doc.reparent_widgets(std::slice::from_ref(&panel_id), &nested_panel));
+        assert_eq!(
+            doc.find_parent_id(&panel_id).as_deref(),
+            Some(root_id.as_str())
+        );
+
+        // Moving button back out to root window succeeds
+        assert!(doc.reparent_widgets(std::slice::from_ref(&btn_id), &root_id));
+        assert_eq!(
+            doc.find_parent_id(&btn_id).as_deref(),
+            Some(root_id.as_str())
+        );
+    }
 }

@@ -1,7 +1,9 @@
 use crate::panels::designer::{
     render_designer_panel, render_empty_designer_panel, DesignerCanvasState,
 };
-use crate::panels::editor::{render_editor_panel, CenterMode, CompletionPopupState, EditorAction};
+use crate::panels::editor::{
+    render_editor_panel, CenterMode, CompletionPopupState, EditorAction, EditorFindState,
+};
 use crate::panels::explorer::{render_left_panel, ExplorerPanelState, LeftPanelTab};
 use crate::panels::git::{render_diff_view, GitAvailability, GitPanelAction, GitPanelState};
 use crate::panels::inspector::{render_inspector_panel, InspectorPanelState};
@@ -94,6 +96,7 @@ pub struct FormixApp {
     inspector_state: InspectorPanelState,
     explorer_state: ExplorerPanelState,
     terminal_state: TerminalPanelState,
+    editor_find: EditorFindState,
     new_file_modal_open: bool,
     new_file_modal_input: String,
     new_file_modal_focus: bool,
@@ -289,6 +292,7 @@ impl FormixApp {
             inspector_state: InspectorPanelState::default(),
             explorer_state,
             terminal_state: TerminalPanelState::default(),
+            editor_find: EditorFindState::default(),
             new_file_modal_open: false,
             new_file_modal_input: String::new(),
             new_file_modal_focus: false,
@@ -1141,6 +1145,7 @@ impl FormixApp {
             &active_breakpoints,
             paused_line,
             &mut self.completion_popup,
+            &mut self.editor_find,
             &mut self.pending_jump_cursor,
             &mut self.center_mode,
             self.settings.show_line_numbers,
@@ -1813,6 +1818,8 @@ impl FormixApp {
             cmd_palette,
             quick_open,
             search_ws,
+            find_in_file,
+            replace_in_file,
             open_settings,
             toggle_split,
             cycle_tab,
@@ -1835,6 +1842,8 @@ impl FormixApp {
                 cmd && shift && i.key_pressed(egui::Key::P),
                 cmd && !shift && i.key_pressed(egui::Key::P),
                 cmd && shift && i.key_pressed(egui::Key::F),
+                cmd && !shift && i.key_pressed(egui::Key::F),
+                cmd && !shift && i.key_pressed(egui::Key::H),
                 cmd && i.key_pressed(egui::Key::Comma),
                 cmd && i.key_pressed(egui::Key::Backslash),
                 cmd && !shift && i.key_pressed(egui::Key::Tab),
@@ -1864,6 +1873,16 @@ impl FormixApp {
         if search_ws {
             self.explorer_state.active_tab = LeftPanelTab::Search;
             self.explorer_state.search_focus = true;
+            return;
+        }
+        if find_in_file {
+            self.center_mode = CenterMode::Code;
+            self.editor_find.open_find();
+            return;
+        }
+        if replace_in_file {
+            self.center_mode = CenterMode::Code;
+            self.editor_find.open_replace();
             return;
         }
         if open_settings {
@@ -3121,6 +3140,13 @@ fn template_display_and_desc(
                 "Python 3 + PySide6 (Qt 6) görsel form tasarımcılı çapraz platform masaüstü uygulaması",
             ),
         ),
+        ProjectTemplateKind::RustEgui => (
+            lang.t("Rust egui Desktop App", "Rust egui Masaüstü Uygulaması"),
+            lang.t(
+                "Pure Rust + eframe/egui native desktop app with visual form designer",
+                "Saf Rust + eframe/egui görsel form tasarımcılı yerel masaüstü uygulaması",
+            ),
+        ),
     }
 }
 
@@ -3216,8 +3242,7 @@ fn apply_theme(ctx: &egui::Context, mode: ThemeMode) {
             visuals.panel_fill = egui::Color32::from_rgb(26, 29, 36);
             visuals.window_fill = egui::Color32::from_rgb(30, 34, 42);
             visuals.extreme_bg_color = egui::Color32::from_rgb(17, 19, 25);
-            visuals.widgets.noninteractive.fg_stroke.color =
-                egui::Color32::from_rgb(220, 226, 236);
+            visuals.widgets.noninteractive.fg_stroke.color = egui::Color32::from_rgb(220, 226, 236);
             visuals.widgets.inactive.fg_stroke.color = egui::Color32::from_rgb(228, 232, 240);
             ctx.set_visuals(visuals);
         }

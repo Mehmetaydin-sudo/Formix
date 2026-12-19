@@ -2,6 +2,7 @@ pub mod cpp_gtk4;
 pub mod csharp_avalonia;
 pub mod error;
 pub mod python_pyside6;
+pub mod rust_egui;
 pub mod templates;
 pub mod util;
 pub mod writer;
@@ -10,6 +11,7 @@ pub use cpp_gtk4::CppGtk4Generator;
 pub use csharp_avalonia::CSharpAvaloniaGenerator;
 pub use error::CodegenError;
 pub use python_pyside6::PythonPySide6Generator;
+pub use rust_egui::RustEguiGenerator;
 pub use templates::{
     create_project_from_template, sanitize_project_name, CreatedProject, ProjectTemplateKind,
 };
@@ -59,12 +61,13 @@ impl CodegenRegistry {
     }
 
     /// Creates a registry pre-populated with all built-in targets
-    /// (`csharp_avalonia`, `cpp_gtk4`, `python_pyside6`).
+    /// (`csharp_avalonia`, `cpp_gtk4`, `python_pyside6`, `rust_egui`).
     pub fn with_builtin_generators() -> Self {
         let mut reg = Self::new();
         reg.register(Box::new(CSharpAvaloniaGenerator));
         reg.register(Box::new(CppGtk4Generator));
         reg.register(Box::new(PythonPySide6Generator));
+        reg.register(Box::new(RustEguiGenerator));
         reg
     }
 
@@ -608,42 +611,65 @@ void g_object_unref(void*);
         tabs.items = vec!["General".into(), "Advanced".into()];
         let mut tgl = WidgetNode::new("tgl_dark", WidgetKind::ToggleSwitch, 16.0, 16.0);
         tgl.checked = true;
-        tgl.events
-            .insert("on_checked_changed".to_string(), "OnDarkToggled".to_string());
+        tgl.events.insert(
+            "on_checked_changed".to_string(),
+            "OnDarkToggled".to_string(),
+        );
         let mut tbtn = WidgetNode::new("tbtn_pin", WidgetKind::ToggleButton, 16.0, 56.0);
         tbtn.checked = true;
         tabs.children.push(tgl);
         tabs.children.push(tbtn);
 
         let mut scroll = WidgetNode::new("scroll_notes", WidgetKind::ScrollViewer, 16.0, 200.0);
-        scroll
-            .children
-            .push(WidgetNode::new("txta_notes", WidgetKind::TextArea, 8.0, 8.0));
+        scroll.children.push(WidgetNode::new(
+            "txta_notes",
+            WidgetKind::TextArea,
+            8.0,
+            8.0,
+        ));
 
         form.root.children.push(grp);
         form.root.children.push(tabs);
         form.root.children.push(scroll);
-        form.root
-            .children
-            .push(WidgetNode::new("lnk_docs", WidgetKind::LinkButton, 300.0, 220.0));
-        form.root
-            .children
-            .push(WidgetNode::new("rad_opt", WidgetKind::RadioButton, 300.0, 256.0));
-        form.root
-            .children
-            .push(WidgetNode::new("dtp_due", WidgetKind::DatePicker, 300.0, 290.0));
+        form.root.children.push(WidgetNode::new(
+            "lnk_docs",
+            WidgetKind::LinkButton,
+            300.0,
+            220.0,
+        ));
+        form.root.children.push(WidgetNode::new(
+            "rad_opt",
+            WidgetKind::RadioButton,
+            300.0,
+            256.0,
+        ));
+        form.root.children.push(WidgetNode::new(
+            "dtp_due",
+            WidgetKind::DatePicker,
+            300.0,
+            290.0,
+        ));
         form.root
             .children
             .push(WidgetNode::new("img_logo", WidgetKind::Image, 480.0, 220.0));
-        form.root
-            .children
-            .push(WidgetNode::new("sep_div", WidgetKind::Separator, 16.0, 380.0));
-        form.root
-            .children
-            .push(WidgetNode::new("tree_nav", WidgetKind::TreeView, 480.0, 350.0));
-        form.root
-            .children
-            .push(WidgetNode::new("sts_bar", WidgetKind::StatusBar, 0.0, 394.0));
+        form.root.children.push(WidgetNode::new(
+            "sep_div",
+            WidgetKind::Separator,
+            16.0,
+            380.0,
+        ));
+        form.root.children.push(WidgetNode::new(
+            "tree_nav",
+            WidgetKind::TreeView,
+            480.0,
+            350.0,
+        ));
+        form.root.children.push(WidgetNode::new(
+            "sts_bar",
+            WidgetKind::StatusBar,
+            0.0,
+            394.0,
+        ));
 
         let reg = CodegenRegistry::with_builtin_generators();
 
@@ -697,5 +723,109 @@ void g_object_unref(void*);
         assert!(py_code.contains("QDateEdit("));
         assert!(py_code.contains("QTreeWidget("));
         assert!(py_code.contains("QStatusBar("));
+
+        // Rust egui / eframe
+        let rs = reg
+            .generate("rust_egui", &form, "RichForm")
+            .expect("rust codegen");
+        assert_eq!(
+            rs.designer_file.relative_path,
+            PathBuf::from("src/rich_form_ui.rs")
+        );
+        assert_eq!(
+            rs.user_stub_file.relative_path,
+            PathBuf::from("src/rich_form.rs")
+        );
+        let rs_code = &rs.designer_file.content;
+        assert!(rs_code.starts_with(AUTO_GENERATED_HEADER));
+        assert!(rs_code.contains("pub struct RichFormState"));
+        assert!(rs_code.contains("pub trait RichFormHandlers"));
+        assert!(rs_code.contains("fn on_secret_changed(&mut self) {}"));
+        assert!(rs_code.contains("fn on_age_changed(&mut self) {}"));
+        assert!(rs_code.contains("fn on_dark_toggled(&mut self) {}"));
+        assert!(rs_code.contains(".password(true)"));
+        assert!(rs_code.contains("egui::DragValue::new"));
+        assert!(rs_code.contains("render_toggle_switch("));
+        assert!(rs_code.contains("egui::CollapsingHeader::new"));
+        assert!(rs
+            .user_stub_file
+            .content
+            .contains("impl eframe::App for RichForm"));
+    }
+
+    #[test]
+    #[ignore = "E2E compile test that invokes `cargo check` on a generated Rust egui project"]
+    fn e2e_generated_rust_egui_all_26_widgets_compiles_cleanly() {
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0);
+        let dir = std::env::temp_dir().join(format!("formix_rust_egui_e2e_{nanos}"));
+        let _ = fs::create_dir_all(&dir);
+        let created =
+            create_project_from_template(&dir, "AllWidgetsApp", ProjectTemplateKind::RustEgui)
+                .expect("scaffold rust egui project");
+
+        // Build a form containing every single toolbox widget kind with bound events.
+        let mut form = FormDesign::new_empty("MainForm");
+        for (idx, &kind) in WidgetKind::toolbox_items().iter().enumerate() {
+            let mut node = WidgetNode::new(
+                format!("w_{idx}_{}", kind.id_prefix()),
+                kind,
+                16.0,
+                16.0 + idx as f32 * 24.0,
+            );
+            let ev_name = match kind {
+                WidgetKind::Button | WidgetKind::LinkButton => Some("on_click"),
+                WidgetKind::ToggleButton
+                | WidgetKind::CheckBox
+                | WidgetKind::RadioButton
+                | WidgetKind::ToggleSwitch => Some("on_checked_changed"),
+                WidgetKind::TextBox
+                | WidgetKind::TextArea
+                | WidgetKind::PasswordBox
+                | WidgetKind::DatePicker => Some("on_text_changed"),
+                WidgetKind::Slider | WidgetKind::NumericUpDown => Some("on_value_changed"),
+                WidgetKind::ComboBox | WidgetKind::ListBox | WidgetKind::TreeView => {
+                    Some("on_selection_changed")
+                }
+                _ => None,
+            };
+            if let Some(ev) = ev_name {
+                node.events
+                    .insert(ev.to_string(), format!("on_widget_{idx}_event"));
+            }
+            form.root.children.push(node);
+        }
+
+        // Remove starter stub so stub is regenerated with all 26 event handlers too.
+        let _ = fs::remove_file(created.project_dir.join("src/main_form.rs"));
+        let reg = CodegenRegistry::with_builtin_generators();
+        let files = reg
+            .generate("rust_egui", &form, "MainForm")
+            .expect("generate rust_egui for all 26 widgets");
+        write_generated_files(&created.project_dir, &files).expect("write generated rust files");
+
+        let workspace_root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("..")
+            .join("..");
+        let _ = fs::copy(
+            workspace_root.join("Cargo.lock"),
+            created.project_dir.join("Cargo.lock"),
+        );
+
+        let status = std::process::Command::new("cargo")
+            .args(["check", "--offline"])
+            .current_dir(&created.project_dir)
+            .env("CARGO_TARGET_DIR", workspace_root.join("target"))
+            .output()
+            .expect("run cargo check on generated rust_egui project");
+
+        let stderr = String::from_utf8_lossy(&status.stderr);
+        let _ = fs::remove_dir_all(&dir);
+        assert!(
+            status.status.success(),
+            "Generated Rust egui project failed `cargo check`:\n{stderr}"
+        );
     }
 }

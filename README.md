@@ -1,7 +1,8 @@
 # Formix
 
+[![CI](https://github.com/Mehmetaydin-sudo/Formix/actions/workflows/ci.yml/badge.svg)](https://github.com/Mehmetaydin-sudo/Formix/actions/workflows/ci.yml)
 [![Release](https://github.com/Mehmetaydin-sudo/Formix/actions/workflows/release.yml/badge.svg)](https://github.com/Mehmetaydin-sudo/Formix/actions/workflows/release.yml)
-[![Version](https://img.shields.io/badge/Version-v1.0.0--rc.1-brightgreen.svg)](CHANGELOG.md)
+[![Version](https://img.shields.io/badge/Version-v1.0.0-brightgreen.svg)](CHANGELOG.md)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 [![Rust](https://img.shields.io/badge/Built%20with-Rust-orange.svg)](https://www.rust-lang.org/)
 
@@ -26,33 +27,35 @@ Built for **Windows 11** and **Arch Linux (Wayland-first with automatic X11 supp
 ## Key Features
 
 * **Responsive Visual Form Designer v2 (`ide-designer`):**
-  * Interactive canvas with `Window`, `Panel`, responsive `StackPanel` (`Horizontal`/`Vertical`, `spacing`, `padding`), `Grid` (`rows`, `columns`, `grid_row`/`grid_col`), `Button`, `Label`, `TextBox`, `CheckBox`, `ComboBox`, `Slider`, `ProgressBar`, and `ListBox`.
-  * High-DPI `LayoutProps` (`anchor`, `dock`, `margin`), multi-select (`Shift+Click` & marquee selection box), group drag, `Ctrl+C`/`Ctrl+V` duplication, alignment/distribution toolbar, live `egui::color_picker` (`bg_color`/`fg_color`), 8-handle resizing, snap-to-grid, alignment guides, Undo/Redo, and Document Outline.
+  * **26 categorized controls** across *Layout & Containers* (`Panel`, `StackPanel`, `Grid`, `GroupBox`, `ScrollViewer`, `TabControl`), *Buttons & Actions* (`Button`, `ToggleButton`, `LinkButton`), *Inputs & Selection* (`TextBox`, `TextArea`, `PasswordBox`, `NumericUpDown`, `CheckBox`, `RadioButton`, `ToggleSwitch`, `ComboBox`, `DatePicker`), and *Display & Data* (`Label`, `Image`, `Separator`, `Slider`, `ProgressBar`, `ListBox`, `TreeView`, `StatusBar`).
+  * High-DPI `LayoutProps` (`anchor`, `dock`, `margin`), **drag-into-container reparenting** with live drop-target highlights, multi-select (`Shift+Click` & marquee selection box), group drag, `Ctrl+C`/`Ctrl+V` duplication, alignment/distribution toolbar, live `egui::color_picker` (`bg_color`/`fg_color`), 8-handle resizing, snap-to-grid, alignment guides, Undo/Redo, and Document Outline.
 * **Multi-Language Safe Code Generation (`ide-codegen`):**
   * Built-in generators behind an extensible `CodeGenerator` trait:
     * **C# (Avalonia UI):** `FormName.designer.cs` + protected `FormName.cs`
     * **C++ (GTK4):** `form_name_ui.hpp` + protected `form_name.cpp`
     * **Python (PySide6 / Qt6):** `main_form_ui.py` + protected `main_form.py`
+    * **Rust (`egui` / `eframe`):** `src/main_form_ui.rs` + protected `src/main_form.rs`
   * Strictly separates auto-generated designer files from user logic — existing user files are **never overwritten**.
   * **Visual Studio Double-Click Shortcut:** double-clicking a control auto-binds its primary event, regenerates code, and opens your user code file in a tab.
-* **Command Palette, Quick Open & Instant Workspace Search (`ide-fs`):**
+* **Command Palette, Quick Open, Workspace Search & In-Editor Find/Replace (`ide-fs`, `ide-ui`):**
   * **`Ctrl+Shift+P` Command Palette** with fuzzy matching and shortcut labels.
   * **`Ctrl+P` Quick Open** backed by an asynchronous workspace file index (ignoring `.git`, `target`, `bin`, `obj`, `node_modules`).
-  * **`Ctrl+Shift+F` Workspace Text Search** with case-sensitivity, Regex support, and click-to-jump results.
-* **Built-in Async Git Client (`ide-git`) & Persistent Settings (`ide-core`):**
+  * **`Ctrl+Shift+F` Workspace Text Search** and **`Ctrl+F` / `Ctrl+H` In-Editor Find & Replace** with Case-Sensitive (`Aa`) and Regex (`.*`) support.
+* **Built-in Async Git Client (`ide-git`), Bilingual i18n, Self-Updater & Persistent Settings (`ide-core`):**
   * Left-panel **Git (Source Control)** tab with branch switcher, Pull/Push, Commit box, Staged/Unstaged/Untracked lists (`+` Stage, `-` Unstage, `↺` Discard), read-only colored **Diff** viewer, `git init` onboarding, and status-bar branch indicator (`⎇ main`).
-  * **`Ctrl+,` Settings Panel** saved to `~/.config/formix/settings.toml` / `%APPDATA%\formix\settings.toml` (Theme `Dark`/`Light`/`HighContrast`, font sizes, UI scale, tab width, line numbers, word wrap, auto-save, designer grid/snap/auto-codegen).
+  * **`Ctrl+,` Settings Panel** saved to `~/.config/formix/settings.toml` / `%APPDATA%\formix\settings.toml` (Language **English / Türkçe**, Theme `Dark`/`Light`/`HighContrast`, font sizes, UI scale, tab width, line numbers, word wrap, auto-save, designer grid/snap/auto-codegen).
+  * **One-Click Self-Updater:** Checks GitHub Releases in the background and upgrades with SHA-256 checksum verification when a newer release is available.
 * **Incremental Tree-sitter Highlighting & Universal LSP/DAP (`ide-editor`, `ide-lsp`, `ide-dap`):**
-  * `ropey` multi-tab buffer with async incremental `tree-sitter` highlighting for **C, C++, C#, and Python** (`profiles/*.toml`).
-  * Async JSON-RPC 2.0 LSP client (`clangd`, `csharp-ls`, `pyright-langserver`) with UTF-8 ↔ UTF-16 math, live diagnostics, hover tooltips, clickable Problems panel, and autocomplete popup.
+  * `ropey` multi-tab buffer with async incremental `tree-sitter` highlighting for **C, C++, C#, Python, and Rust** (`profiles/*.toml`).
+  * Async JSON-RPC 2.0 LSP client (`clangd`, `csharp-ls`, `pyright-langserver`, `rust-analyzer`) with UTF-8 ↔ UTF-16 math, live diagnostics, hover tooltips, clickable Problems panel, and autocomplete popup.
   * Integrated **DAP Debugger** (`lldb-dap`, `netcoredbg`) with clickable red breakpoint gutter, paused-line highlight, Debug toolbar (`Ctrl+F5`, `F5`, `F10`, `F11`, `Shift+F11`, `Shift+F5`), and **Debug** panel (Locals & Call Stack).
 * **Split View, Modern Tab Bar, Welcome Screen & Toasts (`ide-ui`, `ide-core`):**
-  * **Two-Pane Split View (`Ctrl+\`)** with resizable splitter and focus indicator — edit `MainForm.uidesign.json` visually on the left while viewing/editing `MainForm.cs` or `MainForm.designer.cs` live on the right.
+  * **Two-Pane Split View (`Ctrl+\`)** with resizable splitter and focus indicator — edit `MainForm.uidesign.json` visually on the left while viewing/editing `MainForm.cs`, `main_form.cpp`, `main_form.py`, or `src/main_form.rs` live on the right.
   * Middle-click close, dirty indicator (`•`), right-click tab context menu (*Close*, *Close Others*, *Close All*, *Split Right*, *Copy Path*), `Ctrl+Tab` cycling, and dirty-buffer confirmation on `Ctrl+W`.
   * **Formix Welcome Screen** with quick-action cards & **Recent Workspaces** (persisted to `state.toml` along with panel widths/heights), clickable **Breadcrumbs**, and auto-dismissing **Toast Notifications**.
 * **One-Click Build & Run + Embedded PTY Terminal + New Project Wizard (`ide-runner`):**
-  * Automatic project detection for `.csproj` (`dotnet build`/`run`), `CMakeLists.txt` (`cmake`), and Python (`main.py` / `requirements.txt` with `python`/`python3` fallback), plus embedded `portable-pty` shell.
-  * One-click scaffolding for runnable **C# Avalonia Desktop (.NET 8)**, **C++ GTK4 Desktop (CMake)**, and **Python PySide6 Desktop (Qt6)** projects.
+  * Automatic project detection for `.csproj` (`dotnet build`/`run`), `CMakeLists.txt` (`cmake`), Python (`main.py`), and `Cargo.toml` (`cargo build`/`run`), plus embedded `portable-pty` shell.
+  * One-click scaffolding for runnable **C# Avalonia Desktop (.NET 8)**, **C++ GTK4 Desktop (CMake)**, **Python PySide6 Desktop (Qt6)**, and **Rust egui Desktop (eframe)** projects.
 
 ---
 
@@ -60,19 +63,20 @@ Built for **Windows 11** and **Arch Linux (Wayland-first with automatic X11 supp
 
 ```text
 Formix/
-├── profiles/                # Data-driven TOML profiles (c, cpp, csharp, python)
+├── profiles/                # Data-driven TOML profiles (c, cpp, csharp, python, rust)
+├── scripts/                 # One-line Windows (.ps1) & Linux (.sh) installers/uninstallers
 ├── packaging/               # Arch Linux PKGBUILD, PKGBUILD-bin, .SRCINFO & .desktop
 └── crates/
-    ├── ide-core/            # Persistent AppSettings, themes, events, TOML ProfileRegistry
+    ├── ide-core/            # Persistent AppSettings, i18n, updater, themes, ProfileRegistry
     ├── ide-fs/              # PathBuf tree, safe I/O, notify watcher, fuzzy/Regex search
     ├── ide-editor/          # Ropey buffer, breakpoints, tabs, incremental tree-sitter
     ├── ide-lsp/             # Async JSON-RPC 2.0 stdio client, UTF-16 position math
     ├── ide-dap/             # Async Debug Adapter Protocol client (lldb-dap / netcoredbg)
     ├── ide-git/             # Async Git CLI client (porcelain v2 status, diff, commit/push)
-    ├── ide-runner/          # Build/Run streamer, CMake/.csproj/Python detection, PTY shell
-    ├── ide-designer/        # FormDesign IR, StackPanel/Grid layout engine, multi-select
-    ├── ide-codegen/         # CodeGenerator trait, C# Avalonia, C++ GTK4, Python PySide6
-    └── ide-ui/              # eframe/egui desktop shell & background Tokio workers
+    ├── ide-runner/          # Build/Run streamer, CMake/.csproj/Python/Cargo detection, PTY
+    ├── ide-designer/        # FormDesign IR, 26 widgets, StackPanel/Grid, drag reparenting
+    ├── ide-codegen/         # CodeGenerator trait, Avalonia, GTK4, PySide6, Rust egui
+    └── ide-ui/              # eframe/egui desktop shell, Find/Replace & background workers
 ```
 
 ---
@@ -88,6 +92,7 @@ Formix/
 - [x] **Phase 7:** Built-in Async Git Client (`ide-git`) with colored Diff viewer, persistent `Ctrl+,` Settings Panel (`Dark`/`Light`/`HighContrast`), **Python (`tree-sitter-python` + PySide6)** profile/codegen/template, and Arch Linux AUR **`formix` & `formix-bin`** packaging.
 - [x] **Phase 8 (`v0.4.0-beta`):** Two-pane **Split View (`Ctrl+\`)**, enhanced Tab Bar (middle-click, right-click menu, `Ctrl+Tab`, dirty-close confirmation `Ctrl+W`), **Welcome Screen** with **Recent Workspaces** & persistent panel layout (`state.toml`), clickable **Breadcrumbs**, and **Toast Notifications**.
 - [x] **`v1.0.0-rc.1` (Release Candidate):** Automated `SHA256SUMS.txt` release checksums, AUR `update-aur.sh` helper, 3-template E2E QA (C# Avalonia, C++ GTK4, Python PySide6), resilient config/state recovery, `CHANGELOG.md`, `CONTRIBUTING.md`, and GitHub issue templates.
+- [x] **`v1.0.0` (General Availability):** **Rust (`egui` / `eframe`)** codegen + template + `tree-sitter-rust` + `Cargo.toml` runner, **26 categorized designer controls**, **drag-into-container reparenting**, **in-editor Find & Replace (`Ctrl+F` / `Ctrl+H`)**, **EN/TR localization**, **one-click self-updater**, **Windows & Linux one-line installers**, and **GitHub Actions CI**.
 
 ---
 
@@ -99,9 +104,19 @@ Formix/
   * **C / C++:** `clang` / `clangd` / `lldb-dap` / `cmake` (and `gtk4` + `pkg-config` for C++ GTK4 GUI apps)
   * **C#:** `.NET 8+ SDK` (`dotnet`), `csharp-ls` (`dotnet tool install -g csharp-ls`), `netcoredbg`
   * **Python:** `python` / `python3`, `PySide6` (`pip install PySide6`), `pyright` (`pyright-langserver`)
+  * **Rust:** `cargo` / `rustc`, `rust-analyzer` (for LSP diagnostics & completion)
 
-### Windows 11
-Download `formix-windows-x86_64.zip` from [GitHub Releases](https://github.com/Mehmetaydin-sudo/Formix/releases), or build from source:
+### Windows 10 / 11
+**One-line install** (PowerShell, no admin or Rust toolchain required, verifies `SHA256SUMS.txt` automatically):
+```powershell
+irm https://raw.githubusercontent.com/Mehmetaydin-sudo/Formix/main/scripts/install-windows.ps1 | iex
+```
+To uninstall later:
+```powershell
+irm https://raw.githubusercontent.com/Mehmetaydin-sudo/Formix/main/scripts/uninstall-windows.ps1 | iex
+```
+
+Or download `formix-windows-x86_64.zip` from [GitHub Releases](https://github.com/Mehmetaydin-sudo/Formix/releases), or build from source:
 ```powershell
 git clone https://github.com/Mehmetaydin-sudo/Formix.git
 cd Formix
@@ -130,19 +145,20 @@ makepkg -si
 ```
 
 ### Quick Start: Your First Visual Desktop App
-1. Launch **Formix** and click **`+ Yeni Proje`** (`File → New Project...`).
-2. Choose **C# Avalonia Desktop (.NET 8)**, **C++ GTK4 Desktop (CMake)**, or **Python PySide6 Desktop (Qt6)**, pick a name & folder, and click **Oluştur**.
-3. Drag controls from the left **Toolbox** onto `MainForm.uidesign.json` and customize layout/colors in the **Properties Inspector**.
-4. **Double-click** any `Button` to auto-wire its click event and jump straight into `MainForm.cs` / `main_form.cpp` / `main_form.py`.
+1. Launch **Formix** and click **`+ New Project`** / **`+ Yeni Proje`** (`File → New Project...`).
+2. Choose **C# Avalonia Desktop (.NET 8)**, **C++ GTK4 Desktop (CMake)**, **Python PySide6 Desktop (Qt6)**, or **Rust egui Desktop (eframe)**, pick a name & folder, and click **Create**.
+3. Drag controls from the left **Toolbox** onto `MainForm.uidesign.json`, nest them inside containers by dragging onto `Panel`/`StackPanel`/`Grid`, and customize layout/colors in the **Properties Inspector**.
+4. **Double-click** any `Button` to auto-wire its click event and jump straight into `MainForm.cs` / `main_form.cpp` / `main_form.py` / `src/main_form.rs`.
 5. Press **`F5`** to run your desktop application!
 
 ---
 
 ## Documentation & Contributing
 
-* **Release History:** See [`CHANGELOG.md`](CHANGELOG.md) for detailed release notes across all versions (`v0.1.0-alpha` → `v1.0.0-rc.1`).
+* **Release History:** See [`CHANGELOG.md`](CHANGELOG.md) for detailed release notes across all versions (`v0.1.0-alpha` → `v1.0.0`).
 * **Contributing Guide:** See [`CONTRIBUTING.md`](CONTRIBUTING.md) for local setup, code standards, adding new `profiles/*.toml` languages, and implementing new `CodeGenerator` targets.
 * **Arch Linux / AUR:** See [`packaging/arch/README.md`](packaging/arch/README.md) and [`packaging/arch/update-aur.sh`](packaging/arch/update-aur.sh).
+* **Launch & Showcase Kit:** See [`docs/LAUNCH_POSTS.md`](docs/LAUNCH_POSTS.md) for community announcement drafts.
 
 ## License
 
