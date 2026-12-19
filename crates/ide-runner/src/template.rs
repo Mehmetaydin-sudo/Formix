@@ -90,6 +90,112 @@ pub fn resolve_command_spec(
     Ok(ResolvedCommand { program, args })
 }
 
+/// Inspects `project_dir` for project-level build systems (`.csproj` or `CMakeLists.txt`) and
+/// returns the ordered `(label, ResolvedCommand)` steps for Build (F7) or Build & Run (F5).
+/// Returns `Ok(None)` when no project manifest is present so callers fall back to single-file profile commands.
+pub fn detect_project_steps(
+    project_dir: &Path,
+    also_run: bool,
+) -> Result<Option<Vec<(String, ResolvedCommand)>>, RunnerError> {
+    // 1. .NET / C# project (`.csproj` in workspace root)
+    if has_file_with_extension(project_dir, "csproj") {
+        let dir_str = normalize_dir_display(project_dir);
+        let steps = if also_run {
+            vec![(
+                "Çalıştır (.NET)".to_string(),
+                ResolvedCommand {
+                    program: "dotnet".to_string(),
+                    args: vec!["run".to_string(), "--project".to_string(), dir_str],
+                },
+            )]
+        } else {
+            vec![(
+                "Derle (.NET)".to_string(),
+                ResolvedCommand {
+                    program: "dotnet".to_string(),
+                    args: vec!["build".to_string(), dir_str],
+                },
+            )]
+        };
+        return Ok(Some(steps));
+    }
+
+    // 2. CMake C/C++ project (`CMakeLists.txt` in workspace root)
+    let cmake_path = project_dir.join("CMakeLists.txt");
+    if cmake_path.is_file() {
+        let mut steps = vec![
+            (
+                "CMake Configure".to_string(),
+                ResolvedCommand {
+                    program: "cmake".to_string(),
+                    args: vec!["-B".to_string(), "build".to_string()],
+                },
+            ),
+            (
+                "CMake Build".to_string(),
+                ResolvedCommand {
+                    program: "cmake".to_string(),
+                    args: vec!["--build".to_string(), "build".to_string()],
+                },
+            ),
+        ];
+
+        if also_run {
+            if let Some(exe_name) = parse_cmake_executable_name(&cmake_path) {
+                let exe_file = format!("{exe_name}{}", default_exe_ext());
+                // Multi-config generators (MSVC on Windows) may output to `build/Debug/<exe>`.
+                let direct_path = project_dir.join("build").join(&exe_file);
+                let debug_path = project_dir.join("build").join("Debug").join(&exe_file);
+                let chosen = if debug_path.exists() && !direct_path.exists() {
+                    debug_path
+                } else {
+                    direct_path
+                };
+                steps.push((
+                    format!("Çalıştır ({exe_name})"),
+                    ResolvedCommand {
+                        program: chosen.to_string_lossy().into_owned(),
+                        args: Vec::new(),
+                    },
+                ));
+            }
+        }
+
+        return Ok(Some(steps));
+    }
+
+    Ok(None)
+}
+
+fn has_file_with_extension(dir: &Path, ext: &str) -> bool {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return false;
+    };
+    entries.flatten().any(|e| {
+        let p = e.path();
+        p.is_file()
+            && p.extension()
+                .and_then(|s| s.to_str())
+                .is_some_and(|s| s.eq_ignore_ascii_case(ext))
+    })
+}
+
+fn parse_cmake_executable_name(cmake_path: &Path) -> Option<String> {
+    let content = std::fs::read_to_string(cmake_path).ok()?;
+    for line in content.lines() {
+        let trimmed = line.trim();
+        let lower = trimmed.to_ascii_lowercase();
+        if let Some(rest_idx) = lower.find("add_executable(") {
+            let after = &trimmed[rest_idx + "add_executable(".len()..];
+            let target = after
+                .split(|c: char| c.is_whitespace() || c == ')')
+                .find(|s| !s.is_empty())?;
+            return Some(target.to_string());
+        }
+    }
+    None
+}
+
 fn expand_placeholders(token: &str, ctx: &CommandContext) -> Result<String, RunnerError> {
     let needs_file =
         token.contains("{file}") || token.contains("{file_stem}") || token.contains("{output}");
@@ -236,5 +342,53 @@ mod tests {
         let spec = CommandSpec::Shell("gcc {file} -o {project_dir}/{file_stem}{exe_ext}".into());
         let ctx = CommandContext::new(PathBuf::from("/workspace"), None);
         assert!(resolve_command_spec(&spec, &ctx).is_err());
+    }
+
+    #[test]
+    fn detects_csproj_and_cmake_project_build_steps() {
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0);
+
+        let cs_dir = std::env::temp_dir().join(format!("formix_runner_cs_{nanos}"));
+        let _ = std::fs::create_dir_all(&cs_dir);
+        std::fs::write(cs_dir.join("Demo.csproj"), "<Project />").expect("write csproj");
+
+        let cs_build = detect_project_steps(&cs_dir, false)
+            .expect("detect")
+            .expect("some cs build");
+        assert_eq!(cs_build.len(), 1);
+        assert_eq!(cs_build[0].1.program, "dotnet");
+        assert_eq!(cs_build[0].1.args[0], "build");
+
+        let cs_run = detect_project_steps(&cs_dir, true)
+            .expect("detect")
+            .expect("some cs run");
+        assert_eq!(cs_run[0].1.args[0], "run");
+        let _ = std::fs::remove_dir_all(&cs_dir);
+
+        let cmake_dir = std::env::temp_dir().join(format!("formix_runner_cmake_{nanos}"));
+        let _ = std::fs::create_dir_all(&cmake_dir);
+        std::fs::write(
+            cmake_dir.join("CMakeLists.txt"),
+            "project(Demo)\nadd_executable(my_app main.cpp)\n",
+        )
+        .expect("write cmake");
+
+        let cmake_build = detect_project_steps(&cmake_dir, false)
+            .expect("detect")
+            .expect("some cmake build");
+        assert_eq!(cmake_build.len(), 2);
+        assert_eq!(cmake_build[0].1.program, "cmake");
+        assert_eq!(cmake_build[0].1.args, vec!["-B", "build"]);
+        assert_eq!(cmake_build[1].1.args, vec!["--build", "build"]);
+
+        let cmake_run = detect_project_steps(&cmake_dir, true)
+            .expect("detect")
+            .expect("some cmake run");
+        assert_eq!(cmake_run.len(), 3);
+        assert!(cmake_run[2].1.program.contains("my_app"));
+        let _ = std::fs::remove_dir_all(&cmake_dir);
     }
 }

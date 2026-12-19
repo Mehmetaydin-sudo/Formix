@@ -7,7 +7,9 @@ pub mod terminal;
 pub use ansi::AnsiCleaner;
 pub use error::RunnerError;
 pub use runner::{BuildTaskSpec, OutputStreamKind, ProcessRunner, RunnerEvent};
-pub use template::{default_exe_ext, resolve_command_spec, CommandContext, ResolvedCommand};
+pub use template::{
+    default_exe_ext, detect_project_steps, resolve_command_spec, CommandContext, ResolvedCommand,
+};
 pub use terminal::{
     detect_default_shell, ShellConfig, TerminalBuffer, TerminalEvent, TerminalSession,
 };

@@ -1,0 +1,13 @@
+[Desktop Entry]
+Type=Application
+Version=1.0
+Name=Formix
+GenericName=Universal IDE & Visual Form Designer
+Comment=High-performance Rust IDE with drag-and-drop visual form designer, LSP, and multi-language code generation
+Exec=/usr/bin/formix %F
+Icon=formix
+Terminal=false
+Categories=Development;IDE;GUIDesigner;
+Keywords=IDE;Rust;C;C++;CSharp;Avalonia;GTK4;Designer;LSP;
+StartupNotify=true
+StartupWMClass=formix

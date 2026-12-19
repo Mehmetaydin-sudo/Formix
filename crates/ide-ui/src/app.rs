@@ -10,6 +10,7 @@ use crate::worker::{
     is_uidesign_file, BackgroundWorker, HighlightWorker, WorkerCommand, WorkerEvent,
 };
 use crossbeam_channel::{unbounded, Receiver};
+use ide_codegen::{sanitize_project_name, ProjectTemplateKind};
 use ide_core::{IdeSettings, Notification, ProfileRegistry, ThemeMode, ThemePalette};
 use ide_designer::DesignerDocument;
 use ide_editor::{TabId, TabManager, TextEditDelta};
@@ -19,8 +20,8 @@ use ide_lsp::{
     LspEvent, LspManager, LspPosition, LspStatus,
 };
 use ide_runner::{
-    BuildTaskSpec, CommandContext, ProcessRunner, RunnerEvent, TerminalBuffer, TerminalEvent,
-    TerminalSession,
+    detect_project_steps, BuildTaskSpec, CommandContext, ProcessRunner, RunnerEvent,
+    TerminalBuffer, TerminalEvent, TerminalSession,
 };
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -61,6 +62,11 @@ pub struct FormixApp {
     new_file_modal_input: String,
     new_file_modal_focus: bool,
     save_design_on_create: bool,
+    new_project_modal_open: bool,
+    new_project_name: String,
+    new_project_parent_dir: String,
+    new_project_template: ProjectTemplateKind,
+    new_project_focus: bool,
     terminal_session: Option<TerminalSession>,
     terminal_buffer: TerminalBuffer,
     terminal_running: bool,
@@ -150,6 +156,10 @@ impl FormixApp {
 
         settings.profiles_dir = profiles_dir;
         let explorer_state = ExplorerPanelState::new(&workspace_root);
+        let default_project_parent = workspace_root
+            .parent()
+            .map(|p| p.display().to_string())
+            .unwrap_or_else(|| workspace_root.display().to_string());
 
         let default_codegen_target = profiles
             .profiles()
@@ -192,6 +202,11 @@ impl FormixApp {
             new_file_modal_input: String::new(),
             new_file_modal_focus: false,
             save_design_on_create: false,
+            new_project_modal_open: false,
+            new_project_name: "MyDesktopApp".to_string(),
+            new_project_parent_dir: default_project_parent,
+            new_project_template: ProjectTemplateKind::CSharpAvalonia,
+            new_project_focus: false,
             terminal_session,
             terminal_buffer,
             terminal_running,
@@ -366,6 +381,19 @@ impl FormixApp {
                                 .dispatch(WorkerCommand::OpenFile { path: stub_path });
                         }
                     }
+                }
+                WorkerEvent::ProjectCreated(created) => {
+                    self.designer_canvas.selected_codegen_target = created.codegen_target;
+                    self.switch_workspace(created.project_dir.clone());
+                    self.suppress_next_open_notification = true;
+                    self.worker.dispatch(WorkerCommand::OpenFile {
+                        path: created.design_file,
+                    });
+                    self.last_notification = Some(Notification::info(format!(
+                        "Yeni proje oluşturuldu: {} ({})",
+                        created.project_name,
+                        created.project_dir.display()
+                    )));
                 }
                 WorkerEvent::Notification(notif) => {
                     self.last_notification = Some(notif);
@@ -646,9 +674,70 @@ impl FormixApp {
     }
 
     fn trigger_build(&mut self, also_run: bool) {
+        // Auto-save active Designer form (and regenerate designer code) before building/running.
+        if self.center_mode == CenterMode::Designer && self.designer_doc.is_dirty() {
+            if let Some(path) = self.designer_doc.file_path.clone() {
+                if let Ok(json) = self.designer_doc.to_json_pretty() {
+                    if let Err(err) = ide_fs::write_string_to_file(&path, &json) {
+                        self.last_notification = Some(Notification::error(format!(
+                            "Derleme öncesi form kaydedilemedi: {err}"
+                        )));
+                        return;
+                    }
+                    self.designer_doc.mark_saved();
+                }
+                let output_dir = path
+                    .parent()
+                    .filter(|p| !p.as_os_str().is_empty())
+                    .map(Path::to_path_buf)
+                    .unwrap_or_else(|| self.workspace_root.clone());
+                let reg = ide_codegen::CodegenRegistry::with_builtin_generators();
+                if let Ok(files) = reg.generate(
+                    &self.designer_canvas.selected_codegen_target,
+                    &self.designer_doc.design,
+                    &self.designer_doc.design.name,
+                ) {
+                    let _ = ide_codegen::write_generated_files(&output_dir, &files);
+                }
+            }
+        }
+
+        // Save dirty active code tab synchronously before launching compiler.
+        if let Some(tab) = self.tabs.active_tab() {
+            if let Some(path) = tab.path.clone() {
+                if tab.is_dirty() {
+                    let content = tab.buffer.text();
+                    if let Err(err) = ide_fs::write_string_to_file(&path, &content) {
+                        self.last_notification = Some(Notification::error(format!(
+                            "Derleme öncesi dosya kaydedilemedi: {err}"
+                        )));
+                        return;
+                    }
+                    self.tabs.mark_saved_by_path(&path);
+                }
+            }
+        }
+
+        // 1. Project-level build systems (`.csproj` or `CMakeLists.txt`) work even from Designer tab!
+        match detect_project_steps(&self.workspace_root, also_run) {
+            Ok(Some(steps)) => {
+                self.settings.show_bottom_terminal = true;
+                self.terminal_state.active_tab = BottomPanelTab::Output;
+                self.process_runner
+                    .start_steps(steps, self.workspace_root.clone());
+                return;
+            }
+            Ok(None) => {}
+            Err(err) => {
+                self.last_notification = Some(Notification::error(err.to_string()));
+                return;
+            }
+        }
+
+        // 2. Fall back to single-file language profile commands.
         let Some(tab) = self.tabs.active_tab() else {
             self.last_notification = Some(Notification::warning(
-                "Derlemek için önce bir kaynak dosya açın.",
+                "Derlemek için önce bir proje veya kaynak dosya açın.",
             ));
             return;
         };
@@ -665,18 +754,6 @@ impl FormixApp {
             )));
             return;
         };
-
-        // Ensure latest buffer contents are saved to disk before invoking the compiler.
-        if tab.is_dirty() {
-            let content = tab.buffer.text();
-            if let Err(err) = ide_fs::write_string_to_file(&path, &content) {
-                self.last_notification = Some(Notification::error(format!(
-                    "Derleme öncesi dosya kaydedilemedi: {err}"
-                )));
-                return;
-            }
-            self.tabs.mark_saved_by_path(&path);
-        }
 
         let ctx = CommandContext::new(self.workspace_root.clone(), Some(path));
         let mut steps = Vec::new();
@@ -831,6 +908,109 @@ impl FormixApp {
         }
         if stop_key {
             self.stop_running_process();
+        }
+    }
+
+    fn open_new_project_modal(&mut self) {
+        self.new_project_modal_open = true;
+        self.new_project_focus = true;
+        if self.new_project_parent_dir.trim().is_empty() {
+            self.new_project_parent_dir = self
+                .workspace_root
+                .parent()
+                .map(|p| p.display().to_string())
+                .unwrap_or_else(|| self.workspace_root.display().to_string());
+        }
+    }
+
+    fn render_new_project_modal(&mut self, ctx: &egui::Context) {
+        if !self.new_project_modal_open {
+            return;
+        }
+
+        if ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
+            self.new_project_modal_open = false;
+            return;
+        }
+
+        let mut should_create = false;
+        let mut should_close = false;
+
+        egui::Window::new("Yeni Proje Oluştur (New Project)")
+            .collapsible(false)
+            .resizable(false)
+            .anchor(egui::Align2::CENTER_CENTER, egui::vec2(0.0, -30.0))
+            .fixed_size(egui::vec2(440.0, 265.0))
+            .show(ctx, |ui| {
+                ui.label("Proje Adı:");
+                let resp = ui.add(
+                    egui::TextEdit::singleline(&mut self.new_project_name)
+                        .desired_width(f32::INFINITY)
+                        .hint_text("ör. MyDesktopApp"),
+                );
+                if self.new_project_focus {
+                    resp.request_focus();
+                    self.new_project_focus = false;
+                }
+
+                let sanitized = sanitize_project_name(&self.new_project_name);
+                ui.label(
+                    egui::RichText::new(format!("Sanitize edilmiş ad: {sanitized}"))
+                        .small()
+                        .italics(),
+                );
+
+                ui.add_space(6.0);
+                ui.label("Hedef Klasör:");
+                ui.add(
+                    egui::TextEdit::singleline(&mut self.new_project_parent_dir)
+                        .desired_width(f32::INFINITY)
+                        .hint_text("C:\\Users\\...\\Desktop"),
+                );
+
+                ui.add_space(8.0);
+                ui.label("Şablon Türü:");
+                for tpl in ProjectTemplateKind::ALL {
+                    let selected = self.new_project_template == tpl;
+                    if ui.radio(selected, tpl.display_name()).clicked() {
+                        self.new_project_template = tpl;
+                    }
+                    ui.label(egui::RichText::new(format!("    {}", tpl.description())).small());
+                }
+
+                if ui.input(|i| i.key_pressed(egui::Key::Enter)) {
+                    should_create = true;
+                }
+
+                ui.add_space(10.0);
+                ui.horizontal(|ui| {
+                    let valid = !self.new_project_name.trim().is_empty()
+                        && !self.new_project_parent_dir.trim().is_empty();
+                    if ui
+                        .add_enabled(valid, egui::Button::new("Oluştur (Enter)"))
+                        .clicked()
+                    {
+                        should_create = true;
+                    }
+                    if ui.button("İptal (Esc)").clicked() {
+                        should_close = true;
+                    }
+                });
+            });
+
+        if should_create {
+            let parent_dir = PathBuf::from(self.new_project_parent_dir.trim());
+            let project_name = self.new_project_name.trim().to_string();
+            if !project_name.is_empty() && !parent_dir.as_os_str().is_empty() {
+                self.worker.dispatch(WorkerCommand::CreateProject {
+                    parent_dir,
+                    project_name,
+                    template: self.new_project_template,
+                });
+                self.new_project_modal_open = false;
+            }
+        } else if should_close {
+            self.new_project_modal_open = false;
         }
     }
 
@@ -998,6 +1178,10 @@ impl eframe::App for FormixApp {
         egui::TopBottomPanel::top("formix_menu_bar").show(ctx, |ui| {
             egui::menu::bar(ui, |ui| {
                 ui.menu_button("File", |ui| {
+                    if ui.button("New Project...").clicked() {
+                        self.open_new_project_modal();
+                        ui.close_menu();
+                    }
                     if ui.button("New File... (Ctrl+N)").clicked() {
                         self.open_new_file_modal();
                         ui.close_menu();
@@ -1067,16 +1251,30 @@ impl eframe::App for FormixApp {
 
                 ui.separator();
 
-                let has_active_file = self
-                    .tabs
-                    .active_tab()
-                    .and_then(|t| t.path.as_deref())
-                    .is_some();
+                if ui.small_button("+ Yeni Proje").clicked() {
+                    self.open_new_project_modal();
+                }
+
+                ui.separator();
+
+                let has_project_manifest = self.file_tree.as_ref().is_some_and(|root| {
+                    root.children.iter().any(|c| {
+                        c.is_file()
+                            && (c.name.eq_ignore_ascii_case("CMakeLists.txt")
+                                || c.name.to_ascii_lowercase().ends_with(".csproj"))
+                    })
+                });
+                let has_build_target = has_project_manifest
+                    || self
+                        .tabs
+                        .active_tab()
+                        .and_then(|t| t.path.as_deref())
+                        .is_some();
                 let is_running = self.process_runner.is_running();
 
                 if ui
                     .add_enabled(
-                        has_active_file && !is_running,
+                        has_build_target && !is_running,
                         egui::Button::new("Derle (F7)").small(),
                     )
                     .clicked()
@@ -1085,7 +1283,7 @@ impl eframe::App for FormixApp {
                 }
                 if ui
                     .add_enabled(
-                        has_active_file && !is_running,
+                        has_build_target && !is_running,
                         egui::Button::new("▶ Çalıştır (F5)").small(),
                     )
                     .clicked()
@@ -1398,6 +1596,7 @@ impl eframe::App for FormixApp {
         }
 
         self.render_new_file_modal(ctx);
+        self.render_new_project_modal(ctx);
 
         // Periodic gentle repaint to flush debounced LSP edits and file watcher events.
         ctx.request_repaint_after(Duration::from_millis(120));

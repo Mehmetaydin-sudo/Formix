@@ -28,7 +28,7 @@ impl CodeGenerator for CppGtk4Generator {
         let header_name = format!("{snake}_ui.hpp");
 
         let header_content = render_ui_hpp(doc, &struct_name);
-        let cpp_content = render_user_stub_cpp(doc, &struct_name, &header_name);
+        let cpp_content = render_user_stub_cpp(doc, &struct_name, &header_name, &snake);
 
         Ok(GeneratedFiles {
             designer_file: GeneratedFile {
@@ -265,7 +265,12 @@ fn emit_widget_init_gtk(out: &mut String, widget: &WidgetNode, parent_fixed: &st
     let _ = writeln!(out);
 }
 
-fn render_user_stub_cpp(doc: &UiDocument, struct_name: &str, header_name: &str) -> String {
+fn render_user_stub_cpp(
+    doc: &UiDocument,
+    struct_name: &str,
+    header_name: &str,
+    snake_name: &str,
+) -> String {
     let mut out = String::new();
     let mut callbacks = BTreeSet::new();
     collect_callbacks_gtk(&doc.root, &mut callbacks);
@@ -301,26 +306,9 @@ fn render_user_stub_cpp(doc: &UiDocument, struct_name: &str, header_name: &str) 
 
     let _ = writeln!(
         out,
-        "static void on_activate(GtkApplication* app, gpointer user_data) {{"
+        "void {snake_name}_activate(GtkApplication* app, gpointer user_data) {{"
     );
     let _ = writeln!(out, "    g_ui.build(app, user_data);");
-    let _ = writeln!(out, "}}");
-    let _ = writeln!(out);
-    let _ = writeln!(out, "int main(int argc, char** argv) {{");
-    let _ = writeln!(
-        out,
-        "    GtkApplication* app = gtk_application_new(\"com.formix.app\", G_APPLICATION_DEFAULT_FLAGS);"
-    );
-    let _ = writeln!(
-        out,
-        "    g_signal_connect(app, \"activate\", G_CALLBACK(on_activate), nullptr);"
-    );
-    let _ = writeln!(
-        out,
-        "    int status = g_application_run(G_APPLICATION(app), argc, argv);"
-    );
-    let _ = writeln!(out, "    g_object_unref(app);");
-    let _ = writeln!(out, "    return status;");
     let _ = writeln!(out, "}}");
 
     out

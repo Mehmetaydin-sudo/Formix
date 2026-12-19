@@ -1,12 +1,16 @@
 pub mod cpp_gtk4;
 pub mod csharp_avalonia;
 pub mod error;
+pub mod templates;
 pub mod util;
 pub mod writer;
 
 pub use cpp_gtk4::CppGtk4Generator;
 pub use csharp_avalonia::CSharpAvaloniaGenerator;
 pub use error::CodegenError;
+pub use templates::{
+    create_project_from_template, sanitize_project_name, CreatedProject, ProjectTemplateKind,
+};
 pub use util::AUTO_GENERATED_HEADER;
 pub use writer::{write_generated_files, WriteReport};
 

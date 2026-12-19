@@ -1,0 +1,340 @@
+use crate::error::CodegenError;
+use crate::util::{to_pascal_ident, to_snake_case};
+use crate::{write_generated_files, CodegenRegistry};
+use ide_designer::{FormDesign, WidgetKind, WidgetNode};
+use std::fs;
+use std::path::{Path, PathBuf};
+
+/// Built-in runnable desktop application project templates.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum ProjectTemplateKind {
+    CSharpAvalonia,
+    CppGtk4,
+}
+
+impl ProjectTemplateKind {
+    pub const ALL: [Self; 2] = [Self::CSharpAvalonia, Self::CppGtk4];
+
+    pub const fn display_name(self) -> &'static str {
+        match self {
+            Self::CSharpAvalonia => "C# Avalonia Desktop (.NET 8)",
+            Self::CppGtk4 => "C++ GTK4 Desktop (CMake)",
+        }
+    }
+
+    pub const fn description(self) -> &'static str {
+        match self {
+            Self::CSharpAvalonia => {
+                "Cross-platform .NET 8 Avalonia UI desktop app ready for F5 Build & Run."
+            }
+            Self::CppGtk4 => "Native C++20 GTK4 desktop app configured with CMake + PkgConfig.",
+        }
+    }
+
+    pub const fn codegen_target_id(self) -> &'static str {
+        match self {
+            Self::CSharpAvalonia => "csharp_avalonia",
+            Self::CppGtk4 => "cpp_gtk4",
+        }
+    }
+}
+
+/// Summary of a newly scaffolded project on disk.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CreatedProject {
+    pub project_name: String,
+    pub project_dir: PathBuf,
+    pub design_file: PathBuf,
+    pub codegen_target: String,
+}
+
+/// Sanitizes an arbitrary project name (including Turkish characters and punctuation)
+/// into a clean cross-platform folder & identifier name.
+pub fn sanitize_project_name(raw: &str) -> String {
+    to_pascal_ident(raw.trim(), "FormixApp")
+}
+
+/// Scaffolds a complete, immediately buildable desktop application inside `parent_dir/<ProjectName>`.
+pub fn create_project_from_template(
+    parent_dir: &Path,
+    raw_project_name: &str,
+    template: ProjectTemplateKind,
+) -> Result<CreatedProject, CodegenError> {
+    let project_name = sanitize_project_name(raw_project_name);
+    let project_dir = parent_dir.join(&project_name);
+
+    fs::create_dir_all(&project_dir).map_err(|source| CodegenError::CreateDir {
+        path: project_dir.clone(),
+        source,
+    })?;
+
+    let design = starter_main_form(&project_name);
+    let design_json = design
+        .to_json_pretty()
+        .map_err(|err| CodegenError::InvalidDesign {
+            form: "MainForm".to_string(),
+            reason: err.to_string(),
+        })?;
+
+    let design_file = project_dir.join("MainForm.uidesign.json");
+    write_file(&design_file, &design_json)?;
+
+    // Generate initial designer + user stub code via `ide-codegen`.
+    let registry = CodegenRegistry::with_builtin_generators();
+    let generated = registry.generate(template.codegen_target_id(), &design, "MainForm")?;
+    let _ = write_generated_files(&project_dir, &generated)?;
+
+    match template {
+        ProjectTemplateKind::CSharpAvalonia => {
+            write_csharp_avalonia_project_files(&project_dir, &project_name)?;
+        }
+        ProjectTemplateKind::CppGtk4 => {
+            write_cpp_gtk4_project_files(&project_dir, &project_name)?;
+        }
+    }
+
+    Ok(CreatedProject {
+        project_name,
+        project_dir,
+        design_file,
+        codegen_target: template.codegen_target_id().to_string(),
+    })
+}
+
+fn starter_main_form(project_name: &str) -> FormDesign {
+    let mut form = FormDesign::new_empty("MainForm");
+    form.root.text = project_name.to_string();
+    form.root.width = 520.0;
+    form.root.height = 320.0;
+
+    let mut lbl = WidgetNode::new("lbl_welcome", WidgetKind::Label, 32.0, 32.0);
+    lbl.width = 360.0;
+    lbl.height = 28.0;
+    lbl.text = format!("Welcome to {project_name}!");
+    lbl.style.font_size = 18.0;
+
+    let mut txt = WidgetNode::new("txt_name", WidgetKind::TextBox, 32.0, 80.0);
+    txt.width = 280.0;
+    txt.height = 32.0;
+    txt.placeholder = "Enter your name...".to_string();
+
+    let mut btn = WidgetNode::new("btn_greet", WidgetKind::Button, 32.0, 128.0);
+    btn.width = 144.0;
+    btn.height = 36.0;
+    btn.text = "Say Hello".to_string();
+    btn.events
+        .insert("on_click".to_string(), "btn_greet_Click".to_string());
+
+    form.root.children.push(lbl);
+    form.root.children.push(txt);
+    form.root.children.push(btn);
+    form
+}
+
+fn write_csharp_avalonia_project_files(
+    project_dir: &Path,
+    project_name: &str,
+) -> Result<(), CodegenError> {
+    let csproj = format!(
+        r#"<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net8.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <BuiltInComInteropSupport>true</BuiltInComInteropSupport>
+    <RootNamespace>FormixApp</RootNamespace>
+    <AssemblyName>{project_name}</AssemblyName>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Avalonia" Version="11.2.3" />
+    <PackageReference Include="Avalonia.Desktop" Version="11.2.3" />
+    <PackageReference Include="Avalonia.Themes.Fluent" Version="11.2.3" />
+  </ItemGroup>
+</Project>
+"#
+    );
+
+    let program_cs = r#"using System;
+using Avalonia;
+
+namespace FormixApp;
+
+internal static class Program
+{
+    [STAThread]
+    public static void Main(string[] args)
+    {
+        BuildAvaloniaApp().StartWithClassicDesktopLifetime(args);
+    }
+
+    public static AppBuilder BuildAvaloniaApp()
+        => AppBuilder.Configure<App>()
+            .UsePlatformDetect()
+            .LogToTrace();
+}
+"#;
+
+    let app_cs = r#"using Avalonia;
+using Avalonia.Controls.ApplicationLifetimes;
+using Avalonia.Themes.Fluent;
+
+namespace FormixApp;
+
+public sealed class App : Application
+{
+    public override void Initialize()
+    {
+        Styles.Add(new FluentTheme());
+    }
+
+    public override void OnFrameworkInitializationCompleted()
+    {
+        if (ApplicationLifetime is IClassicDesktopStyleApplicationLifetime desktop)
+        {
+            desktop.MainWindow = new MainForm();
+        }
+
+        base.OnFrameworkInitializationCompleted();
+    }
+}
+"#;
+
+    write_file(&project_dir.join(format!("{project_name}.csproj")), &csproj)?;
+    write_file(&project_dir.join("Program.cs"), program_cs)?;
+    write_file(&project_dir.join("App.cs"), app_cs)?;
+    Ok(())
+}
+
+fn write_cpp_gtk4_project_files(
+    project_dir: &Path,
+    project_name: &str,
+) -> Result<(), CodegenError> {
+    let exe_name = to_snake_case(project_name, "formix_app");
+    let app_id = format!("com.formix.{exe_name}");
+
+    let cmake = format!(
+        r#"cmake_minimum_required(VERSION 3.16)
+project({project_name} LANGUAGES CXX)
+
+set(CMAKE_CXX_STANDARD 20)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_CXX_EXTENSIONS OFF)
+
+find_package(PkgConfig REQUIRED)
+pkg_check_modules(GTK4 REQUIRED IMPORTED_TARGET gtk4)
+
+add_executable({exe_name}
+    main.cpp
+    main_form.cpp
+)
+
+target_link_libraries({exe_name} PRIVATE PkgConfig::GTK4)
+"#
+    );
+
+    let main_cpp = format!(
+        r#"#include "main_form_ui.hpp"
+
+extern void main_form_activate(GtkApplication* app, gpointer user_data);
+
+int main(int argc, char** argv) {{
+    GtkApplication* app = gtk_application_new("{app_id}", G_APPLICATION_DEFAULT_FLAGS);
+    g_signal_connect(app, "activate", G_CALLBACK(main_form_activate), nullptr);
+    int status = g_application_run(G_APPLICATION(app), argc, argv);
+    g_object_unref(app);
+    return status;
+}}
+"#
+    );
+
+    write_file(&project_dir.join("CMakeLists.txt"), &cmake)?;
+    write_file(&project_dir.join("main.cpp"), &main_cpp)?;
+    Ok(())
+}
+
+fn write_file(path: &Path, content: &str) -> Result<(), CodegenError> {
+    fs::write(path, content).map_err(|source| CodegenError::WriteFile {
+        path: path.to_path_buf(),
+        source,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    fn unique_temp_dir(prefix: &str) -> PathBuf {
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0);
+        let dir = std::env::temp_dir().join(format!("formix_tpl_{prefix}_{nanos}"));
+        let _ = fs::create_dir_all(&dir);
+        dir
+    }
+
+    #[test]
+    fn scaffolds_complete_csharp_avalonia_desktop_project() {
+        let root = unique_temp_dir("csharp");
+        let created = create_project_from_template(
+            &root,
+            "Örnek Masaüstü!",
+            ProjectTemplateKind::CSharpAvalonia,
+        )
+        .expect("create csharp project");
+
+        assert_eq!(created.project_name, "OrnekMasaustu");
+        assert_eq!(created.codegen_target, "csharp_avalonia");
+        assert!(created.project_dir.join("OrnekMasaustu.csproj").is_file());
+        assert!(created.project_dir.join("Program.cs").is_file());
+        assert!(created.project_dir.join("App.cs").is_file());
+        assert!(created.project_dir.join("MainForm.uidesign.json").is_file());
+        assert!(created.project_dir.join("MainForm.designer.cs").is_file());
+        assert!(created.project_dir.join("MainForm.cs").is_file());
+
+        let csproj = fs::read_to_string(created.project_dir.join("OrnekMasaustu.csproj"))
+            .expect("read csproj");
+        assert!(csproj.contains("<TargetFramework>net8.0</TargetFramework>"));
+        assert!(csproj.contains("<OutputType>WinExe</OutputType>"));
+        assert!(csproj.contains("Avalonia.Desktop"));
+        assert!(csproj.contains("Avalonia.Themes.Fluent"));
+
+        let designer = fs::read_to_string(created.project_dir.join("MainForm.designer.cs"))
+            .expect("read designer");
+        assert!(designer.contains("private Button btn_greet = null!;"));
+        assert!(designer.contains("btn_greet.Click += btn_greet_Click;"));
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn scaffolds_complete_cpp_gtk4_desktop_project() {
+        let root = unique_temp_dir("cpp");
+        let created = create_project_from_template(&root, "Gtk4Demo", ProjectTemplateKind::CppGtk4)
+            .expect("create cpp project");
+
+        assert_eq!(created.project_name, "Gtk4Demo");
+        assert_eq!(created.codegen_target, "cpp_gtk4");
+        assert!(created.project_dir.join("CMakeLists.txt").is_file());
+        assert!(created.project_dir.join("main.cpp").is_file());
+        assert!(created.project_dir.join("MainForm.uidesign.json").is_file());
+        assert!(created.project_dir.join("main_form_ui.hpp").is_file());
+        assert!(created.project_dir.join("main_form.cpp").is_file());
+
+        let cmake = fs::read_to_string(created.project_dir.join("CMakeLists.txt"))
+            .expect("read CMakeLists");
+        assert!(cmake.contains("CMAKE_CXX_STANDARD 20"));
+        assert!(cmake.contains("find_package(PkgConfig REQUIRED)"));
+        assert!(cmake.contains("pkg_check_modules(GTK4 REQUIRED IMPORTED_TARGET gtk4)"));
+
+        let hpp =
+            fs::read_to_string(created.project_dir.join("main_form_ui.hpp")).expect("read hpp");
+        assert!(hpp.contains("gtk_button_new_with_label(\"Say Hello\")"));
+        assert!(hpp.contains("g_signal_connect(btn_greet, \"clicked\""));
+
+        let _ = fs::remove_dir_all(&root);
+    }
+}

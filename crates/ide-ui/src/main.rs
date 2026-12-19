@@ -1,7 +1,4 @@
-#![cfg_attr(
-    all(target_os = "windows", not(debug_assertions)),
-    windows_subsystem = "windows"
-)]
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod app;
 mod panels;
@@ -102,6 +99,14 @@ fn resolve_profiles_dir(workspace_root: &Path) -> PathBuf {
                 return candidate;
             }
             cur = dir.parent();
+        }
+    }
+
+    #[cfg(target_os = "linux")]
+    {
+        let system_profiles = PathBuf::from("/usr/share/formix/profiles");
+        if system_profiles.is_dir() {
+            return system_profiles;
         }
     }
 

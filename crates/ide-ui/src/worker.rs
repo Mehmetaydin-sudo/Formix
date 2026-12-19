@@ -1,5 +1,8 @@
 use crossbeam_channel::{unbounded, Receiver, Sender};
-use ide_codegen::{write_generated_files, CodegenRegistry, WriteReport};
+use ide_codegen::{
+    create_project_from_template, write_generated_files, CodegenRegistry, CreatedProject,
+    ProjectTemplateKind, WriteReport,
+};
 use ide_core::Notification;
 use ide_designer::FormDesign;
 use ide_editor::{HighlightSpan, TabId, TextEditDelta, TreeSitterHighlighter};
@@ -34,6 +37,11 @@ pub enum WorkerCommand {
         output_dir: PathBuf,
         open_user_stub: bool,
     },
+    CreateProject {
+        parent_dir: PathBuf,
+        project_name: String,
+        template: ProjectTemplateKind,
+    },
 }
 
 #[derive(Debug)]
@@ -57,6 +65,7 @@ pub enum WorkerEvent {
         designer_content: String,
         open_user_stub: bool,
     },
+    ProjectCreated(CreatedProject),
     Notification(Notification),
 }
 
@@ -193,6 +202,21 @@ impl BackgroundWorker {
                         }
                     }
                 }
+                WorkerCommand::CreateProject {
+                    parent_dir,
+                    project_name,
+                    template,
+                } => match create_project_from_template(&parent_dir, &project_name, template) {
+                    Ok(created) => {
+                        let _ = tx.send(WorkerEvent::ProjectCreated(created));
+                    }
+                    Err(err) => {
+                        warn!("Project template creation failed: {}", err);
+                        let _ = tx.send(WorkerEvent::Notification(Notification::error(format!(
+                            "Proje oluşturulamadı: {err}"
+                        ))));
+                    }
+                },
             }
             ctx.request_repaint();
         });
