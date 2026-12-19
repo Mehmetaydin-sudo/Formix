@@ -381,7 +381,7 @@ pub fn render_bottom_panel(
                 DapStatus::Starting(cmd) => format!("Başlatılıyor: {cmd}..."),
                 DapStatus::Running => "Çalışıyor (Breakpoint bekleniyor...)".to_string(),
                 DapStatus::Paused { line, .. } => format!("Duraklatıldı — Satır {line}"),
-                DapStatus::Unavailable(msg) => format!("⚠ {msg}"),
+                DapStatus::Unavailable(msg) => format!("[!] {msg}"),
                 DapStatus::Terminated => "Debug oturumu sonlandı.".to_string(),
             };
             let status_col = match dap_status {

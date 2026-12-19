@@ -85,7 +85,7 @@ pub const ALL_COMMANDS: &[PaletteCommand] = &[
     },
     PaletteCommand {
         id: CommandId::GenerateCode,
-        label: "Kod Üret (Designer → C# / C++)",
+        label: "Kod Üret (Designer -> C# / C++ / Python)",
         shortcut: "",
     },
     PaletteCommand {

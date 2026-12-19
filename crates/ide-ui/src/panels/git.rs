@@ -25,12 +25,9 @@ pub struct GitPanelState {
 impl GitPanelState {
     pub fn branch_label(&self) -> Option<String> {
         let st = self.status.as_ref()?;
-        let mut label = format!("⎇ {}", st.branch);
-        if st.ahead > 0 {
-            label.push_str(&format!(" ↑{}", st.ahead));
-        }
-        if st.behind > 0 {
-            label.push_str(&format!(" ↓{}", st.behind));
+        let mut label = format!("git: {}", st.branch);
+        if st.ahead > 0 || st.behind > 0 {
+            label.push_str(&format!(" (+{} -{})", st.ahead, st.behind));
         }
         Some(label)
     }
@@ -83,7 +80,7 @@ pub fn render_git_panel(
         ui.label(RichText::new("Kaynak Kontrolü (Git)").strong().small());
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
             if ui
-                .add_enabled(!state.busy, egui::Button::new("↻").small())
+                .add_enabled(!state.busy, egui::Button::new("Yenile").small())
                 .on_hover_text("Git Durumunu Yenile")
                 .clicked()
             {
@@ -159,7 +156,7 @@ pub fn render_git_panel(
     ui.horizontal(|ui| {
         egui::ComboBox::from_id_salt("git_branch_selector")
             .width((ui.available_width() - 96.0).max(80.0))
-            .selected_text(format!("⎇ {current_branch}"))
+            .selected_text(format!("git: {current_branch}"))
             .show_ui(ui, |ui| {
                 for br in &state.branches {
                     let selected = br.name == current_branch;
@@ -188,7 +185,7 @@ pub fn render_git_panel(
     if let Some(st) = &state.status {
         if st.ahead > 0 || st.behind > 0 {
             ui.label(
-                RichText::new(format!("↑{} ileride   ↓{} geride", st.ahead, st.behind))
+                RichText::new(format!("+{} ileride   -{} geride", st.ahead, st.behind))
                     .small()
                     .color(accent),
             );
@@ -208,7 +205,7 @@ pub fn render_git_panel(
     ui.horizontal(|ui| {
         let can_commit = !state.busy && !state.commit_message.trim().is_empty();
         if ui
-            .add_enabled(can_commit, egui::Button::new("✓ Commit").small())
+            .add_enabled(can_commit, egui::Button::new("Commit").small())
             .clicked()
         {
             action.commit = Some(state.commit_message.trim().to_string());
@@ -362,7 +359,7 @@ fn render_git_entry_row(
                 }
             } else {
                 if ui
-                    .add_enabled(!busy, egui::Button::new("↺").small())
+                    .add_enabled(!busy, egui::Button::new("Undo").small())
                     .on_hover_text("Değişikliği Geri Al (Discard)")
                     .clicked()
                 {

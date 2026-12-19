@@ -67,7 +67,7 @@ pub fn render_status_bar(
                 }
                 LspStatus::Unavailable(msg) => {
                     ui.label(
-                        RichText::new(format!("⚠ LSP: {msg}"))
+                        RichText::new(format!("[!] LSP: {msg}"))
                             .small()
                             .color(warn_color),
                     );
@@ -102,7 +102,7 @@ pub fn render_status_bar(
             DapStatus::Unavailable(msg) => {
                 ui.separator();
                 ui.label(
-                    RichText::new(format!("⚠ DAP: {msg}"))
+                    RichText::new(format!("[!] DAP: {msg}"))
                         .small()
                         .color(warn_color),
                 );

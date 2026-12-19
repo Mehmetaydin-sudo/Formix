@@ -162,35 +162,35 @@ pub fn render_designer_panel(
 
         // Alignment toolbar
         if ui
-            .add_enabled(has_child_selected, egui::Button::new("⫷").small())
+            .add_enabled(has_child_selected, egui::Button::new("|<").small())
             .on_hover_text("Align Left")
             .clicked()
         {
             doc.align_selected(AlignOp::Left);
         }
         if ui
-            .add_enabled(has_child_selected, egui::Button::new("⫶").small())
+            .add_enabled(has_child_selected, egui::Button::new("|.|").small())
             .on_hover_text("Align Center Horizontal")
             .clicked()
         {
             doc.align_selected(AlignOp::CenterH);
         }
         if ui
-            .add_enabled(has_child_selected, egui::Button::new("⫸").small())
+            .add_enabled(has_child_selected, egui::Button::new(">|").small())
             .on_hover_text("Align Right")
             .clicked()
         {
             doc.align_selected(AlignOp::Right);
         }
         if ui
-            .add_enabled(sel_count >= 3, egui::Button::new("⇔").small())
+            .add_enabled(sel_count >= 3, egui::Button::new("<->").small())
             .on_hover_text("Distribute Horizontally (3+ selected)")
             .clicked()
         {
             doc.align_selected(AlignOp::DistributeH);
         }
         if ui
-            .add_enabled(sel_count >= 3, egui::Button::new("⇕").small())
+            .add_enabled(sel_count >= 3, egui::Button::new("^v").small())
             .on_hover_text("Distribute Vertically (3+ selected)")
             .clicked()
         {
@@ -1095,13 +1095,21 @@ fn paint_widget_recursive(
                 StrokeKind::Inside,
             );
             if node.checked {
-                painter.text(
-                    box_rect.center(),
-                    Align2::CENTER_CENTER,
-                    "✓",
-                    FontId::proportional(box_sz * 0.85),
-                    accent,
+                let p1 = Pos2::new(
+                    box_rect.min.x + box_rect.width() * 0.22,
+                    box_rect.min.y + box_rect.height() * 0.54,
                 );
+                let p2 = Pos2::new(
+                    box_rect.min.x + box_rect.width() * 0.44,
+                    box_rect.min.y + box_rect.height() * 0.76,
+                );
+                let p3 = Pos2::new(
+                    box_rect.min.x + box_rect.width() * 0.80,
+                    box_rect.min.y + box_rect.height() * 0.26,
+                );
+                let stroke = Stroke::new((1.8_f32 * zoom).clamp(1.2, 3.0), accent);
+                painter.line_segment([p1, p2], stroke);
+                painter.line_segment([p2, p3], stroke);
             }
             painter.text(
                 Pos2::new(box_rect.max.x + 6.0 * zoom, rect.center().y),
@@ -1142,12 +1150,17 @@ fn paint_widget_recursive(
                 font,
                 fg,
             );
-            painter.text(
-                Pos2::new(rect.max.x - 10.0 * zoom, rect.center().y),
-                Align2::CENTER_CENTER,
-                "▾",
-                FontId::proportional((13.0 * zoom).clamp(9.0, 20.0)),
-                muted,
+            let cx = rect.max.x - 10.0 * zoom;
+            let cy = rect.center().y;
+            let s = (3.5 * zoom).clamp(2.5, 6.0);
+            let arrow_stroke = Stroke::new((1.4_f32 * zoom).clamp(1.0, 2.4), muted);
+            painter.line_segment(
+                [Pos2::new(cx - s, cy - s * 0.4), Pos2::new(cx, cy + s * 0.5)],
+                arrow_stroke,
+            );
+            painter.line_segment(
+                [Pos2::new(cx, cy + s * 0.5), Pos2::new(cx + s, cy - s * 0.4)],
+                arrow_stroke,
             );
         }
         WidgetKind::Slider => {

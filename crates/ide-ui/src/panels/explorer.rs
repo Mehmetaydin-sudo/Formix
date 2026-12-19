@@ -312,7 +312,7 @@ pub fn render_left_panel(
                     let selected_id = designer_doc.selected_id.as_deref();
                     for entry in designer_doc.outline_entries() {
                         let indent = "  ".repeat(entry.depth);
-                        let prefix = if entry.depth == 0 { "" } else { "└ " };
+                        let prefix = if entry.depth == 0 { "" } else { "- " };
                         let row_label = format!(
                             "{indent}{prefix}{}  [{}]",
                             entry.id,
