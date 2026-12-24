@@ -1011,5 +1011,41 @@ void g_object_unref(void*);
             .join("plugins");
         let plugins = discover_cli_plugins(&workspace_plugins);
         assert!(plugins.iter().any(|p| p.manifest().target_id == "vue3_sfc"));
+
+        // Verify v1.5.0 rich widgets (Card, DataGrid, Chart, Icon) generate cleanly across all 8 targets.
+        let mut rich = FormDesign::new_empty("AnalyticsForm");
+        let mut card = WidgetNode::new("card_main", WidgetKind::Card, 12.0, 12.0);
+        card.text = "KPI Overview".to_string();
+        card.children
+            .push(WidgetNode::new("ico_kpi", WidgetKind::Icon, 12.0, 36.0));
+        rich.root.children.push(card);
+        rich.root.children.push(WidgetNode::new(
+            "tbl_sales",
+            WidgetKind::DataGrid,
+            12.0,
+            200.0,
+        ));
+        rich.root
+            .children
+            .push(WidgetNode::new("cht_rev", WidgetKind::Chart, 390.0, 200.0));
+
+        for target in [
+            "csharp_avalonia",
+            "cpp_gtk4",
+            "python_pyside6",
+            "rust_egui",
+            "rust_slint",
+            "web_html",
+            "react_tailwind",
+            "flutter_dart",
+        ] {
+            let out = reg
+                .generate(target, &rich, "AnalyticsForm")
+                .unwrap_or_else(|e| panic!("target {target} failed on v1.5 widgets: {e}"));
+            assert!(
+                !out.designer_file.content.is_empty(),
+                "empty designer file for {target}"
+            );
+        }
     }
 }

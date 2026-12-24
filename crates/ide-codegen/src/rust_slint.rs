@@ -371,6 +371,60 @@ fn emit_widget_slint(out: &mut String, widget: &WidgetNode, depth: usize) {
                 widget.normalized_value_ratio()
             );
         }
+        WidgetKind::Card => {
+            let _ = writeln!(out, "{ind}Rectangle {{");
+            let _ = writeln!(
+                out,
+                "{ind}    border-width: 1px; border-radius: ThemeTokens.radius;"
+            );
+            let _ = writeln!(out, "{ind}    VerticalBox {{");
+            if !widget.text.is_empty() {
+                let _ = writeln!(
+                    out,
+                    "{ind}        Text {{ text: \"{text}\"; font-weight: 600; }}"
+                );
+            }
+            for child in &widget.children {
+                emit_widget_slint(out, child, depth + 2);
+            }
+            let _ = writeln!(out, "{ind}    }}");
+            let _ = writeln!(out, "{ind}}}");
+        }
+        WidgetKind::Icon => {
+            let icon_lbl = if widget.icon_name.is_empty() {
+                text.as_str()
+            } else {
+                widget.icon_name.as_str()
+            };
+            let _ = writeln!(
+                out,
+                "{ind}Text {{ text: \"[{}]\"; }}",
+                escape_string_literal(icon_lbl)
+            );
+        }
+        WidgetKind::DataGrid => {
+            let rows_str = widget
+                .rows
+                .iter()
+                .map(|r| format!("{{ text: \"{}\" }}", escape_string_literal(&r.join(" | "))))
+                .collect::<Vec<_>>()
+                .join(", ");
+            let _ = writeln!(out, "{ind}StandardListView {{");
+            let _ = writeln!(out, "{ind}    model: [{rows_str}];");
+            let _ = writeln!(out, "{ind}}}");
+        }
+        WidgetKind::Chart => {
+            let summary: Vec<String> = widget
+                .chart_series()
+                .into_iter()
+                .map(|(k, v)| format!("{k}:{v:.0}"))
+                .collect();
+            let _ = writeln!(
+                out,
+                "{ind}Rectangle {{ border-width: 1px; Text {{ text: \"{text} [{}]\"; }} }}",
+                escape_string_literal(&summary.join(", "))
+            );
+        }
         WidgetKind::ListBox | WidgetKind::TreeView => {
             let items = widget
                 .items

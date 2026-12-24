@@ -968,6 +968,112 @@ fn render_designer_properties(
                             )
                             .changed();
                         ui.end_row();
+
+                        ui.label(
+                            RichText::new(lang.t("Navigate To", "Yönlendir (Form)"))
+                                .small()
+                                .color(muted),
+                        );
+                        extra_changed |= ui
+                            .add(
+                                egui::TextEdit::singleline(&mut widget.navigate_to)
+                                    .desired_width(120.0)
+                                    .hint_text("SettingsForm"),
+                            )
+                            .changed();
+                        ui.end_row();
+
+                        ui.label(
+                            RichText::new(lang.t("Hide Compact", "Mobilde Gizle"))
+                                .small()
+                                .color(muted),
+                        );
+                        extra_changed |= ui
+                            .checkbox(&mut widget.responsive.hide_on_compact, "")
+                            .changed();
+                        ui.end_row();
+
+                        if widget.kind == WidgetKind::Icon {
+                            ui.label(
+                                RichText::new(lang.t("Icon Name", "İkon Adı"))
+                                    .small()
+                                    .color(muted),
+                            );
+                            egui::ComboBox::from_id_salt("inspector_icon_picker")
+                                .width(120.0)
+                                .selected_text(if widget.icon_name.is_empty() {
+                                    "star"
+                                } else {
+                                    widget.icon_name.as_str()
+                                })
+                                .show_ui(ui, |ui| {
+                                    for &icon_name in ide_designer::BUILTIN_ICON_NAMES {
+                                        if ui
+                                            .selectable_label(
+                                                widget.icon_name == icon_name,
+                                                icon_name,
+                                            )
+                                            .clicked()
+                                        {
+                                            widget.icon_name = icon_name.to_string();
+                                            widget.text = icon_name.to_string();
+                                            extra_changed = true;
+                                        }
+                                    }
+                                });
+                            ui.end_row();
+                        }
+
+                        if widget.kind == WidgetKind::Chart {
+                            ui.label(
+                                RichText::new(lang.t("Chart Type", "Grafik Türü"))
+                                    .small()
+                                    .color(muted),
+                            );
+                            egui::ComboBox::from_id_salt("inspector_chart_kind")
+                                .width(120.0)
+                                .selected_text(widget.chart_kind.label())
+                                .show_ui(ui, |ui| {
+                                    for ck in ide_designer::ChartKind::ALL {
+                                        if ui
+                                            .selectable_value(
+                                                &mut widget.chart_kind,
+                                                ck,
+                                                ck.label(),
+                                            )
+                                            .changed()
+                                        {
+                                            extra_changed = true;
+                                        }
+                                    }
+                                });
+                            ui.end_row();
+                        }
+
+                        if widget.kind == WidgetKind::DataGrid {
+                            ui.label(
+                                RichText::new(lang.t("Columns", "Sütunlar"))
+                                    .small()
+                                    .color(muted),
+                            );
+                            let mut cols_csv = widget.columns.join(", ");
+                            if ui
+                                .add(
+                                    egui::TextEdit::singleline(&mut cols_csv)
+                                        .desired_width(120.0)
+                                        .hint_text("ID, Name, Status"),
+                                )
+                                .changed()
+                            {
+                                widget.columns = cols_csv
+                                    .split(',')
+                                    .map(|s| s.trim().to_string())
+                                    .filter(|s| !s.is_empty())
+                                    .collect();
+                                extra_changed = true;
+                            }
+                            ui.end_row();
+                        }
                     });
             }
             if extra_changed {

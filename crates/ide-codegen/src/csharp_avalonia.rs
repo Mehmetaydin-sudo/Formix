@@ -46,13 +46,13 @@ fn avalonia_control_type(kind: WidgetKind) -> &'static str {
         WidgetKind::Panel => "Canvas",
         WidgetKind::StackPanel => "StackPanel",
         WidgetKind::Grid => "Grid",
-        WidgetKind::GroupBox => "Border",
+        WidgetKind::GroupBox | WidgetKind::Card => "Border",
         WidgetKind::ScrollViewer => "ScrollViewer",
         WidgetKind::TabControl => "TabControl",
         WidgetKind::Button => "Button",
         WidgetKind::ToggleButton => "ToggleButton",
         WidgetKind::LinkButton => "HyperlinkButton",
-        WidgetKind::Label => "TextBlock",
+        WidgetKind::Label | WidgetKind::Icon => "TextBlock",
         WidgetKind::TextBox | WidgetKind::TextArea | WidgetKind::PasswordBox => "TextBox",
         WidgetKind::NumericUpDown => "NumericUpDown",
         WidgetKind::CheckBox => "CheckBox",
@@ -64,7 +64,8 @@ fn avalonia_control_type(kind: WidgetKind) -> &'static str {
         WidgetKind::Separator => "Separator",
         WidgetKind::Slider => "Slider",
         WidgetKind::ProgressBar => "ProgressBar",
-        WidgetKind::ListBox => "ListBox",
+        WidgetKind::ListBox | WidgetKind::DataGrid => "ListBox",
+        WidgetKind::Chart => "Border",
         WidgetKind::TreeView => "TreeView",
         WidgetKind::StatusBar => "TextBlock",
         WidgetKind::MenuBar => "Menu",
@@ -559,6 +560,32 @@ fn emit_widget_init_cs(
             let _ = writeln!(out, "            Maximum = {:.1},", max_v);
             let _ = writeln!(out, "            Value = {:.1},", val);
         }
+        WidgetKind::Card => {
+            let _ = writeln!(out, "            BorderThickness = new Thickness(1),");
+            let _ = writeln!(out, "            CornerRadius = new CornerRadius(8),");
+            let _ = writeln!(out, "            Padding = new Thickness(10),");
+        }
+        WidgetKind::Icon => {
+            let icon_lbl = if widget.icon_name.is_empty() {
+                widget.text.as_str()
+            } else {
+                widget.icon_name.as_str()
+            };
+            let _ = writeln!(
+                out,
+                "            Text = \"[{}]\",",
+                escape_string_literal(icon_lbl)
+            );
+            let _ = writeln!(out, "            FontSize = {:.1},", widget.style.font_size);
+        }
+        WidgetKind::DataGrid => {
+            let _ = writeln!(out, "            FontSize = {:.1},", widget.style.font_size);
+        }
+        WidgetKind::Chart => {
+            let _ = writeln!(out, "            BorderThickness = new Thickness(1),");
+            let _ = writeln!(out, "            CornerRadius = new CornerRadius(6),");
+            let _ = writeln!(out, "            Padding = new Thickness(8),");
+        }
         WidgetKind::ListBox | WidgetKind::TreeView => {
             let _ = writeln!(out, "            FontSize = {:.1},", widget.style.font_size);
         }
@@ -618,8 +645,43 @@ fn emit_widget_init_cs(
         }
     }
 
+    if widget.kind == WidgetKind::DataGrid {
+        let mut lines = Vec::new();
+        if !widget.columns.is_empty() {
+            lines.push(widget.columns.join(" | "));
+        }
+        for row in &widget.rows {
+            lines.push(row.join(" | "));
+        }
+        if !lines.is_empty() {
+            let quoted: Vec<String> = lines
+                .iter()
+                .map(|s| format!("\"{}\"", escape_string_literal(s)))
+                .collect();
+            let _ = writeln!(
+                out,
+                "        {field}.ItemsSource = new[] {{ {} }};",
+                quoted.join(", ")
+            );
+        }
+    }
+    if widget.kind == WidgetKind::Chart {
+        let summary: Vec<String> = widget
+            .chart_series()
+            .into_iter()
+            .map(|(k, v)| format!("{k}: {v:.0}"))
+            .collect();
+        let _ = writeln!(
+            out,
+            "        {field}.Child = new TextBlock {{ Text = \"{} ({}) — {}\" }};",
+            escape_string_literal(&widget.text),
+            widget.chart_kind.label(),
+            escape_string_literal(&summary.join(" · "))
+        );
+    }
+
     let child_parent_var = match widget.kind {
-        WidgetKind::GroupBox => {
+        WidgetKind::GroupBox | WidgetKind::Card => {
             let inner = format!("{field}_content");
             let _ = writeln!(out, "        var {inner} = new Canvas();");
             let _ = writeln!(out, "        {field}.Child = {inner};");

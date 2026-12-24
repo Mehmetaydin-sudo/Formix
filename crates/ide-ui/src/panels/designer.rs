@@ -2358,6 +2358,220 @@ fn paint_widget_recursive(
                 cursor_x += pill_w + 6.0 * zoom;
             }
         }
+        WidgetKind::Card => {
+            let bg = apply_alpha(
+                node.style
+                    .background
+                    .map(color32)
+                    .unwrap_or_else(|| match theme_mode {
+                        ThemeMode::Dark | ThemeMode::HighContrast => Color32::from_rgb(36, 42, 54),
+                        ThemeMode::Light => Color32::from_rgb(252, 253, 255),
+                    }),
+                alpha_scale,
+            );
+            let shadow = rect.translate(Vec2::new(0.0, 3.0 * zoom));
+            painter.rect_filled(
+                shadow,
+                CornerRadius::same(8),
+                Color32::from_rgba_unmultiplied(0, 0, 0, 55),
+            );
+            painter.rect_filled(rect, CornerRadius::same(8), bg);
+            painter.rect_stroke(
+                rect,
+                CornerRadius::same(8),
+                Stroke::new(1.0_f32, Color32::from_rgb(84, 98, 122)),
+                StrokeKind::Inside,
+            );
+            painter.text(
+                Pos2::new(rect.min.x + 12.0 * zoom, rect.min.y + 16.0 * zoom),
+                Align2::LEFT_CENTER,
+                &node.text,
+                FontId::proportional((13.0 * zoom).clamp(9.0, 20.0)),
+                fg,
+            );
+            let div_y = rect.min.y + 29.0 * zoom;
+            if div_y < rect.max.y {
+                painter.line_segment(
+                    [
+                        Pos2::new(rect.min.x + 8.0 * zoom, div_y),
+                        Pos2::new(rect.max.x - 8.0 * zoom, div_y),
+                    ],
+                    Stroke::new(1.0_f32, Color32::from_rgba_unmultiplied(120, 136, 162, 65)),
+                );
+            }
+        }
+        WidgetKind::Icon => {
+            let bg = apply_alpha(
+                node.style
+                    .background
+                    .map(color32)
+                    .unwrap_or_else(|| Color32::from_rgba_unmultiplied(59, 130, 246, 40)),
+                alpha_scale,
+            );
+            painter.rect_filled(rect, CornerRadius::same(6), bg);
+            painter.rect_stroke(
+                rect,
+                CornerRadius::same(6),
+                Stroke::new(1.0_f32, accent),
+                StrokeKind::Inside,
+            );
+            let icon_lbl = if node.icon_name.is_empty() {
+                node.text.as_str()
+            } else {
+                node.icon_name.as_str()
+            };
+            let badge: String = icon_lbl.chars().take(4).collect();
+            painter.text(
+                rect.center(),
+                Align2::CENTER_CENTER,
+                badge.to_ascii_uppercase(),
+                FontId::monospace((9.5 * zoom).clamp(7.0, 15.0)),
+                fg,
+            );
+        }
+        WidgetKind::DataGrid => {
+            let bg = apply_alpha(
+                node.style
+                    .background
+                    .map(color32)
+                    .unwrap_or_else(|| match theme_mode {
+                        ThemeMode::Dark | ThemeMode::HighContrast => Color32::from_rgb(24, 28, 37),
+                        ThemeMode::Light => Color32::WHITE,
+                    }),
+                alpha_scale,
+            );
+            painter.rect_filled(rect, CornerRadius::same(4), bg);
+            painter.rect_stroke(
+                rect,
+                CornerRadius::same(4),
+                Stroke::new(1.0_f32, Color32::from_rgb(80, 92, 112)),
+                StrokeKind::Inside,
+            );
+            let hdr_h = (24.0 * zoom).min(rect.height());
+            let hdr_rect = Rect::from_min_size(rect.min, Vec2::new(rect.width(), hdr_h));
+            painter.rect_filled(
+                hdr_rect,
+                CornerRadius::same(3),
+                Color32::from_rgba_unmultiplied(59, 130, 246, 52),
+            );
+            let cols: Vec<&str> = if node.columns.is_empty() {
+                vec!["ID", "Name", "Status"]
+            } else {
+                node.columns.iter().map(String::as_str).collect()
+            };
+            let col_w = rect.width() / (cols.len().max(1) as f32);
+            let cell_font = FontId::proportional((10.5 * zoom).clamp(7.5, 16.0));
+            for (ci, col) in cols.iter().enumerate() {
+                painter.text(
+                    Pos2::new(
+                        rect.min.x + (ci as f32) * col_w + 6.0 * zoom,
+                        hdr_rect.center().y,
+                    ),
+                    Align2::LEFT_CENTER,
+                    *col,
+                    cell_font.clone(),
+                    fg,
+                );
+            }
+            let row_h = (20.0 * zoom).max(12.0);
+            for (ri, row) in node.rows.iter().enumerate() {
+                let ry = rect.min.y + hdr_h + (ri as f32) * row_h;
+                if ry + row_h * 0.5 > rect.max.y {
+                    break;
+                }
+                if ri % 2 == 1 {
+                    painter.rect_filled(
+                        Rect::from_min_size(
+                            Pos2::new(rect.min.x + 1.0, ry),
+                            Vec2::new((rect.width() - 2.0).max(1.0), row_h),
+                        ),
+                        CornerRadius::ZERO,
+                        Color32::from_rgba_unmultiplied(120, 140, 175, 18),
+                    );
+                }
+                for (ci, cell) in row.iter().take(cols.len()).enumerate() {
+                    painter.text(
+                        Pos2::new(
+                            rect.min.x + (ci as f32) * col_w + 6.0 * zoom,
+                            ry + row_h * 0.5,
+                        ),
+                        Align2::LEFT_CENTER,
+                        cell,
+                        cell_font.clone(),
+                        muted,
+                    );
+                }
+            }
+        }
+        WidgetKind::Chart => {
+            let bg = apply_alpha(
+                node.style
+                    .background
+                    .map(color32)
+                    .unwrap_or_else(|| match theme_mode {
+                        ThemeMode::Dark | ThemeMode::HighContrast => Color32::from_rgb(24, 28, 37),
+                        ThemeMode::Light => Color32::WHITE,
+                    }),
+                alpha_scale,
+            );
+            painter.rect_filled(rect, CornerRadius::same(6), bg);
+            painter.rect_stroke(
+                rect,
+                CornerRadius::same(6),
+                Stroke::new(1.0_f32, Color32::from_rgb(80, 92, 112)),
+                StrokeKind::Inside,
+            );
+            painter.text(
+                Pos2::new(rect.min.x + 10.0 * zoom, rect.min.y + 14.0 * zoom),
+                Align2::LEFT_CENTER,
+                format!("{} ({})", node.text, node.chart_kind.label()),
+                FontId::proportional((11.5 * zoom).clamp(8.0, 16.0)),
+                fg,
+            );
+            let series = node.chart_series();
+            let max_v = series.iter().map(|(_, v)| *v).fold(1.0_f32, f32::max);
+            let plot = Rect::from_min_max(
+                Pos2::new(rect.min.x + 12.0 * zoom, rect.min.y + 28.0 * zoom),
+                Pos2::new(rect.max.x - 12.0 * zoom, rect.max.y - 18.0 * zoom),
+            );
+            if plot.width() > 16.0 && plot.height() > 16.0 {
+                let slot_w = plot.width() / (series.len().max(1) as f32);
+                let mut pts = Vec::with_capacity(series.len());
+                for (idx, (lbl, val)) in series.iter().enumerate() {
+                    let frac = (val / max_v).clamp(0.05, 1.0);
+                    let bh = plot.height() * frac;
+                    let cx = plot.min.x + (idx as f32 + 0.5) * slot_w;
+                    let top_y = plot.max.y - bh;
+                    pts.push(Pos2::new(cx, top_y));
+                    if matches!(
+                        node.chart_kind,
+                        ide_designer::ChartKind::Bar | ide_designer::ChartKind::Pie
+                    ) {
+                        let bw = (slot_w * 0.62).max(4.0);
+                        let bar_rect = Rect::from_min_max(
+                            Pos2::new(cx - bw * 0.5, top_y),
+                            Pos2::new(cx + bw * 0.5, plot.max.y),
+                        );
+                        painter.rect_filled(bar_rect, CornerRadius::same(2), accent);
+                    }
+                    painter.text(
+                        Pos2::new(cx, rect.max.y - 8.0 * zoom),
+                        Align2::CENTER_CENTER,
+                        lbl,
+                        FontId::proportional((9.0 * zoom).clamp(7.0, 13.0)),
+                        muted,
+                    );
+                }
+                if node.chart_kind == ide_designer::ChartKind::Line && pts.len() >= 2 {
+                    for win in pts.windows(2) {
+                        painter.line_segment([win[0], win[1]], Stroke::new(2.0 * zoom, accent));
+                    }
+                    for p in pts {
+                        painter.circle_filled(p, (3.5 * zoom).max(2.0), accent);
+                    }
+                }
+            }
+        }
         WidgetKind::Window => {}
     }
 
@@ -2433,7 +2647,10 @@ fn primary_event_for_kind(kind: WidgetKind) -> Option<(&'static str, &'static st
         | WidgetKind::StackPanel
         | WidgetKind::Grid
         | WidgetKind::GroupBox
-        | WidgetKind::ScrollViewer => Some(("on_click", "Click")),
+        | WidgetKind::ScrollViewer
+        | WidgetKind::Card
+        | WidgetKind::Icon
+        | WidgetKind::Chart => Some(("on_click", "Click")),
         WidgetKind::TextBox | WidgetKind::TextArea | WidgetKind::PasswordBox => {
             Some(("on_text_changed", "TextChanged"))
         }
@@ -2443,6 +2660,7 @@ fn primary_event_for_kind(kind: WidgetKind) -> Option<(&'static str, &'static st
         | WidgetKind::ToggleButton => Some(("on_checked_changed", "CheckedChanged")),
         WidgetKind::ComboBox
         | WidgetKind::ListBox
+        | WidgetKind::DataGrid
         | WidgetKind::TabControl
         | WidgetKind::TreeView => Some(("on_selection_changed", "SelectionChanged")),
         WidgetKind::Slider | WidgetKind::NumericUpDown => {

@@ -24,7 +24,7 @@ jobs:
         uses: Swatinem/rust-cache@v2
 
       - name: Build release binary
-        run: cargo build --release --locked
+        run: cargo build --release --locked --bin formix --bin formix-cli
 
       - name: Package Windows release zip
         shell: pwsh
@@ -32,6 +32,7 @@ jobs:
           $stage = "dist/formix-windows-x86_64"
           New-Item -ItemType Directory -Force -Path $stage | Out-Null
           Copy-Item "target/release/formix.exe" "$stage/formix.exe"
+          Copy-Item "target/release/formix-cli.exe" "$stage/formix-cli.exe"
           Copy-Item "packaging/assets/formix-icon.ico" "$stage/formix-icon.ico"
           Copy-Item -Recurse "profiles" "$stage/profiles"
           Copy-Item "README.md" "$stage/README.md"
@@ -71,12 +72,13 @@ jobs:
         uses: Swatinem/rust-cache@v2
 
       - name: Build release binary
-        run: cargo build --release --locked
+        run: cargo build --release --locked --bin formix --bin formix-cli
 
       - name: Package Linux release tar.gz
         run: |
           mkdir -p dist/formix-linux-x86_64
           cp target/release/formix dist/formix-linux-x86_64/formix
+          cp target/release/formix-cli dist/formix-linux-x86_64/formix-cli
           cp packaging/assets/formix-icon.png dist/formix-linux-x86_64/formix-icon.png
           cp -r profiles dist/formix-linux-x86_64/profiles
           cp packaging/linux/formix.desktop dist/formix-linux-x86_64/formix.desktop
@@ -103,12 +105,13 @@ jobs:
         uses: Swatinem/rust-cache@v2
 
       - name: Build release binary
-        run: cargo build --release --locked
+        run: cargo build --release --locked --bin formix --bin formix-cli
 
       - name: Package macOS release tar.gz
         run: |
           mkdir -p dist/formix-macos-arm64
           cp target/release/formix dist/formix-macos-arm64/formix
+          cp target/release/formix-cli dist/formix-macos-arm64/formix-cli
           cp packaging/assets/formix-icon.png dist/formix-macos-arm64/formix-icon.png
           cp -r profiles dist/formix-macos-arm64/profiles
           cp README.md dist/formix-macos-arm64/README.md

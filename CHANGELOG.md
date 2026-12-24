@@ -5,6 +5,29 @@ All notable changes to **Formix** are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.5.0] - 2026-12-24
+
+### Added
+- **Headless `formix-cli` Binary (`crates/ide-cli`):**
+  - Full CI/CD and external-editor command-line tool: `formix-cli generate`, `validate`, `export` (`svg`/`md`), `import` (auto-detecting HTML / Qt `.ui` / XAML), `targets`, and `doctor`, bundled alongside `formix` in Windows, Linux, and macOS release archives.
+- **Designer v3 — 32 Controls, Multi-Form Routing, Form i18n, Responsive Rules & Linked Components (`ide-designer`, `ide-codegen`, `ide-ui`):**
+  - Added 4 data & presentation controls across the visual canvas, Live Preview, SVG/Markdown export, and **all 8 built-in code generators**: **`Card`** (elevated container), **`DataGrid`** (multi-column table), **`Chart`** (Bar/Line/Pie series), and **`Icon`** (25 curated built-in vector icon names).
+  - Added **`navigate_to`** multi-form routing, **`ResponsiveRules`** (`hide_on_compact`, min bounds, flex grow), **Form-Level `i18n_strings`** string tables, **Linked Master Component Sync** (`component_ref` + `sync_instances_in_doc`), and **`FormDesign::audit_design()`** static schema/accessibility/routing audit with click-to-select modal.
+- **Multi-Format Reverse UI Importer (`ide-designer`, `ide-ui`):**
+  - Expanded reverse import to auto-detect and convert **HTML**, **Qt Designer `.ui` (XML)**, and **Avalonia / WPF `.axaml` / `.xaml`** layouts into editable `.uidesign.json` forms.
+- **Toolchain Doctor, Project Test Runner & Clickable Compiler Links (`ide-core`, `ide-runner`, `ide-ui`):**
+  - Added **Toolchain Doctor** (`Tools → Toolchain Doctor...` / `formix-cli doctor`) probing 14 SDKs, LSP servers, and DAP debuggers with detected versions and bilingual install hints.
+  - Added **`Ctrl+Shift+T` Test Runner** auto-detecting `cargo test`, `dotnet test`, `flutter test`, `npm test`, `pytest`, and `ctest`.
+  - Made `file:line:col` compiler/test diagnostics in the **Output** panel clickable to jump directly to the file and line in the editor (supporting Rust, C/C++, C#, Python, Dart, and TS formats).
+- **AI Code Assistant & AI Git Commit Generator (`ide-ui`):**
+  - Added **`Tools → AI Code Assistant...`** (uses active LSP diagnostic + active `.uidesign.json` widget context to propose fixes or event handler logic with one-click insert/copy).
+  - Added **`✨ AI`** button in the Git panel to generate Conventional Commit messages from current changes (instant offline fallback + live Ollama/Gemini/OpenAI support).
+- **UI Modularization (`app_v15.rs`) & Documentation Sync:**
+  - Extracted v1.5.0 modals, output link parser, and offline commit heuristics into `crates/ide-ui/src/app_v15.rs`, and synchronized `README.md`, `docs/PLUGIN_API.md`, and `docs/site/index.html`.
+
+### Fixed
+- Suppressed MSVC `STL1000` compiler/STL version mismatch during Windows `clang++` C++20 syntax-check tests (`-D_ALLOW_COMPILER_AND_STL_VERSION_MISMATCH`) so Windows CI passes cleanly on Visual Studio 18 + Clang 20 runners.
+
 ## [1.4.0] - 2026-12-24
 
 ### Added

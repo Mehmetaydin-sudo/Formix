@@ -1,16 +1,18 @@
 # Formix External CLI Codegen Plugin API
 
-Formix supports out-of-process **CLI `CodeGenerator` plugins** so anyone can add new UI framework targets (Flutter, Vue, SwiftUI, Tkinter, JavaFX, etc.) in **any programming language** without recompiling Formix.
+Formix supports out-of-process **CLI `CodeGenerator` plugins** so anyone can add new UI framework targets (Vue, SwiftUI, Jetpack Compose, Tkinter, JavaFX, etc.) in **any programming language** without recompiling Formix.
+
+> **Tip:** A complete working Vue 3 plugin ships in-repo at [`plugins/vue3-starter.toml`](../plugins/vue3-starter.toml) + [`plugins/vue3-starter/generate.py`](../plugins/vue3-starter/generate.py).
 
 ## 1. Plugin Manifest (`plugins/<name>.toml`)
 
 Place a `.toml` manifest inside `<workspace>/plugins/`:
 
 ```toml
-target_id = "flutter_dart"
-display_name = "Flutter (Dart)"
+target_id = "swiftui"
+display_name = "SwiftUI (Plugin)"
 command = "python3"
-args = ["plugins/formix_gen_flutter.py"]
+args = ["plugins/formix_gen_swiftui.py"]
 ```
 
 ## 2. JSON Stdin / Stdout Protocol

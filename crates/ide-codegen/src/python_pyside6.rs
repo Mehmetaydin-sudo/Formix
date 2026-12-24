@@ -85,6 +85,8 @@ fn render_designer_py(doc: &UiDocument, class_name: &str) -> String {
     let _ = writeln!(out, "    QSpinBox,");
     let _ = writeln!(out, "    QStatusBar,");
     let _ = writeln!(out, "    QTabWidget,");
+    let _ = writeln!(out, "    QTableWidget,");
+    let _ = writeln!(out, "    QTableWidgetItem,");
     let _ = writeln!(out, "    QTreeWidget,");
     let _ = writeln!(out, "    QTreeWidgetItem,");
     let _ = writeln!(out, "    QVBoxLayout,");
@@ -491,6 +493,78 @@ fn emit_widget_py(
                     "        {self_var}.addTopLevelItem(QTreeWidgetItem([\"{esc}\"]))"
                 );
             }
+        }
+        WidgetKind::Card => {
+            let _ = writeln!(out, "        {self_var} = QFrame({parent_expr})");
+            let _ = writeln!(
+                out,
+                "        {self_var}.setFrameShape(QFrame.Shape.StyledPanel)"
+            );
+            let _ = writeln!(
+                out,
+                "        {self_var}.setFrameShadow(QFrame.Shadow.Raised)"
+            );
+        }
+        WidgetKind::Icon => {
+            let icon_lbl = if widget.icon_name.is_empty() {
+                text.as_str()
+            } else {
+                widget.icon_name.as_str()
+            };
+            let _ = writeln!(
+                out,
+                "        {self_var} = QLabel(\"[{}]\", {parent_expr})",
+                escape_string_literal(icon_lbl)
+            );
+        }
+        WidgetKind::DataGrid => {
+            let cols = if widget.columns.is_empty() {
+                vec!["ID".to_string(), "Name".to_string(), "Status".to_string()]
+            } else {
+                widget.columns.clone()
+            };
+            let _ = writeln!(
+                out,
+                "        {self_var} = QTableWidget({}, {}, {parent_expr})",
+                widget.rows.len(),
+                cols.len()
+            );
+            let hdrs: Vec<String> = cols
+                .iter()
+                .map(|c| format!("\"{}\"", escape_string_literal(c)))
+                .collect();
+            let _ = writeln!(
+                out,
+                "        {self_var}.setHorizontalHeaderLabels([{}])",
+                hdrs.join(", ")
+            );
+            for (ri, row) in widget.rows.iter().enumerate() {
+                for (ci, cell) in row.iter().take(cols.len()).enumerate() {
+                    let _ = writeln!(
+                        out,
+                        "        {self_var}.setItem({ri}, {ci}, QTableWidgetItem(\"{}\"))",
+                        escape_string_literal(cell)
+                    );
+                }
+            }
+        }
+        WidgetKind::Chart => {
+            let summary: Vec<String> = widget
+                .chart_series()
+                .into_iter()
+                .map(|(k, v)| format!("{k}: {v:.0}"))
+                .collect();
+            let _ = writeln!(
+                out,
+                "        {self_var} = QGroupBox(\"{text} ({})\", {parent_expr})",
+                widget.chart_kind.label()
+            );
+            let _ = writeln!(out, "        {self_var}_layout = QVBoxLayout({self_var})");
+            let _ = writeln!(
+                out,
+                "        {self_var}_layout.addWidget(QLabel(\"{}\", {self_var}))",
+                escape_string_literal(&summary.join(" · "))
+            );
         }
         WidgetKind::StatusBar => {
             let _ = writeln!(out, "        {self_var} = QStatusBar({parent_expr})");

@@ -89,7 +89,8 @@ fn render_widget_svg(
             | WidgetKind::Grid
             | WidgetKind::GroupBox
             | WidgetKind::ScrollViewer
-            | WidgetKind::TabControl => "#262B38".to_string(),
+            | WidgetKind::TabControl
+            | WidgetKind::Card => "#262B38".to_string(),
             WidgetKind::MenuBar | WidgetKind::ToolBar | WidgetKind::StatusBar => {
                 "#1F2430".to_string()
             }
@@ -180,6 +181,104 @@ fn render_widget_svg(
                 xml_escape(label)
             );
         }
+        WidgetKind::DataGrid => {
+            let _ = writeln!(
+                out,
+                r#"    <rect x="{:.1}" y="{:.1}" width="{:.1}" height="{:.1}" rx="{rx:.1}" fill="{fill}" stroke="{default_fg}" stroke-opacity="0.25" stroke-width="1"/>"#,
+                r.x, r.y, r.width, r.height
+            );
+            let _ = writeln!(
+                out,
+                r#"    <rect x="{:.1}" y="{:.1}" width="{:.1}" height="24" rx="{rx:.1}" fill="{primary}" fill-opacity="0.22"/>"#,
+                r.x, r.y, r.width
+            );
+            let cols = if node.columns.is_empty() {
+                vec!["ID".to_string(), "Name".to_string(), "Status".to_string()]
+            } else {
+                node.columns.clone()
+            };
+            let col_w = r.width / (cols.len().max(1) as f32);
+            for (ci, col) in cols.iter().enumerate() {
+                let _ = writeln!(
+                    out,
+                    r#"    <text x="{:.1}" y="{:.1}" font-size="11" font-weight="600" fill="{fg}">{}</text>"#,
+                    r.x + (ci as f32) * col_w + 8.0,
+                    r.y + 16.0,
+                    xml_escape(col)
+                );
+            }
+            for (ri, row) in node.rows.iter().take(4).enumerate() {
+                let ry = r.y + 42.0 + (ri as f32) * 22.0;
+                if ry > r.bottom() - 4.0 {
+                    break;
+                }
+                for (ci, cell) in row.iter().take(cols.len()).enumerate() {
+                    let _ = writeln!(
+                        out,
+                        r#"    <text x="{:.1}" y="{ry:.1}" font-size="11" fill="{fg}" fill-opacity="0.82">{}</text>"#,
+                        r.x + (ci as f32) * col_w + 8.0,
+                        xml_escape(cell)
+                    );
+                }
+            }
+        }
+        WidgetKind::Chart => {
+            let _ = writeln!(
+                out,
+                r#"    <rect x="{:.1}" y="{:.1}" width="{:.1}" height="{:.1}" rx="{rx:.1}" fill="{fill}" stroke="{default_fg}" stroke-opacity="0.25" stroke-width="1"/>"#,
+                r.x, r.y, r.width, r.height
+            );
+            let _ = writeln!(
+                out,
+                r#"    <text x="{:.1}" y="{:.1}" font-size="12" font-weight="600" fill="{fg}">{}</text>"#,
+                r.x + 10.0,
+                r.y + 18.0,
+                xml_escape(label)
+            );
+            let series = node.chart_series();
+            let max_v = series.iter().map(|(_, v)| *v).fold(1.0_f32, f32::max);
+            let plot_h = (r.height - 46.0).max(20.0);
+            let plot_w = (r.width - 24.0).max(20.0);
+            let slot_w = plot_w / (series.len().max(1) as f32);
+            for (idx, (lbl, val)) in series.iter().enumerate() {
+                let bh = (val / max_v) * plot_h;
+                let bx = r.x + 12.0 + (idx as f32) * slot_w + 4.0;
+                let by = r.y + 26.0 + (plot_h - bh);
+                let _ = writeln!(
+                    out,
+                    r#"    <rect x="{bx:.1}" y="{by:.1}" width="{:.1}" height="{bh:.1}" rx="2" fill="{primary}"/>"#,
+                    (slot_w - 8.0).max(6.0)
+                );
+                let _ = writeln!(
+                    out,
+                    r#"    <text x="{:.1}" y="{:.1}" font-size="9" text-anchor="middle" fill="{fg}" fill-opacity="0.75">{}</text>"#,
+                    bx + (slot_w - 8.0).max(6.0) * 0.5,
+                    r.bottom() - 5.0,
+                    xml_escape(lbl)
+                );
+            }
+        }
+        WidgetKind::Icon => {
+            let _ = writeln!(
+                out,
+                r#"    <circle cx="{:.1}" cy="{:.1}" r="{:.1}" fill="{primary}" fill-opacity="0.20" stroke="{primary}" stroke-width="1.2"/>"#,
+                r.center_x(),
+                r.center_y(),
+                (r.width.min(r.height) * 0.45).max(6.0)
+            );
+            let icon_lbl = if node.icon_name.is_empty() {
+                label
+            } else {
+                node.icon_name.as_str()
+            };
+            let _ = writeln!(
+                out,
+                r#"    <text x="{:.1}" y="{:.1}" font-size="10" text-anchor="middle" fill="{fg}">{}</text>"#,
+                r.center_x(),
+                r.center_y() + 3.5,
+                xml_escape(icon_lbl)
+            );
+        }
         WidgetKind::Button | WidgetKind::ToggleButton => {
             let _ = writeln!(
                 out,
@@ -253,12 +352,27 @@ pub fn export_design_to_markdown(design: &FormDesign) -> String {
         let _ = writeln!(md);
     }
 
+    if !design.i18n_strings.is_empty() {
+        let _ = writeln!(md, "## Localization (`i18n_strings`)\n");
+        let _ = writeln!(md, "| Locale | Widget ID | Text |");
+        let _ = writeln!(md, "| :--- | :--- | :--- |");
+        for (locale, entries) in &design.i18n_strings {
+            for (wid, txt) in entries {
+                let _ = writeln!(md, "| `{locale}` | `{wid}` | {} |", txt.replace('|', "\\|"));
+            }
+        }
+        let _ = writeln!(md);
+    }
+
     let _ = writeln!(md, "## Controls & Hierarchy\n");
     let _ = writeln!(
         md,
-        "| ID | Type | Text / Placeholder | Binding | Validation | Tab | Events |"
+        "| ID | Type | Text / Placeholder | Binding | Validation | Route | Tab | Events |"
     );
-    let _ = writeln!(md, "| :--- | :--- | :--- | :--- | :--- | :--- | :--- |");
+    let _ = writeln!(
+        md,
+        "| :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |"
+    );
     collect_md_rows(&design.root, 0, &mut md);
     md
 }
@@ -311,14 +425,20 @@ fn collect_md_rows(node: &WidgetNode, depth: usize, out: &mut String) {
             .join(", ")
     };
 
+    let route = if node.navigate_to.is_empty() {
+        "—".to_string()
+    } else {
+        format!("`{}`", node.navigate_to)
+    };
     let _ = writeln!(
         out,
-        "| `{indent}{}` | `{:?}` | {} | {} | {} | {} | {} |",
+        "| `{indent}{}` | `{:?}` | {} | {} | {} | {} | {} | {} |",
         node.id,
         node.kind,
         display.replace('|', "\\|"),
         binding,
         validation,
+        route,
         tab,
         events
     );

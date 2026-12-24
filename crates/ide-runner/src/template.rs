@@ -301,6 +301,80 @@ pub fn detect_project_steps(
     Ok(None)
 }
 
+/// Auto-detects project test runner commands (`cargo test`, `dotnet test`, `pytest`, `flutter test`,
+/// `npm test`, or `ctest`) for the current workspace.
+pub fn detect_test_steps(project_dir: &Path) -> Option<Vec<(String, ResolvedCommand)>> {
+    if project_dir.join("Cargo.toml").is_file() {
+        return Some(vec![(
+            "Test (Cargo)".to_string(),
+            ResolvedCommand {
+                program: "cargo".to_string(),
+                args: vec!["test".to_string()],
+            },
+        )]);
+    }
+    if has_file_with_extension(project_dir, "csproj") {
+        return Some(vec![(
+            "Test (.NET)".to_string(),
+            ResolvedCommand {
+                program: "dotnet".to_string(),
+                args: vec!["test".to_string()],
+            },
+        )]);
+    }
+    if project_dir.join("pubspec.yaml").is_file() {
+        let flutter_exe = if cfg!(windows) {
+            "flutter.bat"
+        } else {
+            "flutter"
+        };
+        return Some(vec![(
+            "Test (Flutter)".to_string(),
+            ResolvedCommand {
+                program: flutter_exe.to_string(),
+                args: vec!["test".to_string()],
+            },
+        )]);
+    }
+    if project_dir.join("package.json").is_file() {
+        let npm_exe = if cfg!(windows) { "npm.cmd" } else { "npm" };
+        return Some(vec![(
+            "Test (npm)".to_string(),
+            ResolvedCommand {
+                program: npm_exe.to_string(),
+                args: vec!["test".to_string()],
+            },
+        )]);
+    }
+    if project_dir.join("CMakeLists.txt").is_file() {
+        return Some(vec![(
+            "Test (CTest)".to_string(),
+            ResolvedCommand {
+                program: "ctest".to_string(),
+                args: vec![
+                    "--test-dir".to_string(),
+                    "build".to_string(),
+                    "--output-on-failure".to_string(),
+                ],
+            },
+        )]);
+    }
+    if project_dir.join("pyproject.toml").is_file()
+        || project_dir.join("requirements.txt").is_file()
+        || has_file_with_extension(project_dir, "py")
+    {
+        let py_exe = if cfg!(windows) { "python" } else { "python3" };
+        return Some(vec![(
+            "Test (pytest)".to_string(),
+            ResolvedCommand {
+                program: py_exe.to_string(),
+                args: vec!["-m".to_string(), "pytest".to_string()],
+            },
+        )]);
+    }
+    None
+}
+
 fn has_file_with_extension(dir: &Path, ext: &str) -> bool {
     let Ok(entries) = std::fs::read_dir(dir) else {
         return false;

@@ -35,6 +35,7 @@ pub enum WidgetKind {
     GroupBox,
     ScrollViewer,
     TabControl,
+    Card,
     MenuBar,
     ToolBar,
     // Buttons & Actions
@@ -54,10 +55,13 @@ pub enum WidgetKind {
     // Display & Data
     Label,
     Image,
+    Icon,
     Separator,
     Slider,
     ProgressBar,
     ListBox,
+    DataGrid,
+    Chart,
     TreeView,
     StatusBar,
 }
@@ -73,6 +77,7 @@ impl WidgetKind {
             Self::GroupBox,
             Self::ScrollViewer,
             Self::TabControl,
+            Self::Card,
             Self::MenuBar,
             Self::ToolBar,
             // Buttons & Actions
@@ -92,10 +97,13 @@ impl WidgetKind {
             // Display & Data
             Self::Label,
             Self::Image,
+            Self::Icon,
             Self::Separator,
             Self::Slider,
             Self::ProgressBar,
             Self::ListBox,
+            Self::DataGrid,
+            Self::Chart,
             Self::TreeView,
             Self::StatusBar,
         ]
@@ -110,6 +118,7 @@ impl WidgetKind {
             | Self::GroupBox
             | Self::ScrollViewer
             | Self::TabControl
+            | Self::Card
             | Self::MenuBar
             | Self::ToolBar => ToolboxCategory::Layout,
             Self::Button | Self::ToggleButton | Self::LinkButton => ToolboxCategory::Actions,
@@ -124,10 +133,13 @@ impl WidgetKind {
             | Self::DatePicker => ToolboxCategory::Inputs,
             Self::Label
             | Self::Image
+            | Self::Icon
             | Self::Separator
             | Self::Slider
             | Self::ProgressBar
             | Self::ListBox
+            | Self::DataGrid
+            | Self::Chart
             | Self::TreeView
             | Self::StatusBar => ToolboxCategory::Display,
         }
@@ -142,6 +154,7 @@ impl WidgetKind {
             Self::GroupBox => "GroupBox",
             Self::ScrollViewer => "ScrollViewer",
             Self::TabControl => "TabControl",
+            Self::Card => "Card",
             Self::MenuBar => "MenuBar",
             Self::ToolBar => "ToolBar",
             Self::Button => "Button",
@@ -158,10 +171,13 @@ impl WidgetKind {
             Self::DatePicker => "DatePicker",
             Self::Label => "Label",
             Self::Image => "Image",
+            Self::Icon => "Icon",
             Self::Separator => "Separator",
             Self::Slider => "Slider",
             Self::ProgressBar => "ProgressBar",
             Self::ListBox => "ListBox",
+            Self::DataGrid => "DataGrid",
+            Self::Chart => "Chart",
             Self::TreeView => "TreeView",
             Self::StatusBar => "StatusBar",
         }
@@ -176,6 +192,7 @@ impl WidgetKind {
             Self::GroupBox => "Titled bordered container frame",
             Self::ScrollViewer => "Scrollable viewport container",
             Self::TabControl => "Multi-tabbed page container",
+            Self::Card => "Elevated surface card container",
             Self::MenuBar => "Top application menu bar",
             Self::ToolBar => "Horizontal quick-action toolbar",
             Self::Button => "Clickable push button",
@@ -192,10 +209,13 @@ impl WidgetKind {
             Self::DatePicker => "Calendar date selector",
             Self::Label => "Static text label",
             Self::Image => "Image / picture box",
+            Self::Icon => "Built-in vector icon glyph",
             Self::Separator => "Horizontal visual divider",
             Self::Slider => "Numeric range slider",
             Self::ProgressBar => "Horizontal progress indicator",
             Self::ListBox => "Scrollable item list",
+            Self::DataGrid => "Multi-column sortable data table",
+            Self::Chart => "Bar, line, or pie data visualization chart",
             Self::TreeView => "Hierarchical tree node list",
             Self::StatusBar => "Status message strip",
         }
@@ -211,6 +231,7 @@ impl WidgetKind {
                 | Self::GroupBox
                 | Self::ScrollViewer
                 | Self::TabControl
+                | Self::Card
         )
     }
 
@@ -223,6 +244,7 @@ impl WidgetKind {
             Self::GroupBox => "grp",
             Self::ScrollViewer => "scroll",
             Self::TabControl => "tabs",
+            Self::Card => "card",
             Self::MenuBar => "menu",
             Self::ToolBar => "toolbar",
             Self::Button => "btn",
@@ -239,10 +261,13 @@ impl WidgetKind {
             Self::DatePicker => "dtp",
             Self::Label => "lbl",
             Self::Image => "img",
+            Self::Icon => "ico",
             Self::Separator => "sep",
             Self::Slider => "sld",
             Self::ProgressBar => "prg",
             Self::ListBox => "lst",
+            Self::DataGrid => "tbl",
+            Self::Chart => "cht",
             Self::TreeView => "tree",
             Self::StatusBar => "sts",
         }
@@ -257,6 +282,7 @@ impl WidgetKind {
             Self::GroupBox => (260.0, 160.0),
             Self::ScrollViewer => (260.0, 170.0),
             Self::TabControl => (300.0, 190.0),
+            Self::Card => (280.0, 170.0),
             Self::MenuBar => (420.0, 28.0),
             Self::ToolBar => (420.0, 34.0),
             Self::Button => (120.0, 34.0),
@@ -273,10 +299,13 @@ impl WidgetKind {
             Self::DatePicker => (160.0, 30.0),
             Self::Label => (120.0, 24.0),
             Self::Image => (160.0, 120.0),
+            Self::Icon => (32.0, 32.0),
             Self::Separator => (220.0, 12.0),
             Self::Slider => (180.0, 28.0),
             Self::ProgressBar => (180.0, 22.0),
             Self::ListBox => (180.0, 110.0),
+            Self::DataGrid => (360.0, 170.0),
+            Self::Chart => (300.0, 180.0),
             Self::TreeView => (200.0, 130.0),
             Self::StatusBar => (360.0, 26.0),
         }
@@ -290,7 +319,8 @@ impl WidgetKind {
             | Self::Grid
             | Self::GroupBox
             | Self::ScrollViewer
-            | Self::TabControl => (80.0, 60.0),
+            | Self::TabControl
+            | Self::Card => (80.0, 60.0),
             Self::Button | Self::ToggleButton => (40.0, 22.0),
             Self::LinkButton => (40.0, 18.0),
             Self::Label => (24.0, 18.0),
@@ -300,10 +330,12 @@ impl WidgetKind {
             Self::CheckBox | Self::RadioButton | Self::ToggleSwitch => (40.0, 20.0),
             Self::ComboBox => (56.0, 22.0),
             Self::Image => (40.0, 40.0),
+            Self::Icon => (16.0, 16.0),
             Self::Separator => (24.0, 6.0),
             Self::Slider => (60.0, 20.0),
             Self::ProgressBar => (48.0, 14.0),
             Self::ListBox | Self::TreeView => (80.0, 48.0),
+            Self::DataGrid | Self::Chart => (140.0, 90.0),
             Self::StatusBar | Self::MenuBar | Self::ToolBar => (80.0, 20.0),
         }
     }
@@ -317,6 +349,7 @@ impl WidgetKind {
             Self::GroupBox => "GroupBox",
             Self::ScrollViewer => "ScrollViewer",
             Self::TabControl => "TabControl",
+            Self::Card => "Card Title",
             Self::MenuBar => "MenuBar",
             Self::ToolBar => "ToolBar",
             Self::Button => "Button",
@@ -333,10 +366,13 @@ impl WidgetKind {
             Self::DatePicker => "2026-01-01",
             Self::Label => "Label",
             Self::Image => "image.png",
+            Self::Icon => "star",
             Self::Separator => "",
             Self::Slider => "",
             Self::ProgressBar => "",
             Self::ListBox => "",
+            Self::DataGrid => "Data Table",
+            Self::Chart => "Monthly Metrics",
             Self::TreeView => "",
             Self::StatusBar => "Ready",
         }
@@ -346,19 +382,24 @@ impl WidgetKind {
     pub const fn supported_events(self) -> &'static [&'static str] {
         match self {
             Self::Window => &["on_load", "on_close"],
-            Self::Panel | Self::StackPanel | Self::Grid | Self::GroupBox | Self::ScrollViewer => {
-                &["on_click"]
-            }
+            Self::Panel
+            | Self::StackPanel
+            | Self::Grid
+            | Self::GroupBox
+            | Self::ScrollViewer
+            | Self::Card => &["on_click"],
             Self::TabControl => &["on_selection_changed"],
             Self::MenuBar | Self::ToolBar => &["on_click"],
             Self::Button | Self::LinkButton => &["on_click"],
             Self::ToggleButton => &["on_checked_changed", "on_click"],
-            Self::Label | Self::Image => &["on_click"],
+            Self::Label | Self::Image | Self::Icon => &["on_click"],
             Self::TextBox | Self::PasswordBox => &["on_text_changed", "on_submit"],
             Self::TextArea => &["on_text_changed"],
             Self::NumericUpDown => &["on_value_changed"],
             Self::CheckBox | Self::RadioButton | Self::ToggleSwitch => &["on_checked_changed"],
             Self::ComboBox | Self::ListBox | Self::TreeView => &["on_selection_changed"],
+            Self::DataGrid => &["on_selection_changed", "on_row_activated"],
+            Self::Chart => &["on_click"],
             Self::DatePicker => &["on_date_changed"],
             Self::Slider => &["on_value_changed"],
             Self::ProgressBar | Self::Separator | Self::StatusBar => &[],
@@ -736,6 +777,81 @@ fn default_value() -> f32 {
     45.0
 }
 
+/// Chart visualization style for `WidgetKind::Chart`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub enum ChartKind {
+    #[default]
+    Bar,
+    Line,
+    Pie,
+}
+
+impl ChartKind {
+    pub const ALL: [Self; 3] = [Self::Bar, Self::Line, Self::Pie];
+
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::Bar => "Bar",
+            Self::Line => "Line",
+            Self::Pie => "Pie",
+        }
+    }
+
+    pub fn is_default(&self) -> bool {
+        matches!(self, Self::Bar)
+    }
+}
+
+/// Curated cross-framework vector icon names supported by `WidgetKind::Icon` and icon buttons.
+pub const BUILTIN_ICON_NAMES: &[&str] = &[
+    "home", "search", "settings", "user", "check", "close", "plus", "trash", "edit", "save",
+    "folder", "file", "bell", "mail", "lock", "star", "heart", "chart", "table", "play", "refresh",
+    "download", "upload", "info", "warning",
+];
+
+/// Responsive layout & breakpoint rules attached to a widget node.
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+pub struct ResponsiveRules {
+    /// Automatically hides this widget when canvas width drops below compact breakpoint (520px).
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub hide_on_compact: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub min_width: Option<f32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub min_height: Option<f32>,
+    #[serde(default, skip_serializing_if = "is_zero_f32")]
+    pub flex_grow: f32,
+}
+
+impl ResponsiveRules {
+    pub fn is_default(&self) -> bool {
+        !self.hide_on_compact
+            && self.min_width.is_none()
+            && self.min_height.is_none()
+            && self.flex_grow.abs() <= f32::EPSILON
+    }
+}
+
+fn is_zero_f32(v: &f32) -> bool {
+    v.abs() <= f32::EPSILON
+}
+
+/// Severity level for static form-design audit diagnostics (`formix-cli validate` & Designer Inspector).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum DesignAuditSeverity {
+    Error,
+    Warning,
+}
+
+/// Single diagnostic produced by `FormDesign::audit_design()`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DesignAuditIssue {
+    pub severity: DesignAuditSeverity,
+    pub widget_id: String,
+    pub code: String,
+    pub message: String,
+}
+
 /// Language-agnostic UI node stored inside `.uidesign.json`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct WidgetNode {
@@ -756,6 +872,24 @@ pub struct WidgetNode {
     pub progress: f32,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub items: Vec<String>,
+    /// Table column headers for `WidgetKind::DataGrid`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub columns: Vec<String>,
+    /// Sample/initial table rows for `WidgetKind::DataGrid`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub rows: Vec<Vec<String>>,
+    /// Chart visualization style for `WidgetKind::Chart`.
+    #[serde(default, skip_serializing_if = "ChartKind::is_default")]
+    pub chart_kind: ChartKind,
+    /// Named vector icon for `WidgetKind::Icon` (or optional leading icon on Buttons/Cards).
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub icon_name: String,
+    /// Optional navigation route/target form (e.g. `"SettingsForm"` or `"modal:ConfirmDialog"`).
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub navigate_to: String,
+    /// Name of the master component in `.formix-components.json` if this node is a linked instance.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub component_ref: Option<String>,
     #[serde(default)]
     pub selected_index: usize,
     #[serde(default)]
@@ -766,6 +900,8 @@ pub struct WidgetNode {
     pub value: f32,
     #[serde(default)]
     pub layout_props: LayoutProps,
+    #[serde(default, skip_serializing_if = "ResponsiveRules::is_default")]
+    pub responsive: ResponsiveRules,
     #[serde(default)]
     pub style: WidgetStyle,
     #[serde(default, skip_serializing_if = "String::is_empty")]
@@ -801,6 +937,7 @@ impl WidgetNode {
             WidgetKind::TextArea => "Enter multi-line text...".to_string(),
             WidgetKind::PasswordBox => "Enter password...".to_string(),
             WidgetKind::LinkButton => "https://example.com".to_string(),
+            WidgetKind::Card => "Card subtitle or description".to_string(),
             _ => String::new(),
         };
         let items = match kind {
@@ -837,7 +974,31 @@ impl WidgetNode {
                 "  Child B".to_string(),
                 "Second Node".to_string(),
             ],
+            WidgetKind::Chart => vec![
+                "Jan:42".to_string(),
+                "Feb:68".to_string(),
+                "Mar:54".to_string(),
+                "Apr:85".to_string(),
+                "May:73".to_string(),
+            ],
             _ => Vec::new(),
+        };
+        let (columns, rows) = if kind == WidgetKind::DataGrid {
+            (
+                vec!["ID".to_string(), "Name".to_string(), "Status".to_string()],
+                vec![
+                    vec!["101".to_string(), "Alpha".to_string(), "Active".to_string()],
+                    vec!["102".to_string(), "Beta".to_string(), "Pending".to_string()],
+                    vec!["103".to_string(), "Gamma".to_string(), "Done".to_string()],
+                ],
+            )
+        } else {
+            (Vec::new(), Vec::new())
+        };
+        let icon_name = if kind == WidgetKind::Icon {
+            "star".to_string()
+        } else {
+            String::new()
         };
         let value = match kind {
             WidgetKind::NumericUpDown => 10.0,
@@ -856,11 +1017,18 @@ impl WidgetNode {
             checked: false,
             progress: default_progress(),
             items,
+            columns,
+            rows,
+            chart_kind: ChartKind::default(),
+            icon_name,
+            navigate_to: String::new(),
+            component_ref: None,
             selected_index: 0,
             min_value: 0.0,
             max_value: default_max_value(),
             value,
             layout_props: LayoutProps::default(),
+            responsive: ResponsiveRules::default(),
             style: WidgetStyle::default(),
             bind_field: String::new(),
             locked: false,
@@ -870,6 +1038,31 @@ impl WidgetNode {
             image_path: String::new(),
             events: BTreeMap::new(),
             children: Vec::new(),
+        }
+    }
+
+    /// Parses `Chart` series points (`"Label:42"` -> `("Label", 42.0)`).
+    pub fn chart_series(&self) -> Vec<(String, f32)> {
+        let mut out = Vec::new();
+        for (idx, item) in self.items.iter().enumerate() {
+            if let Some((label, val_str)) = item.split_once(':') {
+                let v = val_str.trim().parse::<f32>().unwrap_or(50.0).max(0.0);
+                out.push((label.trim().to_string(), v));
+            } else if let Ok(v) = item.trim().parse::<f32>() {
+                out.push((format!("P{}", idx + 1), v.max(0.0)));
+            } else if !item.trim().is_empty() {
+                out.push((item.trim().to_string(), ((idx + 1) as f32) * 20.0));
+            }
+        }
+        if out.is_empty() {
+            vec![
+                ("Q1".to_string(), 40.0),
+                ("Q2".to_string(), 75.0),
+                ("Q3".to_string(), 60.0),
+                ("Q4".to_string(), 90.0),
+            ]
+        } else {
+            out
         }
     }
 
@@ -916,6 +1109,12 @@ pub struct FormDesign {
     pub model_fields: Vec<ModelField>,
     #[serde(default, skip_serializing_if = "DesignTokens::is_default")]
     pub tokens: DesignTokens,
+    /// Default locale tag for form-level i18n string tables (e.g. `"en"`, `"tr"`).
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub default_locale: String,
+    /// Per-locale string overrides keyed by `locale -> widget_id -> text`.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub i18n_strings: BTreeMap<String, BTreeMap<String, String>>,
     pub root: WidgetNode,
 }
 
@@ -931,8 +1130,44 @@ impl FormDesign {
             snap_to_grid: true,
             model_fields: Vec::new(),
             tokens: DesignTokens::default(),
+            default_locale: String::new(),
+            i18n_strings: BTreeMap::new(),
             root,
         }
+    }
+
+    /// Resolves a widget's displayed text for `locale`, falling back to `widget.text`.
+    pub fn resolve_text<'a>(&'a self, widget: &'a WidgetNode, locale: &str) -> &'a str {
+        if !locale.is_empty() {
+            if let Some(table) = self.i18n_strings.get(locale) {
+                if let Some(translated) = table.get(&widget.id) {
+                    if !translated.is_empty() {
+                        return translated.as_str();
+                    }
+                }
+            }
+        }
+        widget.text.as_str()
+    }
+
+    /// Lists all configured locale codes (including `default_locale` if set).
+    pub fn available_locales(&self) -> Vec<String> {
+        let mut locales: Vec<String> = self.i18n_strings.keys().cloned().collect();
+        if !self.default_locale.trim().is_empty()
+            && !locales.iter().any(|l| l == self.default_locale.trim())
+        {
+            locales.insert(0, self.default_locale.trim().to_string());
+        }
+        locales
+    }
+
+    /// Runs a static quality & schema audit across all widgets, bindings, routes, and tab indices.
+    pub fn audit_design(&self) -> Vec<DesignAuditIssue> {
+        let mut issues = Vec::new();
+        let mut seen_ids = std::collections::HashSet::new();
+        let mut seen_tabs = std::collections::HashSet::new();
+        audit_widget_recursive(&self.root, &mut seen_ids, &mut seen_tabs, &mut issues);
+        issues
     }
 
     /// Returns all model fields explicitly defined in `model_fields` plus any additional fields
@@ -951,6 +1186,99 @@ impl FormDesign {
 
     pub fn from_json(raw: &str) -> Result<Self, DesignerError> {
         Ok(serde_json::from_str(raw)?)
+    }
+}
+
+fn audit_widget_recursive(
+    node: &WidgetNode,
+    seen_ids: &mut std::collections::HashSet<String>,
+    seen_tabs: &mut std::collections::HashSet<u32>,
+    issues: &mut Vec<DesignAuditIssue>,
+) {
+    if !is_valid_widget_id(&node.id) {
+        issues.push(DesignAuditIssue {
+            severity: DesignAuditSeverity::Error,
+            widget_id: node.id.clone(),
+            code: "E001".to_string(),
+            message: format!(
+                "Invalid widget ID '{}' (must be ASCII identifier).",
+                node.id
+            ),
+        });
+    }
+    if !seen_ids.insert(node.id.clone()) {
+        issues.push(DesignAuditIssue {
+            severity: DesignAuditSeverity::Error,
+            widget_id: node.id.clone(),
+            code: "E002".to_string(),
+            message: format!("Duplicate widget ID '{}'.", node.id),
+        });
+    }
+    if node.width <= 0.0 || node.height <= 0.0 {
+        issues.push(DesignAuditIssue {
+            severity: DesignAuditSeverity::Error,
+            widget_id: node.id.clone(),
+            code: "E003".to_string(),
+            message: format!(
+                "Widget '{}' has non-positive dimensions ({}x{}).",
+                node.id, node.width, node.height
+            ),
+        });
+    }
+    if let Some(tab) = node.tab_index {
+        if !seen_tabs.insert(tab) {
+            issues.push(DesignAuditIssue {
+                severity: DesignAuditSeverity::Warning,
+                widget_id: node.id.clone(),
+                code: "W001".to_string(),
+                message: format!("Duplicate tab_index {tab} on '{}'.", node.id),
+            });
+        }
+    }
+    if node.kind == WidgetKind::DataGrid && node.columns.is_empty() {
+        issues.push(DesignAuditIssue {
+            severity: DesignAuditSeverity::Warning,
+            widget_id: node.id.clone(),
+            code: "W002".to_string(),
+            message: format!("DataGrid '{}' has no columns defined.", node.id),
+        });
+    }
+    if !node.navigate_to.trim().is_empty() {
+        let route = node
+            .navigate_to
+            .trim()
+            .strip_prefix("modal:")
+            .unwrap_or(node.navigate_to.trim());
+        if !is_valid_widget_id(route) {
+            issues.push(DesignAuditIssue {
+                severity: DesignAuditSeverity::Warning,
+                widget_id: node.id.clone(),
+                code: "W003".to_string(),
+                message: format!(
+                    "Navigation target '{}' on '{}' is not a clean form identifier.",
+                    node.navigate_to, node.id
+                ),
+            });
+        }
+    }
+    if matches!(
+        node.kind,
+        WidgetKind::TextBox | WidgetKind::PasswordBox | WidgetKind::TextArea
+    ) && node.accessible_name.trim().is_empty()
+        && node.placeholder.trim().is_empty()
+    {
+        issues.push(DesignAuditIssue {
+            severity: DesignAuditSeverity::Warning,
+            widget_id: node.id.clone(),
+            code: "W004".to_string(),
+            message: format!(
+                "Input '{}' has neither accessible_name nor placeholder.",
+                node.id
+            ),
+        });
+    }
+    for child in &node.children {
+        audit_widget_recursive(child, seen_ids, seen_tabs, issues);
     }
 }
 

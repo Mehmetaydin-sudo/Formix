@@ -725,6 +725,92 @@ fn render_preview_widget(ui: &mut Ui, node: &WidgetNode, state: &mut LivePreview
                 );
             }
         }
+        WidgetKind::Card => {
+            egui::Frame::group(ui.style())
+                .inner_margin(egui::Margin::same(10))
+                .show(ui, |ui| {
+                    if !node.text.is_empty() {
+                        ui.strong(&node.text);
+                        ui.separator();
+                    }
+                    for child in &node.children {
+                        render_preview_widget(ui, child, state);
+                    }
+                });
+        }
+        WidgetKind::Icon => {
+            let icon_lbl = if node.icon_name.is_empty() {
+                node.text.as_str()
+            } else {
+                node.icon_name.as_str()
+            };
+            if ui
+                .button(RichText::new(format!("[{}]", icon_lbl.to_ascii_uppercase())).small())
+                .clicked()
+            {
+                state.push_event(&node.id, "on_click", node.events.get("on_click"));
+            }
+        }
+        WidgetKind::DataGrid => {
+            let cols = if node.columns.is_empty() {
+                vec!["ID".to_string(), "Name".to_string(), "Status".to_string()]
+            } else {
+                node.columns.clone()
+            };
+            let sel = state
+                .indices
+                .entry(node.id.clone())
+                .or_insert(node.selected_index);
+            let mut changed = false;
+            egui::Frame::group(ui.style()).show(ui, |ui| {
+                egui::Grid::new(("preview_datagrid", &node.id))
+                    .striped(true)
+                    .min_col_width(72.0)
+                    .show(ui, |ui| {
+                        for col in &cols {
+                            ui.strong(col);
+                        }
+                        ui.end_row();
+                        for (ri, row) in node.rows.iter().enumerate() {
+                            for (ci, cell) in row.iter().take(cols.len()).enumerate() {
+                                if ci == 0 {
+                                    if ui.selectable_value(sel, ri, cell).changed() {
+                                        changed = true;
+                                    }
+                                } else {
+                                    ui.label(cell);
+                                }
+                            }
+                            ui.end_row();
+                        }
+                    });
+            });
+            if changed {
+                state.push_event(
+                    &node.id,
+                    "on_selection_changed",
+                    node.events.get("on_selection_changed"),
+                );
+            }
+        }
+        WidgetKind::Chart => {
+            let series = node.chart_series();
+            let max_v = series.iter().map(|(_, v)| *v).fold(1.0_f32, f32::max);
+            egui::Frame::group(ui.style()).show(ui, |ui| {
+                ui.strong(format!("{} ({})", node.text, node.chart_kind.label()));
+                for (lbl, val) in &series {
+                    let frac = (val / max_v).clamp(0.0, 1.0);
+                    ui.horizontal(|ui| {
+                        ui.label(RichText::new(lbl).monospace().small());
+                        ui.add(
+                            egui::ProgressBar::new(frac)
+                                .desired_width((node.width - 90.0).max(80.0))
+                                .text(format!("{val:.0}")),
+                        );
+                    });
+                }
+            });
+        }
         WidgetKind::StatusBar => {
             egui::Frame::group(ui.style()).show(ui, |ui| {
                 ui.label(RichText::new(&node.text).small().weak());

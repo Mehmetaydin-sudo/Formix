@@ -401,6 +401,99 @@ fn emit_widget_tsx(out: &mut String, widget: &WidgetNode, depth: usize) {
             }
             let _ = writeln!(out, "{ind}</select>");
         }
+        WidgetKind::Card => {
+            let _ = writeln!(
+                out,
+                "{ind}<section id=\"{id}\" className=\"rounded-xl border border-slate-700/80 bg-slate-900/80 p-4 shadow-md space-y-3\">"
+            );
+            if !widget.text.is_empty() {
+                let _ = writeln!(
+                    out,
+                    "{ind}  <h3 className=\"text-sm font-semibold text-slate-100\">{text}</h3>"
+                );
+            }
+            for child in &widget.children {
+                emit_widget_tsx(out, child, depth + 1);
+            }
+            let _ = writeln!(out, "{ind}</section>");
+        }
+        WidgetKind::Icon => {
+            let icon_lbl = if widget.icon_name.is_empty() {
+                text.as_str()
+            } else {
+                widget.icon_name.as_str()
+            };
+            let _ = writeln!(
+                out,
+                "{ind}<span id=\"{id}\" role=\"img\" aria-label=\"{}\" className=\"inline-flex h-8 w-8 items-center justify-center rounded-md bg-blue-500/15 text-xs font-semibold text-blue-300\">{}</span>",
+                escape_jsx(icon_lbl),
+                escape_jsx(icon_lbl)
+            );
+        }
+        WidgetKind::DataGrid => {
+            let cols = if widget.columns.is_empty() {
+                vec!["ID".to_string(), "Name".to_string(), "Status".to_string()]
+            } else {
+                widget.columns.clone()
+            };
+            let _ = writeln!(
+                out,
+                "{ind}<div id=\"{id}\" className=\"overflow-x-auto rounded-lg border border-slate-700\">"
+            );
+            let _ = writeln!(out, "{ind}  <table className=\"w-full text-left text-xs\">");
+            let _ = writeln!(
+                out,
+                "{ind}    <thead className=\"bg-slate-800/90 text-slate-200\"><tr>"
+            );
+            for col in &cols {
+                let _ = writeln!(
+                    out,
+                    "{ind}      <th className=\"px-3 py-2 font-semibold\">{}</th>",
+                    escape_jsx(col)
+                );
+            }
+            let _ = writeln!(out, "{ind}    </tr></thead>");
+            let _ = writeln!(
+                out,
+                "{ind}    <tbody className=\"divide-y divide-slate-800\">"
+            );
+            for row in &widget.rows {
+                let _ = writeln!(out, "{ind}      <tr className=\"hover:bg-slate-800/40\">");
+                for cell in row.iter().take(cols.len()) {
+                    let _ = writeln!(
+                        out,
+                        "{ind}        <td className=\"px-3 py-1.5 text-slate-300\">{}</td>",
+                        escape_jsx(cell)
+                    );
+                }
+                let _ = writeln!(out, "{ind}      </tr>");
+            }
+            let _ = writeln!(out, "{ind}    </tbody>");
+            let _ = writeln!(out, "{ind}  </table>");
+            let _ = writeln!(out, "{ind}</div>");
+        }
+        WidgetKind::Chart => {
+            let series = widget.chart_series();
+            let max_v = series.iter().map(|(_, v)| *v).fold(1.0_f32, f32::max);
+            let _ = writeln!(
+                out,
+                "{ind}<div id=\"{id}\" className=\"rounded-lg border border-slate-700 bg-slate-900/70 p-3 space-y-2\">"
+            );
+            let _ = writeln!(
+                out,
+                "{ind}  <div className=\"text-xs font-semibold text-slate-200\">{text} ({})</div>",
+                widget.chart_kind.label()
+            );
+            for (lbl, val) in &series {
+                let pct = ((val / max_v) * 100.0).clamp(4.0, 100.0);
+                let _ = writeln!(
+                    out,
+                    "{ind}  <div className=\"flex items-center gap-2 text-xs\"><span className=\"w-14 text-slate-400\">{}</span><div className=\"h-2 flex-1 rounded bg-slate-800\"><div className=\"h-2 rounded bg-blue-500\" style={{{{ width: '{pct:.0}%' }}}} /></div><span className=\"w-10 text-right text-slate-300\">{val:.0}</span></div>",
+                    escape_jsx(lbl)
+                );
+            }
+            let _ = writeln!(out, "{ind}</div>");
+        }
         WidgetKind::TreeView => {
             let _ = writeln!(
                 out,

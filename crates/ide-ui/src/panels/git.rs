@@ -43,6 +43,7 @@ pub struct GitPanelAction {
     pub stage_all: bool,
     pub discard_file: Option<(String, bool)>,
     pub commit: Option<String>,
+    pub ai_commit_message: bool,
     pub push: bool,
     pub pull: bool,
     pub checkout_branch: Option<String>,
@@ -281,6 +282,16 @@ pub fn render_git_panel(
             .clicked()
         {
             action.stage_all = true;
+        }
+        if ui
+            .add_enabled(!state.busy, egui::Button::new("✨ AI").small())
+            .on_hover_text(lang.t(
+                "Generate commit message from changes",
+                "Değişikliklerden commit mesajı öner",
+            ))
+            .clicked()
+        {
+            action.ai_commit_message = true;
         }
     });
 

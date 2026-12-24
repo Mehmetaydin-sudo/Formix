@@ -3,7 +3,7 @@ use ide_codegen::{
     create_project_from_template, write_generated_files, CodegenRegistry, CreatedProject,
     ProjectTemplateKind, WriteReport,
 };
-use ide_core::{AiProvider, Notification, UiLanguage};
+use ide_core::{run_toolchain_doctor, AiProvider, Notification, ToolchainCheck, UiLanguage};
 use ide_designer::{
     build_refine_user_prompt, generate_form_from_prompt, parse_ai_form_json,
     refine_form_from_prompt, FormDesign, AI_FORM_REFINE_SYSTEM_PROMPT, AI_FORM_SYSTEM_PROMPT,
@@ -34,6 +34,12 @@ fn decode_lang(code: u8) -> UiLanguage {
         1 => UiLanguage::Turkish,
         _ => UiLanguage::English,
     }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AiCodeTaskTarget {
+    CodeModal,
+    GitCommitBox,
 }
 
 #[derive(Debug)]
@@ -78,6 +84,18 @@ pub enum WorkerCommand {
         base_design: Option<Box<FormDesign>>,
         reference_image: Option<PathBuf>,
     },
+    RunToolchainDoctor,
+    RunAiCodeTask {
+        title: String,
+        system_prompt: String,
+        user_prompt: String,
+        provider: AiProvider,
+        endpoint: String,
+        model: String,
+        api_key: String,
+        fallback_text: String,
+        target: AiCodeTaskTarget,
+    },
 }
 
 #[derive(Debug)]
@@ -111,6 +129,12 @@ pub enum WorkerEvent {
         design: Box<FormDesign>,
         form_name: String,
         note: String,
+    },
+    ToolchainDoctorReady(Vec<ToolchainCheck>),
+    AiCodeTaskFinished {
+        title: String,
+        result_text: String,
+        target: AiCodeTaskTarget,
     },
     Notification(Notification),
 }
@@ -349,6 +373,40 @@ impl BackgroundWorker {
                         design: Box::new(design),
                         form_name,
                         note,
+                    });
+                }
+                WorkerCommand::RunToolchainDoctor => {
+                    let checks = run_toolchain_doctor();
+                    let _ = tx.send(WorkerEvent::ToolchainDoctorReady(checks));
+                }
+                WorkerCommand::RunAiCodeTask {
+                    title,
+                    system_prompt,
+                    user_prompt,
+                    provider,
+                    endpoint,
+                    model,
+                    api_key,
+                    fallback_text,
+                    target,
+                } => {
+                    let result_text = if provider == AiProvider::Offline {
+                        fallback_text
+                    } else {
+                        call_llm_text_blocking(
+                            &system_prompt,
+                            &user_prompt,
+                            provider,
+                            &endpoint,
+                            &model,
+                            &api_key,
+                        )
+                        .unwrap_or(fallback_text)
+                    };
+                    let _ = tx.send(WorkerEvent::AiCodeTaskFinished {
+                        title,
+                        result_text,
+                        target,
                     });
                 }
             }
@@ -611,6 +669,128 @@ fn call_llm_for_form_blocking(
     };
 
     parse_ai_form_json(content_text).map_err(|e| format!("Invalid FormDesign JSON: {e}"))
+}
+
+fn call_llm_text_blocking(
+    system_prompt: &str,
+    user_prompt: &str,
+    provider: AiProvider,
+    endpoint: &str,
+    model: &str,
+    api_key: &str,
+) -> Result<String, String> {
+    let curl = if cfg!(target_os = "windows") {
+        "curl.exe"
+    } else {
+        "curl"
+    };
+    let effective_model = if model.trim().is_empty() {
+        provider.default_model()
+    } else {
+        model.trim()
+    };
+    let effective_endpoint = if endpoint.trim().is_empty() {
+        provider.default_endpoint()
+    } else {
+        endpoint.trim()
+    };
+
+    let (url, body_json, auth_header): (String, String, Option<String>) = match provider {
+        AiProvider::Ollama => {
+            let body = serde_json::json!({
+                "model": effective_model,
+                "system": system_prompt,
+                "prompt": user_prompt,
+                "stream": false
+            });
+            (effective_endpoint.to_string(), body.to_string(), None)
+        }
+        AiProvider::Gemini => {
+            let key = if !api_key.trim().is_empty() {
+                api_key.trim().to_string()
+            } else {
+                std::env::var("GEMINI_API_KEY").map_err(|_| "Missing GEMINI_API_KEY".to_string())?
+            };
+            let base = effective_endpoint.trim_end_matches('/');
+            let url = format!("{base}/{effective_model}:generateContent?key={key}");
+            let body = serde_json::json!({
+                "systemInstruction": { "parts": [{ "text": system_prompt }] },
+                "contents": [{ "parts": [{ "text": user_prompt }] }]
+            });
+            (url, body.to_string(), None)
+        }
+        AiProvider::OpenAi => {
+            let key = if !api_key.trim().is_empty() {
+                api_key.trim().to_string()
+            } else {
+                std::env::var("OPENAI_API_KEY").map_err(|_| "Missing OPENAI_API_KEY".to_string())?
+            };
+            let body = serde_json::json!({
+                "model": effective_model,
+                "messages": [
+                    { "role": "system", "content": system_prompt },
+                    { "role": "user", "content": user_prompt }
+                ]
+            });
+            (
+                effective_endpoint.to_string(),
+                body.to_string(),
+                Some(format!("Authorization: Bearer {key}")),
+            )
+        }
+        AiProvider::Offline => return Err("offline".to_string()),
+    };
+
+    #[allow(unused_mut)]
+    let mut cmd = std::process::Command::new(curl);
+    #[cfg(target_os = "windows")]
+    {
+        use std::os::windows::process::CommandExt;
+        cmd.creation_flags(0x0800_0000);
+    }
+    cmd.args([
+        "-fsSL",
+        "--connect-timeout",
+        "10",
+        "--max-time",
+        "35",
+        "-X",
+        "POST",
+        "-H",
+        "Content-Type: application/json",
+    ]);
+    if let Some(auth) = auth_header {
+        cmd.arg("-H").arg(auth);
+    }
+    cmd.arg("-d").arg(&body_json).arg(&url);
+
+    let output = cmd.output().map_err(|e| format!("curl failed: {e}"))?;
+    if !output.status.success() {
+        return Err(String::from_utf8_lossy(&output.stderr).trim().to_string());
+    }
+    let parsed: serde_json::Value =
+        serde_json::from_slice(&output.stdout).map_err(|e| format!("Invalid API JSON: {e}"))?;
+    let content = match provider {
+        AiProvider::Ollama => parsed
+            .get("response")
+            .and_then(|v| v.as_str())
+            .unwrap_or_default(),
+        AiProvider::Gemini => parsed
+            .pointer("/candidates/0/content/parts/0/text")
+            .and_then(|v| v.as_str())
+            .unwrap_or_default(),
+        AiProvider::OpenAi => parsed
+            .pointer("/choices/0/message/content")
+            .and_then(|v| v.as_str())
+            .unwrap_or_default(),
+        AiProvider::Offline => "",
+    };
+    let trimmed = content.trim();
+    if trimmed.is_empty() {
+        Err("empty LLM response".to_string())
+    } else {
+        Ok(trimmed.to_string())
+    }
 }
 
 #[derive(Debug)]

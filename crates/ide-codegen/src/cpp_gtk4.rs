@@ -292,7 +292,7 @@ fn emit_widget_init_gtk(
                 gp.col_spacing
             );
         }
-        WidgetKind::GroupBox => {
+        WidgetKind::GroupBox | WidgetKind::Card => {
             let inner = format!("{field}_content");
             let _ = writeln!(out, "        {field} = gtk_frame_new(\"{text_esc}\");");
             let _ = writeln!(out, "        GtkWidget* {inner} = gtk_fixed_new();");
@@ -525,6 +525,51 @@ fn emit_widget_init_gtk(
                 out,
                 "        gtk_progress_bar_set_fraction(GTK_PROGRESS_BAR({field}), {:.2});",
                 widget.normalized_value_ratio()
+            );
+        }
+        WidgetKind::Icon => {
+            let icon_lbl = if widget.icon_name.is_empty() {
+                text_esc.as_str()
+            } else {
+                widget.icon_name.as_str()
+            };
+            let _ = writeln!(
+                out,
+                "        {field} = gtk_label_new(\"[{}]\");",
+                escape_string_literal(icon_lbl)
+            );
+        }
+        WidgetKind::DataGrid => {
+            let _ = writeln!(out, "        {field} = gtk_list_box_new();");
+            let hdr = if widget.columns.is_empty() {
+                "ID | Name | Status".to_string()
+            } else {
+                widget.columns.join(" | ")
+            };
+            let _ = writeln!(
+                out,
+                "        gtk_list_box_append(GTK_LIST_BOX({field}), gtk_label_new(\"{}\"));",
+                escape_string_literal(&hdr)
+            );
+            for row in &widget.rows {
+                let _ = writeln!(
+                    out,
+                    "        gtk_list_box_append(GTK_LIST_BOX({field}), gtk_label_new(\"{}\"));",
+                    escape_string_literal(&row.join(" | "))
+                );
+            }
+        }
+        WidgetKind::Chart => {
+            let summary: Vec<String> = widget
+                .chart_series()
+                .into_iter()
+                .map(|(k, v)| format!("{k}:{v:.0}"))
+                .collect();
+            let _ = writeln!(out, "        {field} = gtk_frame_new(\"{text_esc}\");");
+            let _ = writeln!(
+                out,
+                "        gtk_frame_set_child(GTK_FRAME({field}), gtk_label_new(\"{}\"));",
+                escape_string_literal(&summary.join(" · "))
             );
         }
         WidgetKind::ListBox | WidgetKind::TreeView => {

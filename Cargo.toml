@@ -10,12 +10,13 @@ members = [
     "crates/ide-runner",
     "crates/ide-designer",
     "crates/ide-codegen",
+    "crates/ide-cli",
     "crates/ide-ui",
 ]
 default-members = ["crates/ide-ui"]
 
 [workspace.package]
-version = "1.4.0"
+version = "1.5.0"
 edition = "2021"
 license = "MIT"
 

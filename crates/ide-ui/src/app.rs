@@ -2,6 +2,10 @@ use crate::app_theme::{
     apply_extension_chip, apply_theme, configure_fonts, spawn_terminal_for_ctx,
     template_display_and_desc,
 };
+use crate::app_v15::{
+    generate_offline_commit_message, render_ai_code_modal, render_audit_modal, render_doctor_modal,
+    AiCodeModalState, AuditModalState, DoctorModalAction, DoctorModalState,
+};
 use crate::panels::designer::{
     render_designer_panel, render_empty_designer_panel, DesignerCanvasState,
 };
@@ -23,8 +27,8 @@ use crate::panels::toast::ToastManager;
 use crate::panels::welcome::render_welcome_view;
 use crate::updater::{UpdateCommand, UpdateEvent, UpdateUiState, UpdateWorker};
 use crate::worker::{
-    is_uidesign_file, BackgroundWorker, GitCommand, GitEvent, GitWorker, HighlightWorker,
-    WorkerCommand, WorkerEvent,
+    is_uidesign_file, AiCodeTaskTarget, BackgroundWorker, GitCommand, GitEvent, GitWorker,
+    HighlightWorker, WorkerCommand, WorkerEvent,
 };
 use crossbeam_channel::{unbounded, Receiver};
 use ide_codegen::{sanitize_project_name, ProjectTemplateKind};
@@ -36,7 +40,7 @@ use ide_dap::{
     DapClient, DapCommand, DapEvent, DapLaunchConfig, DapStatus, StackFrameInfo, VariableInfo,
 };
 use ide_designer::{
-    build_form_template, import_html_to_form, ComponentLibrary, DesignerDocument, FormTemplateKind,
+    build_form_template, import_ui_auto, ComponentLibrary, DesignerDocument, FormTemplateKind,
 };
 use ide_editor::{BreakpointStore, TabId, TabManager, TextEditDelta};
 use ide_fs::{FsNode, IndexedFile, WorkspaceWatcher};
@@ -45,8 +49,8 @@ use ide_lsp::{
     utf8_to_lsp_position, Diagnostic, LspEvent, LspManager, LspPosition, LspStatus,
 };
 use ide_runner::{
-    detect_project_steps, BuildTaskSpec, CommandContext, ProcessRunner, RunnerEvent,
-    TerminalBuffer, TerminalEvent, TerminalSession,
+    detect_project_steps, detect_test_steps, BuildTaskSpec, CommandContext, ProcessRunner,
+    RunnerEvent, TerminalBuffer, TerminalEvent, TerminalSession,
 };
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -128,6 +132,9 @@ pub struct FormixApp {
     extra_terminals: Vec<(Option<TerminalSession>, TerminalBuffer, bool, String)>,
     active_terminal_idx: usize,
     component_lib: ComponentLibrary,
+    doctor_modal: DoctorModalState,
+    audit_modal: AuditModalState,
+    ai_code_modal: AiCodeModalState,
     new_file_modal_open: bool,
     new_file_modal_input: String,
     new_file_modal_focus: bool,
@@ -350,6 +357,9 @@ impl FormixApp {
             extra_terminals: Vec::new(),
             active_terminal_idx: 0,
             component_lib,
+            doctor_modal: DoctorModalState::default(),
+            audit_modal: AuditModalState::default(),
+            ai_code_modal: AiCodeModalState::default(),
             new_file_modal_open: false,
             new_file_modal_input: String::new(),
             new_file_modal_focus: false,
@@ -649,6 +659,35 @@ impl FormixApp {
                     self.center_mode = CenterMode::Designer;
                     self.toasts.success(note);
                 }
+                WorkerEvent::ToolchainDoctorReady(checks) => {
+                    self.doctor_modal.loading = false;
+                    self.doctor_modal.checks = checks;
+                }
+                WorkerEvent::AiCodeTaskFinished {
+                    title,
+                    result_text,
+                    target,
+                } => match target {
+                    AiCodeTaskTarget::CodeModal => {
+                        self.ai_code_modal.busy = false;
+                        self.ai_code_modal.title = title;
+                        self.ai_code_modal.result_text = result_text;
+                    }
+                    AiCodeTaskTarget::GitCommitBox => {
+                        self.git_state.commit_message = result_text
+                            .lines()
+                            .next()
+                            .unwrap_or(&result_text)
+                            .trim()
+                            .trim_matches('"')
+                            .trim_matches('`')
+                            .to_string();
+                        self.toasts.success(lang.t(
+                            "Commit message generated!",
+                            "Commit mesajı önerisi hazırlandı!",
+                        ));
+                    }
+                },
                 WorkerEvent::Notification(notif) => {
                     match notif.level {
                         NotificationLevel::Error => self.toasts.error(notif.message.clone()),
@@ -1715,6 +1754,31 @@ impl FormixApp {
                 .dispatch(GitCommand::Commit { repo_dir, message });
             return;
         }
+        if action.ai_commit_message {
+            if let Some(st) = &self.git_state.status {
+                let fallback = generate_offline_commit_message(st);
+                let changed_files: Vec<String> = st
+                    .staged
+                    .iter()
+                    .chain(st.unstaged.iter())
+                    .chain(st.untracked.iter())
+                    .take(20)
+                    .map(|e| format!("{:?}: {}", e.status, e.path))
+                    .collect();
+                self.worker.dispatch(WorkerCommand::RunAiCodeTask {
+                    title: "AI Commit Message".to_string(),
+                    system_prompt: "Write a concise single-line Conventional Commit message (e.g. feat(ui): add datagrid). Return only the commit message line without quotes or markdown.".to_string(),
+                    user_prompt: format!("Changed files:\n{}", changed_files.join("\n")),
+                    provider: self.settings.ai_provider,
+                    endpoint: self.settings.ai_endpoint.clone(),
+                    model: self.settings.ai_model.clone(),
+                    api_key: self.settings.ai_api_key.clone(),
+                    fallback_text: fallback,
+                    target: AiCodeTaskTarget::GitCommitBox,
+                });
+            }
+            return;
+        }
         if action.push {
             self.git_state.busy = true;
             self.git_worker.dispatch(GitCommand::Push { repo_dir });
@@ -2361,6 +2425,14 @@ impl FormixApp {
                 self.trigger_build(true);
             }
         }
+        if ctx.input_mut(|i| {
+            i.consume_key(
+                egui::Modifiers::COMMAND | egui::Modifiers::SHIFT,
+                egui::Key::T,
+            )
+        }) {
+            self.trigger_run_tests();
+        }
         if stop_key {
             self.stop_running_process();
         }
@@ -2697,15 +2769,18 @@ impl FormixApp {
         let lang = self.lang();
         let mut run_import = false;
         let mut close = false;
-        egui::Window::new(lang.t("Import HTML → .uidesign.json", "HTML İçe Aktar → .uidesign.json"))
+        egui::Window::new(lang.t(
+            "Import UI (HTML / Qt .ui / XAML) → .uidesign.json",
+            "UI İçe Aktar (HTML / Qt .ui / XAML) → .uidesign.json",
+        ))
             .collapsible(false)
             .resizable(true)
-            .default_width(520.0)
+            .default_width(540.0)
             .anchor(egui::Align2::CENTER_CENTER, egui::vec2(0.0, 0.0))
             .show(ctx, |ui| {
                 ui.label(lang.t(
-                    "Paste HTML form markup to convert into editable Formix controls:",
-                    "Düzenlenebilir Formix bileşenlerine dönüştürmek için HTML kodunu yapıştırın:",
+                    "Paste HTML, Qt Designer (.ui XML), or Avalonia/WPF XAML markup to auto-convert into Formix controls:",
+                    "Formix bileşenlerine otomatik dönüştürmek için HTML, Qt Designer (.ui XML) veya Avalonia/WPF XAML yapıştırın:",
                 ));
                 ui.horizontal(|ui| {
                     ui.label(lang.t("Form Name:", "Form Adı:"));
@@ -2720,7 +2795,7 @@ impl FormixApp {
                         .code_editor()
                         .desired_rows(8)
                         .desired_width(f32::INFINITY)
-                        .hint_text("<form><h1>Contact</h1><input type=\"email\" placeholder=\"Email\" /><button>Send</button></form>"),
+                        .hint_text("<form><input placeholder=\"Email\"/><button>Send</button></form>  |  <ui version=\"4.0\">...  |  <Window Title=\"App\">..."),
                 );
                 if ui.input(|i| i.key_pressed(egui::Key::Escape)) {
                     close = true;
@@ -2745,7 +2820,7 @@ impl FormixApp {
 
         if run_import {
             let clean_name = sanitize_project_name(&self.html_import_name);
-            let design = import_html_to_form(&self.html_import_input, &clean_name);
+            let (design, detected_fmt) = import_ui_auto(&self.html_import_input, &clean_name);
             let count = design.root.children.len();
             if let Some(doc) = &mut self.designer_doc {
                 doc.push_undo_snapshot();
@@ -2764,13 +2839,118 @@ impl FormixApp {
             }
             self.center_mode = CenterMode::Designer;
             self.toasts.success(match lang {
-                UiLanguage::English => format!("Imported {count} widget(s) from HTML!"),
-                UiLanguage::Turkish => format!("HTML'den {count} bileşen içe aktarıldı!"),
+                UiLanguage::English => {
+                    format!("Imported {count} widget(s) from {detected_fmt}!")
+                }
+                UiLanguage::Turkish => {
+                    format!("{detected_fmt} kaynağından {count} bileşen içe aktarıldı!")
+                }
             });
             self.html_import_modal_open = false;
         } else if close {
             self.html_import_modal_open = false;
         }
+    }
+
+    fn trigger_run_tests(&mut self) {
+        let lang = self.lang();
+        self.settings.show_bottom_terminal = true;
+        self.terminal_state.active_tab = BottomPanelTab::Output;
+        let Some(steps) = detect_test_steps(&self.workspace_root) else {
+            self.toasts.warning(lang.t(
+                "No recognized test runner found in workspace (Cargo / .NET / Flutter / npm / pytest / CTest).",
+                "Çalışma alanında tanınan test çalıştırıcı bulunamadı (Cargo / .NET / Flutter / npm / pytest / CTest).",
+            ));
+            return;
+        };
+        self.terminal_state.output_lines.clear();
+        self.terminal_state.push_styled_output(
+            OutputLineStyle::Info,
+            format!(
+                "=== {} ({}) ===",
+                lang.t("Running Project Tests", "Proje Testleri Çalıştırılıyor"),
+                self.workspace_root.display()
+            ),
+        );
+        self.process_runner
+            .start_steps(steps, self.workspace_root.clone());
+    }
+
+    fn open_toolchain_doctor(&mut self) {
+        self.doctor_modal.open = true;
+        self.doctor_modal.loading = true;
+        self.worker.dispatch(WorkerCommand::RunToolchainDoctor);
+    }
+
+    fn trigger_ai_code_assist(&mut self) {
+        let lang = self.lang();
+        let active_tab = self.tabs.active_tab();
+        let (file_name, code_snippet, first_diag) = if let Some(tab) = active_tab {
+            let diag_msg = tab.path.as_deref().and_then(|p| {
+                let key = normalize_diagnostic_key(p);
+                self.diagnostics_by_file
+                    .get(&key)
+                    .and_then(|v| v.first())
+                    .map(|d| format!("Line {}: {}", d.range.start.line + 1, d.message))
+            });
+            let snippet: String = tab.edit_cache.chars().take(1800).collect();
+            (tab.title.clone(), snippet, diag_msg)
+        } else {
+            ("untitled".to_string(), String::new(), None)
+        };
+        let form_ctx = self
+            .designer_doc
+            .as_ref()
+            .map(|d| {
+                let ids: Vec<String> = d
+                    .design
+                    .root
+                    .children
+                    .iter()
+                    .map(|w| format!("{}({:?})", w.id, w.kind))
+                    .collect();
+                format!("Active Form '{}': [{}]", d.design.name, ids.join(", "))
+            })
+            .unwrap_or_default();
+
+        let (title, user_prompt, fallback) = if let Some(diag) = first_diag {
+            (
+                format!("✨ AI Fix — {file_name}"),
+                format!(
+                    "Fix this compiler/LSP diagnostic in `{file_name}`:\nDiagnostic: {diag}\n{form_ctx}\n\nCode:\n{code_snippet}"
+                ),
+                format!(
+                    "// Suggested check for `{file_name}`:\n// Diagnostic: {diag}\n// Tip: Configure Ollama / Gemini / OpenAI in Settings (Ctrl+,) for live LLM fixes."
+                ),
+            )
+        } else {
+            (
+                format!("✨ AI Handler Helper — {file_name}"),
+                format!(
+                    "Implement clean event handler logic for `{file_name}` using the form context below. Return only concise code.\n{form_ctx}\n\nCode:\n{code_snippet}"
+                ),
+                format!(
+                    "// AI Event Handler Template for {file_name}\n// {form_ctx}\n// 1. Validate form fields before submitting.\n// 2. Update bound data model and status label.\n// Tip: Configure Ollama / Gemini / OpenAI in Settings (Ctrl+,) for full code synthesis."
+                ),
+            )
+        };
+
+        self.ai_code_modal.open = true;
+        self.ai_code_modal.busy = true;
+        self.ai_code_modal.title = title.clone();
+        self.ai_code_modal.result_text.clear();
+        self.worker.dispatch(WorkerCommand::RunAiCodeTask {
+            title,
+            system_prompt: "You are Formix AI Code Assistant. Return concise, idiomatic code or fix directly without lengthy prose.".to_string(),
+            user_prompt,
+            provider: self.settings.ai_provider,
+            endpoint: self.settings.ai_endpoint.clone(),
+            model: self.settings.ai_model.clone(),
+            api_key: self.settings.ai_api_key.clone(),
+            fallback_text: fallback,
+            target: AiCodeTaskTarget::CodeModal,
+        });
+        let _ = lang;
     }
 
     fn execute_palette_command(&mut self, cmd: CommandId, ctx: &egui::Context) {
@@ -2789,9 +2969,38 @@ impl FormixApp {
             },
             CommandId::Build => self.trigger_build(false),
             CommandId::Run => self.trigger_build(true),
+            CommandId::RunTests => self.trigger_run_tests(),
             CommandId::Stop => self.stop_running_process(),
             CommandId::StartDebug => self.start_debug_session(),
             CommandId::GenerateCode => self.trigger_codegen(false),
+            CommandId::ToolchainDoctor => self.open_toolchain_doctor(),
+            CommandId::AuditFormDesign => {
+                if let Some(doc) = &self.designer_doc {
+                    self.audit_modal.form_name = doc.design.name.clone();
+                    self.audit_modal.issues = doc.design.audit_design();
+                    self.audit_modal.open = true;
+                } else {
+                    self.toasts.warning(self.lang().t(
+                        "Open a .uidesign.json form first to audit it.",
+                        "Denetlemek için önce bir .uidesign.json formu açın.",
+                    ));
+                }
+            }
+            CommandId::SyncLinkedComponents => {
+                if let Some(doc) = &mut self.designer_doc {
+                    let count = self.component_lib.sync_instances_in_doc(doc);
+                    self.toasts.info(match self.lang() {
+                        UiLanguage::English => {
+                            format!("Synced {count} linked component instance(s).")
+                        }
+                        UiLanguage::Turkish => format!("{count} bağlı bileşen örneği eşitlendi."),
+                    });
+                }
+            }
+            CommandId::ImportUiMarkup => {
+                self.html_import_modal_open = true;
+            }
+            CommandId::AiCodeAssist => self.trigger_ai_code_assist(),
             CommandId::ToggleDesignerCode => match self.center_mode {
                 CenterMode::Code => {
                     self.sync_code_tab_to_designer();
@@ -3271,6 +3480,55 @@ impl eframe::App for FormixApp {
                     }
                 });
 
+                ui.menu_button(lang.t("Tools", "Araçlar"), |ui| {
+                    if ui
+                        .button(lang.t("Run Tests (Ctrl+Shift+T)", "Testleri Çalıştır (Ctrl+Shift+T)"))
+                        .clicked()
+                    {
+                        self.trigger_run_tests();
+                        ui.close_menu();
+                    }
+                    if ui
+                        .button(lang.t("Toolchain Doctor...", "Ortam Kontrolü (Doctor)..."))
+                        .clicked()
+                    {
+                        self.open_toolchain_doctor();
+                        ui.close_menu();
+                    }
+                    ui.separator();
+                    if ui
+                        .button(lang.t("AI Code Assistant...", "AI Kod Asistanı..."))
+                        .clicked()
+                    {
+                        self.trigger_ai_code_assist();
+                        ui.close_menu();
+                    }
+                    if ui
+                        .button(lang.t(
+                            "Import UI (HTML / Qt .ui / XAML)...",
+                            "UI İçe Aktar (HTML / Qt .ui / XAML)...",
+                        ))
+                        .clicked()
+                    {
+                        self.html_import_modal_open = true;
+                        ui.close_menu();
+                    }
+                    if ui
+                        .button(lang.t("Audit Form Design", "Form Tasarımını Denetle"))
+                        .clicked()
+                    {
+                        self.execute_palette_command(CommandId::AuditFormDesign, ctx);
+                        ui.close_menu();
+                    }
+                    if ui
+                        .button(lang.t("Sync Linked Components", "Bağlı Bileşenleri Eşitle"))
+                        .clicked()
+                    {
+                        self.execute_palette_command(CommandId::SyncLinkedComponents, ctx);
+                        ui.close_menu();
+                    }
+                });
+
                 ui.menu_button(lang.t("Profiles", "Profiller"), |ui| {
                     if self.profiles.is_empty() {
                         ui.label(lang.t("No profiles loaded", "Yüklü profil yok"));
@@ -3590,6 +3848,30 @@ impl eframe::App for FormixApp {
             if term_action.restart_shell {
                 self.restart_terminal();
             }
+            if let Some((raw_path, line_1)) = term_action.jump_to_output_link {
+                let target_path = if raw_path.is_absolute() {
+                    raw_path
+                } else {
+                    self.workspace_root.join(raw_path)
+                };
+                let pos = LspPosition {
+                    line: line_1.saturating_sub(1),
+                    character: 0,
+                };
+                if let Some(existing_id) = self.tabs.find_by_path(&target_path) {
+                    self.activate_tab_in_focused(existing_id);
+                    if !self.split_panes.secondary_open
+                        || self.split_panes.focused == PaneId::Primary
+                    {
+                        self.center_mode = CenterMode::Code;
+                    }
+                    self.pending_jump_cursor = Some(pos);
+                } else if target_path.is_file() {
+                    self.pending_jump_file = Some((target_path.clone(), pos));
+                    self.worker
+                        .dispatch(WorkerCommand::OpenFile { path: target_path });
+                }
+            }
             if let Some((file, pos)) = term_action.jump_to_problem {
                 if let Some(existing_id) = self.tabs.find_by_path(&file) {
                     self.activate_tab_in_focused(existing_id);
@@ -3881,6 +4163,31 @@ impl eframe::App for FormixApp {
         self.render_rename_symbol_modal(ctx);
         self.render_ai_form_modal(ctx);
         self.render_html_import_modal(ctx);
+        if matches!(
+            render_doctor_modal(ctx, &mut self.doctor_modal, lang, &palette),
+            DoctorModalAction::Rescan
+        ) {
+            self.open_toolchain_doctor();
+        }
+        if let Some(widget_id) = render_audit_modal(ctx, &mut self.audit_modal, lang, &palette) {
+            if let Some(doc) = &mut self.designer_doc {
+                doc.select(Some(widget_id));
+                self.center_mode = CenterMode::Designer;
+            }
+        }
+        if let Some(snippet) = render_ai_code_modal(ctx, &mut self.ai_code_modal, lang) {
+            if let Some(tab_id) = self.tabs.active_id() {
+                if let Some(tab) = self.tabs.tab_mut(tab_id) {
+                    if !tab.edit_cache.ends_with('\n') && !tab.edit_cache.is_empty() {
+                        tab.edit_cache.push('\n');
+                    }
+                    tab.edit_cache.push_str(&snippet);
+                    tab.edit_cache.push('\n');
+                    let delta = tab.commit_cache_to_buffer();
+                    self.on_tab_modified(tab_id, delta);
+                }
+            }
+        }
         if let Some(doc) = &self.designer_doc {
             render_live_preview_window(
                 ctx,

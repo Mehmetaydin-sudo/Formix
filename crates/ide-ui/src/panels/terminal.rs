@@ -39,6 +39,7 @@ pub struct TerminalAction {
     pub switch_terminal_tab: Option<usize>,
     pub close_terminal_tab: Option<usize>,
     pub clear_output: bool,
+    pub jump_to_output_link: Option<(PathBuf, u32)>,
     pub jump_to_problem: Option<(PathBuf, LspPosition)>,
     pub jump_to_stack_frame: Option<(PathBuf, u32)>,
     pub evaluate_watch: Option<String>,
@@ -377,14 +378,38 @@ pub fn render_bottom_panel(
                                         OutputLineStyle::Success => ok_color,
                                         OutputLineStyle::Error => err_color,
                                     };
-                                    ui.add(
-                                        egui::Label::new(
-                                            RichText::new(&entry.text)
-                                                .font(FontId::monospace(font_size))
-                                                .color(col),
-                                        )
-                                        .selectable(true),
-                                    );
+                                    if let Some(link) = crate::app_v15::parse_clickable_output_link(
+                                        &entry.text,
+                                        std::path::Path::new(""),
+                                    ) {
+                                        if ui
+                                            .add(
+                                                egui::Label::new(
+                                                    RichText::new(&entry.text)
+                                                        .font(FontId::monospace(font_size))
+                                                        .underline()
+                                                        .color(col),
+                                                )
+                                                .sense(egui::Sense::click()),
+                                            )
+                                            .on_hover_text(lang.t(
+                                                "Click to jump to file & line",
+                                                "Dosya ve satıra gitmek için tıklayın",
+                                            ))
+                                            .clicked()
+                                        {
+                                            action.jump_to_output_link = Some(link);
+                                        }
+                                    } else {
+                                        ui.add(
+                                            egui::Label::new(
+                                                RichText::new(&entry.text)
+                                                    .font(FontId::monospace(font_size))
+                                                    .color(col),
+                                            )
+                                            .selectable(true),
+                                        );
+                                    }
                                 }
                             }
                         });

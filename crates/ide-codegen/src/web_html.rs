@@ -422,6 +422,86 @@ fn emit_widget_html(out: &mut String, widget: &WidgetNode, depth: usize) {
                 "{ind}<progress id=\"{id}\" value=\"{pct:.0}\" max=\"100\" style=\"width:100%;\"></progress>"
             );
         }
+        WidgetKind::Card => {
+            let _ = writeln!(
+                out,
+                "{ind}<section id=\"{id}\" class=\"fx-panel\" style=\"box-shadow:0 4px 16px rgba(0,0,0,0.22);display:flex;flex-direction:column;gap:8px;\">"
+            );
+            if !widget.text.is_empty() {
+                let _ = writeln!(
+                    out,
+                    "{ind}  <strong style=\"font-size:14px;\">{text}</strong>"
+                );
+            }
+            for child in &widget.children {
+                emit_widget_html(out, child, depth + 1);
+            }
+            let _ = writeln!(out, "{ind}</section>");
+        }
+        WidgetKind::Icon => {
+            let icon_lbl = if widget.icon_name.is_empty() {
+                text.as_str()
+            } else {
+                widget.icon_name.as_str()
+            };
+            let _ = writeln!(
+                out,
+                "{ind}<span id=\"{id}\" role=\"img\" aria-label=\"{}\" style=\"display:inline-flex;align-items:center;justify-content:center;padding:4px 8px;border-radius:6px;background:rgba(59,130,246,0.16);font-size:12px;\">{}</span>",
+                escape_html(icon_lbl),
+                escape_html(icon_lbl)
+            );
+        }
+        WidgetKind::DataGrid => {
+            let cols = if widget.columns.is_empty() {
+                vec!["ID".to_string(), "Name".to_string(), "Status".to_string()]
+            } else {
+                widget.columns.clone()
+            };
+            let _ = writeln!(
+                out,
+                "{ind}<table id=\"{id}\" style=\"width:100%;border-collapse:collapse;font-size:13px;\">"
+            );
+            let _ = writeln!(out, "{ind}  <thead><tr>");
+            for col in &cols {
+                let _ = writeln!(
+                    out,
+                    "{ind}    <th style=\"text-align:left;padding:6px 8px;border-bottom:1px solid var(--border);\">{}</th>",
+                    escape_html(col)
+                );
+            }
+            let _ = writeln!(out, "{ind}  </tr></thead><tbody>");
+            for row in &widget.rows {
+                let _ = writeln!(out, "{ind}    <tr>");
+                for cell in row.iter().take(cols.len()) {
+                    let _ = writeln!(
+                        out,
+                        "{ind}      <td style=\"padding:6px 8px;border-bottom:1px solid var(--border);\">{}</td>",
+                        escape_html(cell)
+                    );
+                }
+                let _ = writeln!(out, "{ind}    </tr>");
+            }
+            let _ = writeln!(out, "{ind}  </tbody></table>");
+        }
+        WidgetKind::Chart => {
+            let series = widget.chart_series();
+            let max_v = series.iter().map(|(_, v)| *v).fold(1.0_f32, f32::max);
+            let _ = writeln!(out, "{ind}<div id=\"{id}\" class=\"fx-panel\">");
+            let _ = writeln!(
+                out,
+                "{ind}  <div style=\"font-weight:600;margin-bottom:8px;\">{text} ({})</div>",
+                widget.chart_kind.label()
+            );
+            for (lbl, val) in &series {
+                let pct = ((val / max_v) * 100.0).clamp(4.0, 100.0);
+                let _ = writeln!(
+                    out,
+                    "{ind}  <div style=\"display:flex;align-items:center;gap:8px;margin:4px 0;\"><span style=\"width:56px;font-size:12px;\">{}</span><div style=\"flex:1;height:10px;background:rgba(148,163,184,0.2);border-radius:4px;\"><div style=\"width:{pct:.0}%;height:100%;background:var(--primary);border-radius:4px;\"></div></div><span style=\"font-size:12px;\">{val:.0}</span></div>",
+                    escape_html(lbl)
+                );
+            }
+            let _ = writeln!(out, "{ind}</div>");
+        }
         WidgetKind::ListBox => {
             let ev = event_attr("on_selection_changed", "onchange");
             let _ = writeln!(

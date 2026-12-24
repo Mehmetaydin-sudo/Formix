@@ -451,6 +451,89 @@ fn emit_widget_dart(out: &mut String, widget: &WidgetNode, depth: usize) {
             }
             let _ = writeln!(out, "{ind}]),");
         }
+        WidgetKind::Card => {
+            let _ = writeln!(out, "{ind}Card(");
+            let _ = writeln!(out, "{ind}  elevation: 2,");
+            let _ = writeln!(out, "{ind}  child: Padding(");
+            let _ = writeln!(out, "{ind}    padding: const EdgeInsets.all(12),");
+            let _ = writeln!(out, "{ind}    child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [");
+            if !widget.text.is_empty() {
+                let _ = writeln!(
+                    out,
+                    "{ind}      Text('{text}', style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 15)),"
+                );
+            }
+            for child in &widget.children {
+                emit_widget_dart(out, child, depth + 3);
+            }
+            let _ = writeln!(out, "{ind}    ]),");
+            let _ = writeln!(out, "{ind}  ),");
+            let _ = writeln!(out, "{ind}),");
+        }
+        WidgetKind::Icon => {
+            let icon_lbl = if widget.icon_name.is_empty() {
+                text.as_str()
+            } else {
+                widget.icon_name.as_str()
+            };
+            let _ = writeln!(
+                out,
+                "{ind}Tooltip(message: '{}', child: const Icon(Icons.star_rounded, size: 24)),",
+                escape_string_literal(icon_lbl)
+            );
+        }
+        WidgetKind::DataGrid => {
+            let cols = if widget.columns.is_empty() {
+                vec!["ID".to_string(), "Name".to_string(), "Status".to_string()]
+            } else {
+                widget.columns.clone()
+            };
+            let _ = writeln!(
+                out,
+                "{ind}SingleChildScrollView(scrollDirection: Axis.horizontal, child: DataTable("
+            );
+            let _ = writeln!(out, "{ind}  columns: const [");
+            for col in &cols {
+                let _ = writeln!(
+                    out,
+                    "{ind}    DataColumn(label: Text('{}')),",
+                    escape_string_literal(col)
+                );
+            }
+            let _ = writeln!(out, "{ind}  ],");
+            let _ = writeln!(out, "{ind}  rows: const [");
+            for row in &widget.rows {
+                let _ = writeln!(out, "{ind}    DataRow(cells: [");
+                for cell in row.iter().take(cols.len()) {
+                    let _ = writeln!(
+                        out,
+                        "{ind}      DataCell(Text('{}')),",
+                        escape_string_literal(cell)
+                    );
+                }
+                let _ = writeln!(out, "{ind}    ]),");
+            }
+            let _ = writeln!(out, "{ind}  ],");
+            let _ = writeln!(out, "{ind})),");
+        }
+        WidgetKind::Chart => {
+            let series = widget.chart_series();
+            let max_v = series.iter().map(|(_, v)| *v).fold(1.0_f32, f32::max);
+            let _ = writeln!(out, "{ind}Card(child: Padding(padding: const EdgeInsets.all(12), child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [");
+            let _ = writeln!(
+                out,
+                "{ind}  Text('{text}', style: const TextStyle(fontWeight: FontWeight.w600)),"
+            );
+            for (lbl, val) in &series {
+                let frac = (val / max_v).clamp(0.0, 1.0);
+                let _ = writeln!(
+                    out,
+                    "{ind}  Row(children: [SizedBox(width: 64, child: Text('{}')), Expanded(child: LinearProgressIndicator(value: {frac:.2}))]),",
+                    escape_string_literal(lbl)
+                );
+            }
+            let _ = writeln!(out, "{ind}]))),");
+        }
         WidgetKind::StatusBar => {
             let _ = writeln!(
                 out,

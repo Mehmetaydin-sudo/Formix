@@ -2,6 +2,7 @@
 
 mod app;
 mod app_theme;
+mod app_v15;
 mod panels;
 mod updater;
 mod worker;

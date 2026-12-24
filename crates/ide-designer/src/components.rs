@@ -99,6 +99,7 @@ impl ComponentLibrary {
         let mut instance = comp.root.clone();
         instance.x = x;
         instance.y = y;
+        instance.component_ref = Some(comp.name.clone());
         reassign_unique_ids(&mut instance, &mut used);
         let new_root_id = instance.id.clone();
 
@@ -107,6 +108,60 @@ impl ComponentLibrary {
         doc.select(Some(new_root_id.clone()));
         doc.mark_dirty();
         Some(new_root_id)
+    }
+
+    /// Synchronizes all linked component instances (`component_ref`) inside `doc` from their
+    /// master definitions in this library, preserving each instance's position `(x, y)` and `id`.
+    /// Returns the number of instances updated.
+    pub fn sync_instances_in_doc(&self, doc: &mut DesignerDocument) -> usize {
+        let mut used = HashSet::new();
+        collect_all_ids(&doc.design.root, &mut used);
+        let mut updated = 0usize;
+        let mut snapshot_pushed = false;
+        self.sync_node_children(
+            &mut doc.design.root,
+            &mut used,
+            &mut updated,
+            &mut snapshot_pushed,
+        );
+        if updated > 0 {
+            doc.mark_dirty();
+        }
+        updated
+    }
+
+    fn sync_node_children(
+        &self,
+        parent: &mut WidgetNode,
+        used: &mut HashSet<String>,
+        updated: &mut usize,
+        _snapshot_pushed: &mut bool,
+    ) {
+        for child in &mut parent.children {
+            if let Some(ref comp_name) = child.component_ref.clone() {
+                if let Some(master) = self
+                    .components
+                    .iter()
+                    .find(|c| c.name.eq_ignore_ascii_case(comp_name))
+                {
+                    let keep_id = child.id.clone();
+                    let keep_x = child.x;
+                    let keep_y = child.y;
+                    let mut fresh = master.root.clone();
+                    fresh.id = keep_id;
+                    fresh.x = keep_x;
+                    fresh.y = keep_y;
+                    fresh.component_ref = Some(master.name.clone());
+                    for sub in &mut fresh.children {
+                        reassign_unique_ids(sub, used);
+                    }
+                    *child = fresh;
+                    *updated += 1;
+                    continue;
+                }
+            }
+            self.sync_node_children(child, used, updated, _snapshot_pushed);
+        }
     }
 }
 

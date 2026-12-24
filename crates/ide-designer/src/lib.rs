@@ -14,16 +14,20 @@ pub use document::{
 };
 pub use error::DesignerError;
 pub use export::{export_design_to_markdown, export_design_to_svg};
-pub use html_import::import_html_to_form;
+pub use html_import::{
+    import_html_to_form, import_qt_ui_to_form, import_ui_auto, import_xaml_to_form,
+};
 pub use prompt_gen::{
     build_refine_user_prompt, generate_form_from_prompt, parse_ai_form_json,
     refine_form_from_prompt, AI_FORM_REFINE_SYSTEM_PROMPT, AI_FORM_SYSTEM_PROMPT,
     AI_FORM_VISION_SYSTEM_PROMPT,
 };
 pub use schema::{
-    default_event_handler_name, is_valid_widget_id, snap_to_grid, AnchorFlags, DesignTokens,
-    DockMode, FormDesign, GridProps, LayoutProps, ModelField, ModelFieldType, Orientation,
-    StackPanelProps, ToolboxCategory, UiNode, ValidationRule, WidgetKind, WidgetNode, WidgetStyle,
+    default_event_handler_name, is_valid_widget_id, snap_to_grid, AnchorFlags, ChartKind,
+    DesignAuditIssue, DesignAuditSeverity, DesignTokens, DockMode, FormDesign, GridProps,
+    LayoutProps, ModelField, ModelFieldType, Orientation, ResponsiveRules, StackPanelProps,
+    ToolboxCategory, UiNode, ValidationRule, WidgetKind, WidgetNode, WidgetStyle,
+    BUILTIN_ICON_NAMES,
 };
 pub use templates::{build_form_template, FormTemplateKind};
 
@@ -331,5 +335,50 @@ mod tests {
         assert!(rule.validate_text("abc", "Email").is_err());
         assert!(rule.validate_text("noatsign", "Email").is_err());
         assert!(rule.validate_text("hi@formix.dev", "Email").is_ok());
+    }
+
+    #[test]
+    fn supports_v15_widgets_i18n_routing_audit_and_linked_component_sync() {
+        let mut form = FormDesign::new_empty("AnalyticsForm");
+        assert_eq!(WidgetKind::toolbox_items().len(), 32);
+
+        let mut card = WidgetNode::new("card_kpi", WidgetKind::Card, 16.0, 16.0);
+        let grid = WidgetNode::new("tbl_orders", WidgetKind::DataGrid, 16.0, 40.0);
+        let chart = WidgetNode::new("cht_rev", WidgetKind::Chart, 16.0, 220.0);
+        let ico = WidgetNode::new("ico_star", WidgetKind::Icon, 340.0, 220.0);
+        let mut btn = WidgetNode::new("btn_settings", WidgetKind::Button, 340.0, 260.0);
+        btn.navigate_to = "SettingsForm".to_string();
+        card.children.push(grid);
+        form.root.children.extend([card, chart, ico, btn]);
+
+        form.default_locale = "en".to_string();
+        let mut tr = BTreeMap::new();
+        tr.insert("btn_settings".to_string(), "Ayarlar".to_string());
+        form.i18n_strings.insert("tr".to_string(), tr);
+        assert_eq!(form.resolve_text(&form.root.children[3], "tr"), "Ayarlar");
+        assert_eq!(form.available_locales(), vec!["en", "tr"]);
+        assert!(form.audit_design().is_empty());
+
+        // Duplicate ID triggers audit error E002
+        form.root
+            .children
+            .push(WidgetNode::new("ico_star", WidgetKind::Icon, 10.0, 10.0));
+        assert!(form
+            .audit_design()
+            .iter()
+            .any(|i| i.code == "E002" && i.severity == DesignAuditSeverity::Error));
+
+        // Linked component sync updates instances while keeping position & ID
+        let mut lib = ComponentLibrary::default();
+        let mut doc = DesignerDocument::new_empty("SyncForm");
+        let inst_id = lib
+            .instantiate_into(&mut doc, 0, 40.0, 60.0)
+            .expect("instance");
+        lib.components[0].root.width = 480.0;
+        let synced = lib.sync_instances_in_doc(&mut doc);
+        assert_eq!(synced, 1);
+        let updated = doc.find_widget(&inst_id).expect("synced instance");
+        assert!((updated.x - 40.0).abs() < 0.01);
+        assert!((updated.width - 480.0).abs() < 0.01);
     }
 }

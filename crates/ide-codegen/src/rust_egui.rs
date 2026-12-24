@@ -778,6 +778,86 @@ fn emit_widget_rs(out: &mut String, widget: &WidgetNode, depth: usize) {
                 );
             }
         }
+        WidgetKind::Card => {
+            let _ = writeln!(out, "{ind2}egui::Frame::group(ui.style()).show(ui, |ui| {{");
+            if !widget.text.is_empty() {
+                let _ = writeln!(out, "{ind2}    ui.strong(\"{text}\");");
+            }
+            for child in &widget.children {
+                emit_widget_rs(out, child, depth + 1);
+            }
+            let _ = writeln!(out, "{ind2}}});");
+        }
+        WidgetKind::Icon => {
+            let icon_lbl = if widget.icon_name.is_empty() {
+                text.as_str()
+            } else {
+                widget.icon_name.as_str()
+            };
+            let _ = writeln!(
+                out,
+                "{ind2}ui.label(egui::RichText::new(\"[{}]\").strong());",
+                escape_string_literal(icon_lbl)
+            );
+        }
+        WidgetKind::DataGrid => {
+            let cols = if widget.columns.is_empty() {
+                vec!["ID".to_string(), "Name".to_string(), "Status".to_string()]
+            } else {
+                widget.columns.clone()
+            };
+            let _ = writeln!(out, "{ind2}egui::Frame::group(ui.style()).show(ui, |ui| {{");
+            let _ = writeln!(
+                out,
+                "{ind2}    egui::Grid::new(\"{}\").striped(true).show(ui, |ui| {{",
+                escape_string_literal(&widget.id)
+            );
+            for col in &cols {
+                let _ = writeln!(
+                    out,
+                    "{ind2}        ui.strong(\"{}\");",
+                    escape_string_literal(col)
+                );
+            }
+            let _ = writeln!(out, "{ind2}        ui.end_row();");
+            for row in &widget.rows {
+                for cell in row.iter().take(cols.len()) {
+                    let _ = writeln!(
+                        out,
+                        "{ind2}        ui.label(\"{}\");",
+                        escape_string_literal(cell)
+                    );
+                }
+                let _ = writeln!(out, "{ind2}        ui.end_row();");
+            }
+            let _ = writeln!(out, "{ind2}    }});");
+            let _ = writeln!(out, "{ind2}}});");
+        }
+        WidgetKind::Chart => {
+            let series = widget.chart_series();
+            let max_v = series.iter().map(|(_, v)| *v).fold(1.0_f32, f32::max);
+            let _ = writeln!(out, "{ind2}egui::Frame::group(ui.style()).show(ui, |ui| {{");
+            let _ = writeln!(
+                out,
+                "{ind2}    ui.strong(\"{text} ({})\");",
+                widget.chart_kind.label()
+            );
+            for (lbl, val) in &series {
+                let frac = (val / max_v).clamp(0.0, 1.0);
+                let _ = writeln!(out, "{ind2}    ui.horizontal(|ui| {{");
+                let _ = writeln!(
+                    out,
+                    "{ind2}        ui.label(\"{}\");",
+                    escape_string_literal(lbl)
+                );
+                let _ = writeln!(
+                    out,
+                    "{ind2}        ui.add(egui::ProgressBar::new({frac:.2}).text(\"{val:.0}\"));"
+                );
+                let _ = writeln!(out, "{ind2}    }});");
+            }
+            let _ = writeln!(out, "{ind2}}});");
+        }
         WidgetKind::StatusBar => {
             let _ = writeln!(out, "{ind2}egui::Frame::group(ui.style()).show(ui, |ui| {{");
             let _ = writeln!(

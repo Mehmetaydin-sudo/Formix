@@ -677,6 +677,10 @@ fn widget_description(kind: WidgetKind, lang: UiLanguage) -> &'static str {
             lang.t("Scrollable viewport container", "Kaydırılabilir kapsayıcı")
         }
         WidgetKind::TabControl => lang.t("Multi-tabbed container", "Sekmeli sayfa kapsayıcı"),
+        WidgetKind::Card => lang.t(
+            "Elevated surface card container",
+            "Yükseltilmiş kart kapsayıcı",
+        ),
         WidgetKind::Button => lang.t("Clickable push button", "Tıklanabilir buton"),
         WidgetKind::ToggleButton => lang.t("Checkable toggle button", "Açılıp kapanabilir buton"),
         WidgetKind::LinkButton => lang.t("Clickable hyperlink", "Tıklanabilir bağlantı"),
@@ -691,10 +695,13 @@ fn widget_description(kind: WidgetKind, lang: UiLanguage) -> &'static str {
         WidgetKind::DatePicker => lang.t("Calendar date selector", "Takvim tarih seçici"),
         WidgetKind::Label => lang.t("Static text label", "Sabit metin etiketi"),
         WidgetKind::Image => lang.t("Image / picture box", "Görsel / resim kutusu"),
+        WidgetKind::Icon => lang.t("Built-in vector icon glyph", "Yerleşik vektör ikon"),
         WidgetKind::Separator => lang.t("Horizontal visual divider", "Yatay ayırıcı çizgi"),
         WidgetKind::Slider => lang.t("Numeric range slider", "Sayısal aralık kaydırıcısı"),
         WidgetKind::ProgressBar => lang.t("Horizontal progress indicator", "Yatay ilerleme çubuğu"),
         WidgetKind::ListBox => lang.t("Scrollable item list", "Kaydırılabilir öğe listesi"),
+        WidgetKind::DataGrid => lang.t("Multi-column data table", "Çok sütunlu veri tablosu"),
+        WidgetKind::Chart => lang.t("Bar/Line/Pie data chart", "Çubuk/Çizgi/Pasta grafik"),
         WidgetKind::TreeView => lang.t("Hierarchical tree view", "Hiyerarşik ağaç görünümü"),
         WidgetKind::StatusBar => lang.t("Status message strip", "Durum çubuğu"),
         WidgetKind::MenuBar => lang.t("Top application menu bar", "Üst uygulama menü çubuğu"),

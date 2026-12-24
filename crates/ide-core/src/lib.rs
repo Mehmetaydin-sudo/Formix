@@ -1,3 +1,4 @@
+pub mod doctor;
 pub mod error;
 pub mod events;
 pub mod profile;
@@ -6,6 +7,7 @@ pub mod settings;
 pub mod state;
 pub mod updater;
 
+pub use doctor::{parse_first_version_line, run_toolchain_doctor, ToolCategory, ToolchainCheck};
 pub use error::CoreError;
 pub use events::{AppEvent, Notification, NotificationLevel};
 pub use profile::{

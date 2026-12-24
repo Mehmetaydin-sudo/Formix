@@ -223,7 +223,8 @@ fn layout_children_into(
         | WidgetKind::Panel
         | WidgetKind::GroupBox
         | WidgetKind::ScrollViewer
-        | WidgetKind::TabControl => {
+        | WidgetKind::TabControl
+        | WidgetKind::Card => {
             let content_rect = match parent.kind {
                 WidgetKind::GroupBox => CanvasRect {
                     x: parent_rect.x,
@@ -236,6 +237,12 @@ fn layout_children_into(
                     y: parent_rect.y + 26.0,
                     width: parent_rect.width,
                     height: (parent_rect.height - 26.0).max(16.0),
+                },
+                WidgetKind::Card => CanvasRect {
+                    x: parent_rect.x + 10.0,
+                    y: parent_rect.y + 34.0,
+                    width: (parent_rect.width - 20.0).max(16.0),
+                    height: (parent_rect.height - 44.0).max(16.0),
                 },
                 _ => parent_rect,
             };
@@ -650,6 +657,7 @@ impl DesignerDocument {
         let top_inset = match container_kind {
             WidgetKind::GroupBox => 18.0,
             WidgetKind::TabControl => 26.0,
+            WidgetKind::Card => 34.0,
             _ => 0.0,
         };
         let usable_h = (container_rect.height - top_inset).max(16.0);
