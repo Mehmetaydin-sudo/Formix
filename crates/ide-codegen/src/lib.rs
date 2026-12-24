@@ -443,6 +443,9 @@ void g_object_unref(void*);
                     "-Wextra",
                     "-Werror",
                     "-fsyntax-only",
+                    // GitHub's windows-latest image pairs newer MSVC STL headers with an older LLVM Clang;
+                    // suppress STL1000 version mismatch while keeping strict C++20 syntax checking.
+                    "-D_ALLOW_COMPILER_AND_STL_VERSION_MISMATCH",
                     "-I",
                 ])
                 .arg(&dir)
