@@ -42,6 +42,7 @@ pub struct DesignerCanvasState {
     pub drop_target_container: Option<(String, CanvasRect)>,
     pub dragging_toolbox_kind: Option<WidgetKind>,
     pub show_json_preview: bool,
+    pub show_tab_order: bool,
     pub selected_codegen_target: String,
     pub auto_generate_on_save: bool,
     pub preview_theme_override: Option<ThemeMode>,
@@ -55,6 +56,7 @@ impl Default for DesignerCanvasState {
             drop_target_container: None,
             dragging_toolbox_kind: None,
             show_json_preview: false,
+            show_tab_order: false,
             selected_codegen_target: "csharp_avalonia".to_string(),
             auto_generate_on_save: true,
             preview_theme_override: None,
@@ -74,6 +76,8 @@ pub struct DesignerAction {
     pub open_live_preview: bool,
     pub insert_component_idx: Option<usize>,
     pub save_selected_as_component: bool,
+    pub export_svg: bool,
+    pub export_markdown: bool,
     pub generate_code: bool,
     pub generate_and_open_stub: bool,
     pub notification_error: Option<String>,
@@ -472,6 +476,42 @@ pub fn render_designer_panel(
 
         ui.separator();
         ui.toggle_value(&mut state.show_json_preview, "JSON");
+        ui.toggle_value(&mut state.show_tab_order, lang.t("Tab Order", "Tab Sırası"))
+            .on_hover_text(lang.t(
+                "Toggle visual Tab Order badges on canvas",
+                "Tuvalde görsel Tab Sırası rozetlerini aç/kapat",
+            ));
+        if state.show_tab_order
+            && ui
+                .small_button(lang.t("Auto Tab", "Oto Tab"))
+                .on_hover_text(lang.t(
+                    "Auto-assign top-to-bottom tab order",
+                    "Yukarıdan aşağıya otomatik tab sırası ata",
+                ))
+                .clicked()
+        {
+            doc.auto_assign_tab_order();
+        }
+        if ui
+            .small_button("SVG")
+            .on_hover_text(lang.t(
+                "Export form design as vector SVG",
+                "Form tasarımını vektör SVG olarak dışa aktar",
+            ))
+            .clicked()
+        {
+            action.export_svg = true;
+        }
+        if ui
+            .small_button("MD")
+            .on_hover_text(lang.t(
+                "Export form specification as Markdown",
+                "Form spesifikasyonunu Markdown olarak dışa aktar",
+            ))
+            .clicked()
+        {
+            action.export_markdown = true;
+        }
 
         ui.separator();
 
@@ -821,6 +861,28 @@ fn render_interactive_canvas(
 
     // 5. Draw selection outlines for ALL selected widgets + 8 resize handles on primary selection.
     let accent = color32(palette.accent);
+    if state.show_tab_order {
+        for entry in doc.outline_entries() {
+            if let Some(tab_idx) = entry.tab_index {
+                if let Some(&r) = layout_rects.get(&entry.id) {
+                    let badge_pos = to_screen(r.x, r.y);
+                    let badge_rect = Rect::from_min_size(badge_pos, egui::vec2(20.0, 16.0));
+                    painter.rect_filled(
+                        badge_rect,
+                        CornerRadius::same(3),
+                        Color32::from_rgb(14, 165, 233),
+                    );
+                    painter.text(
+                        badge_rect.center(),
+                        egui::Align2::CENTER_CENTER,
+                        format!("{tab_idx}"),
+                        egui::FontId::proportional(10.0),
+                        Color32::WHITE,
+                    );
+                }
+            }
+        }
+    }
     for sel_id in &doc.selected_ids {
         if let Some(&r) = layout_rects.get(sel_id) {
             let s_rect = Rect::from_min_max(to_screen(r.x, r.y), to_screen(r.right(), r.bottom()));

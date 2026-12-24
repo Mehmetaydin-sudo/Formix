@@ -1,6 +1,6 @@
 name = "Rust (Slint)"
 extensions = [".slint"]
-treesitter_grammar = ""
+treesitter_grammar = "slint"
 lsp_command = "slint-lsp"
 lsp_args = []
 build_command = "cargo build"

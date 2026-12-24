@@ -3,7 +3,294 @@ use crate::schema::{FormDesign, WidgetKind, WidgetNode};
 use crate::templates::{build_form_template, FormTemplateKind};
 
 /// System prompt for optional external LLM backends producing Formix `.uidesign.json` directly.
-pub const AI_FORM_SYSTEM_PROMPT: &str = r#"You are a Formix UI Designer generator. Return ONLY valid JSON matching the Formix `.uidesign.json` schema (`FormDesign`), with non-overlapping widgets inside `root.children`. Supported widget kinds: Panel, StackPanel, Grid, GroupBox, ScrollViewer, TabControl, MenuBar, ToolBar, Button, ToggleButton, LinkButton, TextBox, TextArea, PasswordBox, NumericUpDown, CheckBox, RadioButton, ToggleSwitch, ComboBox, DatePicker, Label, Image, Separator, Slider, ProgressBar, ListBox, TreeView, StatusBar."#;
+pub const AI_FORM_SYSTEM_PROMPT: &str = r#"You are a Formix UI Designer generator. Return ONLY valid JSON matching the Formix `.uidesign.json` schema (`FormDesign`), with non-overlapping widgets inside `root.children`. Include `tokens` (DesignTokens), `model_fields` (data model), `bind_field`, and `validation` rules where appropriate. Supported widget kinds: Panel, StackPanel, Grid, GroupBox, ScrollViewer, TabControl, MenuBar, ToolBar, Button, ToggleButton, LinkButton, TextBox, TextArea, PasswordBox, NumericUpDown, CheckBox, RadioButton, ToggleSwitch, ComboBox, DatePicker, Label, Image, Separator, Slider, ProgressBar, ListBox, TreeView, StatusBar."#;
+
+/// System prompt for iterative AI editing of an existing Formix `.uidesign.json`.
+pub const AI_FORM_REFINE_SYSTEM_PROMPT: &str = r#"You are a Formix UI Designer assistant refining an existing `.uidesign.json` form. You will receive the current `FormDesign` JSON and a modification request. Preserve existing widget IDs, event bindings, and data bindings unless the request explicitly asks to remove or rename them. Return ONLY the complete updated `FormDesign` JSON with no markdown prose."#;
+
+/// System prompt for Vision / Image-to-Form generation from a wireframe or UI screenshot.
+pub const AI_FORM_VISION_SYSTEM_PROMPT: &str = r#"You are a Formix UI Designer vision analyzer. Recreate the UI shown in the attached wireframe or screenshot as a clean, non-overlapping Formix `.uidesign.json` (`FormDesign`) using appropriate containers (`Panel`, `StackPanel`, `Grid`, `GroupBox`, `TabControl`) and controls, matching the color palette via `tokens`. Return ONLY valid JSON."#;
+
+/// Formats the user prompt sent to external LLMs when refining an existing form.
+pub fn build_refine_user_prompt(current: &FormDesign, instruction: &str) -> String {
+    let snapshot = current
+        .to_json_pretty()
+        .unwrap_or_else(|_| "{}".to_string());
+    format!(
+        "Current FormDesign JSON:\n{snapshot}\n\nRequested changes:\n{}",
+        instruction.trim()
+    )
+}
+
+/// Offline iterative refinement engine: mutates an existing `FormDesign` cleanly based on natural
+/// language instructions (English & Turkish) without discarding existing widgets or events.
+pub fn refine_form_from_prompt(current: &FormDesign, instruction: &str) -> FormDesign {
+    let mut form = current.clone();
+    let lower = instruction.to_ascii_lowercase();
+    let p = instruction.to_lowercase();
+    let has = |terms: &[&str]| terms.iter().any(|t| p.contains(t) || lower.contains(t));
+    let tr = is_turkish(&p);
+
+    // 1. Theme / Design Tokens refinements
+    if has(&["dark", "koyu", "karanlık", "gece"]) {
+        form.tokens = crate::schema::DesignTokens::dark_preset();
+        form.root.style.background = Some(form.tokens.surface_color);
+        form.root.style.foreground = Some(form.tokens.text_color);
+    } else if has(&["light", "açık", "aydınlık", "beyaz"]) {
+        form.tokens = crate::schema::DesignTokens::light_preset();
+        form.root.style.background = Some(form.tokens.surface_color);
+        form.root.style.foreground = Some(form.tokens.text_color);
+    }
+
+    if has(&["rounded", "yuvarlak", "modern"]) {
+        form.tokens.border_radius = 10.0;
+    }
+
+    // 2. Add Validation rules to all inputs
+    if has(&["validat", "doğrula", "zorunlu", "required"]) {
+        apply_validation_recursive(&mut form.root, tr);
+    }
+
+    // 3. Auto-bind inputs to model_fields
+    if has(&["bind", "veri bağla", "model", "viewmodel"]) {
+        auto_bind_inputs_recursive(&mut form.root, &mut form.model_fields);
+    }
+
+    // Compute bottom-most Y for cleanly appending new elements
+    let mut next_y = form
+        .root
+        .children
+        .iter()
+        .filter(|w| w.kind != WidgetKind::StatusBar)
+        .map(|w| w.y + w.height)
+        .fold(20.0_f32, f32::max)
+        + 14.0;
+    let base_x = 24.0_f32;
+
+    // 4. Add Forgot Password link
+    if has(&[
+        "forgot",
+        "şifremi unuttum",
+        "parolamı unuttum",
+        "reset password",
+    ]) {
+        let mut lnk = WidgetNode::new(
+            "lnk_forgot_password",
+            WidgetKind::LinkButton,
+            base_x,
+            next_y,
+        );
+        lnk.width = 180.0;
+        lnk.height = 24.0;
+        lnk.text = if tr {
+            "Şifremi unuttum?".to_string()
+        } else {
+            "Forgot password?".to_string()
+        };
+        lnk.events
+            .insert("on_click".to_string(), "OnForgotPasswordClick".to_string());
+        form.root.children.push(lnk);
+        next_y += 34.0;
+    }
+
+    // 5. Add Cancel / Close button
+    if has(&["cancel", "iptal", "kapat", "close button"]) {
+        let mut btn = WidgetNode::new("btn_cancel", WidgetKind::Button, base_x + 164.0, next_y);
+        btn.width = 120.0;
+        btn.height = 34.0;
+        btn.text = if tr { "İptal" } else { "Cancel" }.to_string();
+        btn.events
+            .insert("on_click".to_string(), "OnCancelClick".to_string());
+        form.root.children.push(btn);
+        next_y += 44.0;
+    }
+
+    // 6. Add Search bar at the top (shifting existing non-chrome widgets down)
+    if has(&["search", "arama", "filtre", "filter"])
+        && !form.root.children.iter().any(|w| w.id == "txt_search")
+    {
+        for child in &mut form.root.children {
+            if !matches!(
+                child.kind,
+                WidgetKind::MenuBar | WidgetKind::ToolBar | WidgetKind::StatusBar
+            ) {
+                child.y += 44.0;
+            }
+        }
+        let top_y = if form
+            .root
+            .children
+            .iter()
+            .any(|w| w.kind == WidgetKind::ToolBar)
+        {
+            68.0
+        } else if form
+            .root
+            .children
+            .iter()
+            .any(|w| w.kind == WidgetKind::MenuBar)
+        {
+            36.0
+        } else {
+            16.0
+        };
+        let mut txt = WidgetNode::new("txt_search", WidgetKind::TextBox, base_x, top_y);
+        txt.width = (form.root.width - base_x * 2.0 - 104.0).max(160.0);
+        txt.height = 30.0;
+        txt.placeholder = if tr { "Ara..." } else { "Search..." }.to_string();
+        txt.bind_field = "search_query".to_string();
+        let mut btn = WidgetNode::new(
+            "btn_search",
+            WidgetKind::Button,
+            base_x + txt.width + 8.0,
+            top_y,
+        );
+        btn.width = 96.0;
+        btn.height = 30.0;
+        btn.text = if tr { "Ara" } else { "Search" }.to_string();
+        btn.events
+            .insert("on_click".to_string(), "OnSearchClick".to_string());
+        form.root.children.push(txt);
+        form.root.children.push(btn);
+        next_y += 44.0;
+    }
+
+    // 7. Add StatusBar
+    if has(&["status bar", "statusbar", "durum çubu"])
+        && !form
+            .root
+            .children
+            .iter()
+            .any(|w| w.kind == WidgetKind::StatusBar)
+    {
+        let h = form.root.height.max(next_y + 38.0);
+        form.root.height = h;
+        let mut sts = WidgetNode::new("sts_bar", WidgetKind::StatusBar, 0.0, h - 28.0);
+        sts.width = form.root.width;
+        sts.height = 28.0;
+        sts.text = if tr { "Hazır" } else { "Ready" }.to_string();
+        form.root.children.push(sts);
+    }
+
+    // 8. Convert top-level content into a clean 2-column grid layout if requested
+    if has(&[
+        "2 sütun",
+        "iki sütun",
+        "2 column",
+        "two column",
+        "2-column",
+        "grid",
+    ]) {
+        let col_w = ((form.root.width - 64.0) / 2.0).max(160.0);
+        let mut idx = 0usize;
+        for child in &mut form.root.children {
+            if matches!(
+                child.kind,
+                WidgetKind::MenuBar | WidgetKind::ToolBar | WidgetKind::StatusBar
+            ) {
+                continue;
+            }
+            let col = idx % 2;
+            let row = idx / 2;
+            child.x = 20.0 + (col as f32) * (col_w + 16.0);
+            child.y = 20.0 + (row as f32) * 52.0;
+            child.width = child.width.min(col_w);
+            idx += 1;
+        }
+        next_y = 20.0 + ((idx.div_ceil(2)) as f32) * 52.0 + 24.0;
+    }
+
+    if next_y + 20.0 > form.root.height {
+        form.root.height = next_y + 28.0;
+    }
+
+    form
+}
+
+fn apply_validation_recursive(node: &mut WidgetNode, tr: bool) {
+    match node.kind {
+        WidgetKind::TextBox | WidgetKind::TextArea => {
+            node.validation.required = true;
+            if node.id.contains("email") || node.placeholder.contains('@') {
+                node.validation.pattern = "@".to_string();
+                node.validation.error_message = if tr {
+                    "Geçerli bir e-posta adresi girin.".to_string()
+                } else {
+                    "Please enter a valid email address.".to_string()
+                };
+            } else if node.validation.min_length.is_none() {
+                node.validation.min_length = Some(2);
+            }
+        }
+        WidgetKind::PasswordBox => {
+            node.validation.required = true;
+            node.validation.min_length = Some(6);
+            node.validation.error_message = if tr {
+                "Şifre en az 6 karakter olmalıdır.".to_string()
+            } else {
+                "Password must be at least 6 characters.".to_string()
+            };
+        }
+        _ => {}
+    }
+    for child in &mut node.children {
+        apply_validation_recursive(child, tr);
+    }
+}
+
+fn auto_bind_inputs_recursive(
+    node: &mut WidgetNode,
+    model_fields: &mut Vec<crate::schema::ModelField>,
+) {
+    let bindable = matches!(
+        node.kind,
+        WidgetKind::TextBox
+            | WidgetKind::TextArea
+            | WidgetKind::PasswordBox
+            | WidgetKind::CheckBox
+            | WidgetKind::ToggleSwitch
+            | WidgetKind::ComboBox
+            | WidgetKind::Slider
+            | WidgetKind::NumericUpDown
+            | WidgetKind::DatePicker
+    );
+    if bindable && node.bind_field.trim().is_empty() {
+        let stripped = node
+            .id
+            .trim_start_matches("txt_")
+            .trim_start_matches("pwd_")
+            .trim_start_matches("chk_")
+            .trim_start_matches("tgl_")
+            .trim_start_matches("cmb_")
+            .trim_start_matches("sld_")
+            .trim_start_matches("num_")
+            .trim_start_matches("dtp_")
+            .to_string();
+        if !stripped.is_empty() {
+            node.bind_field = stripped.clone();
+            if !model_fields.iter().any(|f| f.name == stripped) {
+                let field_type = match node.kind {
+                    WidgetKind::CheckBox | WidgetKind::ToggleSwitch => {
+                        crate::schema::ModelFieldType::Bool
+                    }
+                    WidgetKind::Slider => crate::schema::ModelFieldType::Float,
+                    WidgetKind::NumericUpDown | WidgetKind::ComboBox => {
+                        crate::schema::ModelFieldType::Int
+                    }
+                    _ => crate::schema::ModelFieldType::String,
+                };
+                model_fields.push(crate::schema::ModelField {
+                    name: stripped,
+                    field_type,
+                    default_value: node.text.clone(),
+                });
+            }
+        }
+    }
+    for child in &mut node.children {
+        auto_bind_inputs_recursive(child, model_fields);
+    }
+}
 
 /// Parses raw LLM output (stripping optional ```json markdown fences) into a validated `FormDesign`.
 pub fn parse_ai_form_json(raw: &str) -> Result<FormDesign, DesignerError> {
@@ -409,5 +696,27 @@ mod tests {
         let parsed = parse_ai_form_json(&fenced).expect("parse fenced json");
         assert_eq!(parsed.root.text, "Sign In");
         assert!(!parsed.root.children.is_empty());
+    }
+
+    #[test]
+    fn refines_existing_form_iteratively_without_losing_controls() {
+        let base = build_form_template(FormTemplateKind::LoginForm, "LoginForm");
+        let orig_count = base.root.children.len();
+        let refined = refine_form_from_prompt(
+            &base,
+            "Koyu tema uygula, doğrulama ekle, veri bağla, şifremi unuttum ve iptal butonu ekle",
+        );
+        assert!(refined.root.children.len() > orig_count);
+        assert_eq!(
+            refined.tokens.surface_color,
+            crate::schema::DesignTokens::dark_preset().surface_color
+        );
+        assert!(refined
+            .root
+            .children
+            .iter()
+            .any(|w| w.id == "lnk_forgot_password"));
+        assert!(refined.root.children.iter().any(|w| w.id == "btn_cancel"));
+        assert!(!refined.model_fields.is_empty());
     }
 }

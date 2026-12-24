@@ -79,10 +79,67 @@ fn render_slint(doc: &UiDocument, comp_name: &str, callbacks: &BTreeSet<String>)
         "import {{ Button, CheckBox, ComboBox, GroupBox, LineEdit, ProgressIndicator, ScrollView, Slider, SpinBox, StandardListView, Switch, TabWidget, TextEdit, VerticalBox, HorizontalBox }} from \"std-widgets.slint\";"
     );
     let _ = writeln!(out);
+    let _ = writeln!(out, "export global ThemeTokens {{");
+    let _ = writeln!(
+        out,
+        "    out property <color> primary: {};",
+        ide_designer::DesignTokens::rgb_hex(doc.tokens.primary_color)
+    );
+    let _ = writeln!(
+        out,
+        "    out property <color> surface: {};",
+        ide_designer::DesignTokens::rgb_hex(doc.tokens.surface_color)
+    );
+    let _ = writeln!(
+        out,
+        "    out property <color> text-color: {};",
+        ide_designer::DesignTokens::rgb_hex(doc.tokens.text_color)
+    );
+    let _ = writeln!(
+        out,
+        "    out property <length> border-radius: {:.0}px;",
+        doc.tokens.border_radius
+    );
+    let _ = writeln!(out, "}}");
+    let _ = writeln!(out);
     let _ = writeln!(out, "export component {comp_name} inherits Window {{");
     let _ = writeln!(out, "    title: \"{}\";", escape_string_literal(title));
     let _ = writeln!(out, "    preferred-width: {w:.0}px;");
     let _ = writeln!(out, "    preferred-height: {h:.0}px;");
+    for f in doc.effective_model_fields() {
+        let prop = slint_ident(&f.name);
+        let (ty, def) = match f.field_type {
+            ide_designer::ModelFieldType::String => (
+                "string",
+                format!("\"{}\"", escape_string_literal(&f.default_value)),
+            ),
+            ide_designer::ModelFieldType::Int => (
+                "int",
+                f.default_value
+                    .trim()
+                    .parse::<i64>()
+                    .map(|n| n.to_string())
+                    .unwrap_or_else(|_| "0".to_string()),
+            ),
+            ide_designer::ModelFieldType::Float => (
+                "float",
+                f.default_value
+                    .trim()
+                    .parse::<f64>()
+                    .map(|n| format!("{n}"))
+                    .unwrap_or_else(|_| "0.0".to_string()),
+            ),
+            ide_designer::ModelFieldType::Bool => (
+                "bool",
+                if f.default_value.eq_ignore_ascii_case("true") {
+                    "true".to_string()
+                } else {
+                    "false".to_string()
+                },
+            ),
+        };
+        let _ = writeln!(out, "    in-out property <{ty}> {prop}: {def};");
+    }
     for cb in callbacks {
         let _ = writeln!(out, "    callback {}();", slint_ident(cb));
     }

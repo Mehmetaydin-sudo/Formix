@@ -113,6 +113,9 @@ pub struct WidgetOutlineEntry {
     pub kind: WidgetKind,
     pub text: String,
     pub depth: usize,
+    pub locked: bool,
+    pub visible: bool,
+    pub tab_index: Option<u32>,
 }
 
 /// Computes the rendered canvas rectangle for every widget in `design` (handling nested
@@ -1301,7 +1304,11 @@ impl DesignerDocument {
             return false;
         }
         self.push_undo_snapshot();
-        reorder_child_recursive(&mut self.design.root, &id, true)
+        let moved = reorder_child_recursive(&mut self.design.root, &id, true);
+        if moved {
+            self.dirty = true;
+        }
+        moved
     }
 
     pub fn send_selected_to_back(&mut self) -> bool {
@@ -1312,7 +1319,110 @@ impl DesignerDocument {
             return false;
         }
         self.push_undo_snapshot();
-        reorder_child_recursive(&mut self.design.root, &id, false)
+        let moved = reorder_child_recursive(&mut self.design.root, &id, false);
+        if moved {
+            self.dirty = true;
+        }
+        moved
+    }
+
+    pub fn move_selected_forward(&mut self) -> bool {
+        let Some(id) = self.selected_id.clone() else {
+            return false;
+        };
+        if id == self.design.root.id {
+            return false;
+        }
+        self.push_undo_snapshot();
+        let moved = step_child_z_order_recursive(&mut self.design.root, &id, 1);
+        if moved {
+            self.dirty = true;
+        }
+        moved
+    }
+
+    pub fn move_selected_backward(&mut self) -> bool {
+        let Some(id) = self.selected_id.clone() else {
+            return false;
+        };
+        if id == self.design.root.id {
+            return false;
+        }
+        self.push_undo_snapshot();
+        let moved = step_child_z_order_recursive(&mut self.design.root, &id, -1);
+        if moved {
+            self.dirty = true;
+        }
+        moved
+    }
+
+    pub fn toggle_lock(&mut self, id: &str) -> bool {
+        if id == self.design.root.id {
+            return false;
+        }
+        self.push_undo_snapshot();
+        if let Some(w) = self.find_widget_mut(id) {
+            w.locked = !w.locked;
+            self.dirty = true;
+            return true;
+        }
+        false
+    }
+
+    pub fn toggle_visibility(&mut self, id: &str) -> bool {
+        if id == self.design.root.id {
+            return false;
+        }
+        self.push_undo_snapshot();
+        if let Some(w) = self.find_widget_mut(id) {
+            w.style.visible = !w.style.visible;
+            self.dirty = true;
+            return true;
+        }
+        false
+    }
+
+    pub fn is_widget_locked(&self, id: &str) -> bool {
+        self.find_widget(id).map(|w| w.locked).unwrap_or(false)
+    }
+
+    /// Assigns clean top-to-bottom, left-to-right `tab_index` values to all interactive controls.
+    pub fn auto_assign_tab_order(&mut self) -> usize {
+        let rects = compute_layout_rects(&self.design.root);
+        let mut focusable: Vec<(String, f32, f32)> = Vec::new();
+        collect_focusable_ids(&self.design.root, &rects, &mut focusable);
+        focusable.sort_by(|a, b| {
+            let row_a = (a.2 / 16.0).round() as i32;
+            let row_b = (b.2 / 16.0).round() as i32;
+            row_a
+                .cmp(&row_b)
+                .then_with(|| a.1.partial_cmp(&b.1).unwrap_or(std::cmp::Ordering::Equal))
+        });
+        if focusable.is_empty() {
+            return 0;
+        }
+        self.push_undo_snapshot();
+        let count = focusable.len();
+        for (idx, (id, _, _)) in focusable.into_iter().enumerate() {
+            if let Some(w) = self.find_widget_mut(&id) {
+                w.tab_index = Some((idx + 1) as u32);
+            }
+        }
+        self.dirty = true;
+        count
+    }
+
+    pub fn set_tab_index(&mut self, id: &str, tab_index: Option<u32>) -> bool {
+        if id == self.design.root.id {
+            return false;
+        }
+        self.push_undo_snapshot();
+        if let Some(w) = self.find_widget_mut(id) {
+            w.tab_index = tab_index;
+            self.dirty = true;
+            return true;
+        }
+        false
     }
 
     pub fn center_selected_horizontally(&mut self) -> bool {
@@ -1444,6 +1554,9 @@ fn hit_test_with_rects(
     py: f32,
 ) -> Option<String> {
     for child in parent.children.iter().rev() {
+        if !child.style.visible {
+            continue;
+        }
         if let Some(&rect) = rects.get(&child.id) {
             if rect.contains(px, py) {
                 if let Some(nested) = hit_test_with_rects(child, rects, px, py) {
@@ -1508,10 +1621,65 @@ fn collect_outline(node: &WidgetNode, depth: usize, out: &mut Vec<WidgetOutlineE
         kind: node.kind,
         text: node.text.clone(),
         depth,
+        locked: node.locked,
+        visible: node.style.visible,
+        tab_index: node.tab_index,
     });
     for child in &node.children {
         collect_outline(child, depth + 1, out);
     }
+}
+
+fn collect_focusable_ids(
+    node: &WidgetNode,
+    rects: &HashMap<String, CanvasRect>,
+    out: &mut Vec<(String, f32, f32)>,
+) {
+    let is_focusable = matches!(
+        node.kind,
+        WidgetKind::Button
+            | WidgetKind::ToggleButton
+            | WidgetKind::LinkButton
+            | WidgetKind::TextBox
+            | WidgetKind::TextArea
+            | WidgetKind::PasswordBox
+            | WidgetKind::NumericUpDown
+            | WidgetKind::CheckBox
+            | WidgetKind::RadioButton
+            | WidgetKind::ToggleSwitch
+            | WidgetKind::ComboBox
+            | WidgetKind::DatePicker
+            | WidgetKind::Slider
+            | WidgetKind::ListBox
+            | WidgetKind::TreeView
+    );
+    if is_focusable && node.style.visible {
+        if let Some(r) = rects.get(&node.id) {
+            out.push((node.id.clone(), r.x, r.y));
+        }
+    }
+    for child in &node.children {
+        collect_focusable_ids(child, rects, out);
+    }
+}
+
+fn step_child_z_order_recursive(parent: &mut WidgetNode, id: &str, delta: isize) -> bool {
+    if let Some(pos) = parent.children.iter().position(|c| c.id == id) {
+        let len = parent.children.len();
+        let target = (pos as isize + delta).clamp(0, len.saturating_sub(1) as isize) as usize;
+        if target == pos {
+            return false;
+        }
+        let item = parent.children.remove(pos);
+        parent.children.insert(target, item);
+        return true;
+    }
+    for child in &mut parent.children {
+        if step_child_z_order_recursive(child, id, delta) {
+            return true;
+        }
+    }
+    false
 }
 
 fn remove_node_recursive(parent: &mut WidgetNode, id: &str) -> bool {

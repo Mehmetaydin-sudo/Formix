@@ -298,6 +298,158 @@ pub fn detect_fold_regions(text: &str) -> Vec<FoldRegion> {
     regions
 }
 
+/// Character-indexed selection span used by multi-cursor (`Ctrl+D` / `Alt+Click`) operations.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct MultiCursorSelection {
+    pub start_char: usize,
+    pub end_char: usize,
+}
+
+impl MultiCursorSelection {
+    pub fn normalized(self) -> (usize, usize) {
+        if self.start_char <= self.end_char {
+            (self.start_char, self.end_char)
+        } else {
+            (self.end_char, self.start_char)
+        }
+    }
+}
+
+/// Finds the next occurrence of the primary selection (or word under cursor) in `text` that is
+/// not already in `existing`, wrapping around the document (`Ctrl+D` workflow).
+pub fn select_next_occurrence(
+    text: &str,
+    existing: &[MultiCursorSelection],
+) -> Option<MultiCursorSelection> {
+    let first = existing.first().copied()?;
+    let (mut start_c, end_c) = first.normalized();
+
+    // If selection is empty, expand to the identifier word under the cursor first.
+    if start_c == end_c {
+        let chars: Vec<char> = text.chars().collect();
+        if chars.is_empty() {
+            return None;
+        }
+        let pos = start_c.min(chars.len());
+        let is_word = |c: char| c.is_alphanumeric() || c == '_';
+        let mut s = pos;
+        while s > 0 && is_word(chars[s - 1]) {
+            s -= 1;
+        }
+        let mut e = pos;
+        while e < chars.len() && is_word(chars[e]) {
+            e += 1;
+        }
+        if s == e {
+            return None;
+        }
+        return Some(MultiCursorSelection {
+            start_char: s,
+            end_char: e,
+        });
+    }
+
+    let needle_start_b = char_to_byte(text, start_c);
+    let needle_end_b = char_to_byte(text, end_c);
+    let needle = &text[needle_start_b..needle_end_b];
+    if needle.is_empty() {
+        return None;
+    }
+
+    let last_end_c = existing
+        .iter()
+        .map(|s| s.normalized().1)
+        .max()
+        .unwrap_or(end_c);
+    let search_from_b = char_to_byte(text, last_end_c);
+
+    let already_has = |sc: usize, ec: usize| {
+        existing.iter().any(|s| {
+            let (a, b) = s.normalized();
+            a == sc && b == ec
+        })
+    };
+
+    // Search forward from the last cursor, then wrap around from 0.
+    let mut candidate = None;
+    let mut offset = search_from_b;
+    while let Some(rel) = text[offset..].find(needle) {
+        let b_start = offset + rel;
+        let sc = byte_to_char(text, b_start);
+        let ec = byte_to_char(text, b_start + needle.len());
+        if !already_has(sc, ec) {
+            candidate = Some(MultiCursorSelection {
+                start_char: sc,
+                end_char: ec,
+            });
+            break;
+        }
+        offset = b_start + needle.len().max(1);
+    }
+
+    if candidate.is_none() {
+        offset = 0;
+        while offset < search_from_b {
+            let Some(rel) = text[offset..search_from_b].find(needle) else {
+                break;
+            };
+            let b_start = offset + rel;
+            let sc = byte_to_char(text, b_start);
+            let ec = byte_to_char(text, b_start + needle.len());
+            if !already_has(sc, ec) {
+                candidate = Some(MultiCursorSelection {
+                    start_char: sc,
+                    end_char: ec,
+                });
+                break;
+            }
+            offset = b_start + needle.len().max(1);
+        }
+    }
+
+    start_c = end_c; // silence unused warning
+    let _ = start_c;
+    candidate
+}
+
+/// Replaces every non-overlapping multi-cursor selection with `replacement` simultaneously,
+/// returning the updated document and updated caret positions.
+pub fn apply_multi_cursor_replace(
+    text: &str,
+    selections: &[MultiCursorSelection],
+    replacement: &str,
+) -> (String, Vec<MultiCursorSelection>) {
+    if selections.is_empty() {
+        return (text.to_string(), Vec::new());
+    }
+    let mut sorted: Vec<(usize, usize)> = selections.iter().map(|s| s.normalized()).collect();
+    sorted.sort_by_key(|(s, _)| *s);
+    sorted.dedup();
+
+    let mut out = text.to_string();
+    for &(sc, ec) in sorted.iter().rev() {
+        let sb = char_to_byte(&out, sc);
+        let eb = char_to_byte(&out, ec);
+        out.replace_range(sb..eb, replacement);
+    }
+
+    let rep_len = replacement.chars().count() as isize;
+    let mut shift: isize = 0;
+    let mut updated = Vec::with_capacity(sorted.len());
+    for (sc, ec) in sorted {
+        let old_len = (ec - sc) as isize;
+        let new_start = (sc as isize + shift).max(0) as usize;
+        let new_end = (new_start as isize + rep_len).max(0) as usize;
+        updated.push(MultiCursorSelection {
+            start_char: new_end,
+            end_char: new_end,
+        });
+        shift += rep_len - old_len;
+    }
+
+    (out, updated)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -358,5 +510,26 @@ mod tests {
                 end_line: 2
             }]
         );
+    }
+
+    #[test]
+    fn multi_cursor_select_next_and_replace_all_occurrences() {
+        let src = "let foo = 1;\nlet bar = foo + foo;";
+        let first = select_next_occurrence(
+            src,
+            &[MultiCursorSelection {
+                start_char: 5,
+                end_char: 5,
+            }],
+        )
+        .expect("expand word foo");
+        assert_eq!(&src[first.start_char..first.end_char], "foo");
+
+        let second = select_next_occurrence(src, &[first]).expect("second foo");
+        let third = select_next_occurrence(src, &[first, second]).expect("third foo");
+        assert!(select_next_occurrence(src, &[first, second, third]).is_none());
+
+        let (updated, _) = apply_multi_cursor_replace(src, &[first, second, third], "baz");
+        assert_eq!(updated, "let baz = 1;\nlet bar = baz + baz;");
     }
 }

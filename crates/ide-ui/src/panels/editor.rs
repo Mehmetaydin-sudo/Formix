@@ -6,9 +6,10 @@ use ide_editor::{
     auto_close_pair, detect_fold_regions, duplicate_lines, indent_or_outdent_lines,
     move_lines_vertical, HighlightSpan, TabId, TabManager, TextEditDelta, TokenKind,
 };
+use ide_git::GutterDiffKind;
 use ide_lsp::{
     char_index_to_utf8_offset, lsp_to_utf8_offset, utf8_offset_to_char_index, CompletionItem,
-    Diagnostic, DiagnosticSeverity, LspPosition,
+    Diagnostic, DiagnosticSeverity, LspPosition, LspSignatureHelp,
 };
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -165,6 +166,8 @@ pub fn render_editor_panel(
     profiles: &ProfileRegistry,
     active_diagnostics: &[Diagnostic],
     active_breakpoints: &[u32],
+    git_gutter: &std::collections::HashMap<usize, GutterDiffKind>,
+    signature_help: Option<&LspSignatureHelp>,
     paused_line: Option<u32>,
     completion_popup: &mut CompletionPopupState,
     find_state: &mut EditorFindState,
@@ -799,6 +802,112 @@ pub fn render_editor_panel(
         let fold_regions = detect_fold_regions(&tab.edit_cache);
         let prev_edit_cache = tab.edit_cache.clone();
 
+        // Optional LSP Signature Help bar & Multi-Cursor (`Ctrl+D`) bar above the editor.
+        if let Some(sig) = signature_help {
+            ui.horizontal(|ui| {
+                ui.label(
+                    RichText::new(format!("ƒ {}", sig.label))
+                        .monospace()
+                        .small()
+                        .color(accent),
+                );
+            });
+        }
+
+        let mc_mem_id = egui::Id::new(("formix_multi_cursors", pane_id, tab.id));
+        let mc_replace_id = egui::Id::new(("formix_multi_cursor_replace", pane_id, tab.id));
+        let minimap_mem_id = egui::Id::new(("formix_minimap_enabled", pane_id));
+        let mut multi_cursors: Vec<ide_editor::MultiCursorSelection> =
+            ui.ctx().data(|d| d.get_temp(mc_mem_id)).unwrap_or_default();
+        let mut show_minimap: bool = ui
+            .ctx()
+            .data(|d| d.get_temp(minimap_mem_id))
+            .unwrap_or(true);
+
+        if is_focused && ui.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, egui::Key::D)) {
+            if multi_cursors.is_empty() {
+                let c = completion_popup.cursor_char_idx;
+                multi_cursors.push(ide_editor::MultiCursorSelection {
+                    start_char: c,
+                    end_char: c,
+                });
+            }
+            if let Some(next_sel) =
+                ide_editor::select_next_occurrence(&tab.edit_cache, &multi_cursors)
+            {
+                if multi_cursors.len() == 1
+                    && multi_cursors[0].start_char == multi_cursors[0].end_char
+                {
+                    multi_cursors[0] = next_sel;
+                } else {
+                    multi_cursors.push(next_sel);
+                }
+                find_select_range = Some((next_sel.start_char, next_sel.end_char));
+            }
+            ui.ctx()
+                .data_mut(|d| d.insert_temp(mc_mem_id, multi_cursors.clone()));
+        }
+        if is_focused
+            && !multi_cursors.is_empty()
+            && ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape))
+        {
+            multi_cursors.clear();
+            ui.ctx()
+                .data_mut(|d| d.insert_temp(mc_mem_id, multi_cursors.clone()));
+        }
+
+        if !multi_cursors.is_empty() {
+            let mut replace_buf: String = ui
+                .ctx()
+                .data(|d| d.get_temp(mc_replace_id))
+                .unwrap_or_default();
+            let mut apply_mc = false;
+            let mut clear_mc = false;
+            ui.horizontal(|ui| {
+                ui.label(
+                    RichText::new(format!(
+                        "⚡ {} {}",
+                        multi_cursors.len(),
+                        lang.t("cursors (Ctrl+D)", "imleç (Ctrl+D)")
+                    ))
+                    .small()
+                    .strong()
+                    .color(accent),
+                );
+                let resp = ui.add(
+                    egui::TextEdit::singleline(&mut replace_buf)
+                        .desired_width(140.0)
+                        .hint_text(lang.t("Replace all cursors...", "Tüm imleçleri değiştir...")),
+                );
+                if ui.small_button(lang.t("Apply", "Uygula")).clicked()
+                    || (resp.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)))
+                {
+                    apply_mc = true;
+                }
+                if ui.small_button("×").clicked() {
+                    clear_mc = true;
+                }
+            });
+            if apply_mc {
+                let (updated, _) = ide_editor::apply_multi_cursor_replace(
+                    &tab.edit_cache,
+                    &multi_cursors,
+                    &replace_buf,
+                );
+                tab.edit_cache = updated;
+                let delta = tab.commit_cache_to_buffer();
+                action.text_edited = Some((tab.id, delta));
+                multi_cursors.clear();
+                replace_buf.clear();
+            } else if clear_mc {
+                multi_cursors.clear();
+            }
+            ui.ctx().data_mut(|d| {
+                d.insert_temp(mc_mem_id, multi_cursors.clone());
+                d.insert_temp(mc_replace_id, replace_buf);
+            });
+        }
+
         ScrollArea::both()
             .id_salt(("editor_code_scroll", pane_id, tab.id))
             .auto_shrink([false, false])
@@ -832,6 +941,21 @@ pub fn render_editor_panel(
                                     && i > r.start_line + 1
                                     && i <= r.end_line + 1
                             });
+                            if let Some(diff_kind) = git_gutter.get(&i) {
+                                let bar_col = match diff_kind {
+                                    GutterDiffKind::Added => Color32::from_rgb(52, 211, 153),
+                                    GutterDiffKind::Modified => Color32::from_rgb(251, 191, 36),
+                                    GutterDiffKind::Deleted => Color32::from_rgb(248, 113, 113),
+                                };
+                                g_painter.rect_filled(
+                                    egui::Rect::from_min_size(
+                                        Pos2::new(gutter_rect.min.x + 1.0, y + 1.0),
+                                        egui::vec2(2.5, (row_h - 2.0).max(2.0)),
+                                    ),
+                                    0.0,
+                                    bar_col,
+                                );
+                            }
                             if active_breakpoints.contains(&line_1) {
                                 g_painter.circle_filled(
                                     Pos2::new(gutter_rect.min.x + 7.0, y + row_h * 0.5),
@@ -905,18 +1029,95 @@ pub fn render_editor_panel(
                         ui.separator();
                     }
 
+                    let minimap_w = if show_minimap && ui.available_width() > 320.0 {
+                        58.0
+                    } else {
+                        0.0
+                    };
+                    let editor_w = (ui.available_width()
+                        - minimap_w
+                        - if minimap_w > 0.0 { 6.0 } else { 0.0 })
+                    .max(120.0);
+
                     let mut output = egui::TextEdit::multiline(&mut tab.edit_cache)
                         .id(editor_id)
                         .font(FontId::monospace(font_size))
                         .code_editor()
                         .lock_focus(true)
-                        .desired_width(f32::INFINITY)
-                        .min_size(egui::vec2(
-                            ui.available_width(),
-                            available_height.max(300.0),
-                        ))
+                        .desired_width(editor_w)
+                        .min_size(egui::vec2(editor_w, available_height.max(300.0)))
                         .layouter(&mut layouter)
                         .show(ui);
+
+                    if minimap_w > 0.0 {
+                        let mm_h = available_height.max(300.0);
+                        let (mm_rect, mm_resp) = ui
+                            .allocate_exact_size(egui::vec2(minimap_w, mm_h), egui::Sense::click());
+                        let mm_painter = ui.painter_at(mm_rect);
+                        mm_painter.rect_filled(
+                            mm_rect,
+                            2.0,
+                            Color32::from_rgba_unmultiplied(128, 138, 160, 14),
+                        );
+                        let max_preview = 240usize;
+                        let step = (line_count / max_preview).max(1);
+                        let mut row_i = 0usize;
+                        for (idx, line) in tab.edit_cache.lines().enumerate() {
+                            if idx % step != 0 {
+                                continue;
+                            }
+                            let y = mm_rect.min.y + row_i as f32 * 2.2;
+                            if y > mm_rect.max.y - 2.0 {
+                                break;
+                            }
+                            let indent = line
+                                .bytes()
+                                .take_while(|b| *b == b' ' || *b == b'\t')
+                                .count();
+                            let trimmed_len = line.trim().len();
+                            if trimmed_len > 0 {
+                                let x0 = mm_rect.min.x + (indent as f32 * 0.45).min(18.0) + 3.0;
+                                let bar_w = (trimmed_len as f32 * 0.65)
+                                    .min(mm_rect.max.x - x0 - 3.0)
+                                    .max(2.0);
+                                let col = match git_gutter.get(&(idx + 1)) {
+                                    Some(GutterDiffKind::Added) => Color32::from_rgb(52, 211, 153),
+                                    Some(GutterDiffKind::Modified) => {
+                                        Color32::from_rgb(251, 191, 36)
+                                    }
+                                    Some(GutterDiffKind::Deleted) => {
+                                        Color32::from_rgb(248, 113, 113)
+                                    }
+                                    None => muted.linear_multiply(0.55),
+                                };
+                                mm_painter.rect_filled(
+                                    egui::Rect::from_min_size(
+                                        Pos2::new(x0, y),
+                                        egui::vec2(bar_w, 1.4),
+                                    ),
+                                    0.0,
+                                    col,
+                                );
+                            }
+                            row_i += 1;
+                        }
+                        if mm_resp.secondary_clicked() {
+                            show_minimap = false;
+                            ui.ctx()
+                                .data_mut(|d| d.insert_temp(minimap_mem_id, show_minimap));
+                        } else if mm_resp.clicked() {
+                            if let Some(pos) = mm_resp.interact_pointer_pos() {
+                                let frac = ((pos.y - mm_rect.min.y) / mm_rect.height().max(1.0))
+                                    .clamp(0.0, 1.0);
+                                let target_line = ((frac * line_count as f32) as u32)
+                                    .min(line_count.saturating_sub(1) as u32);
+                                *pending_jump = Some(LspPosition {
+                                    line: target_line,
+                                    character: 0,
+                                });
+                            }
+                        }
+                    }
 
                     // Update cursor if a jump, completion insertion, or Find match selection occurred.
                     if let Some((start_char, end_char)) = find_select_range {

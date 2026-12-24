@@ -6,7 +6,8 @@ pub mod uri;
 
 pub use client::{
     apply_lsp_text_edits, normalize_diagnostic_key, CompletionItem, Diagnostic, DiagnosticSeverity,
-    LspEvent, LspLocation, LspManager, LspServerConfig, LspStatus, LspTextEdit, LspWorkspaceEdit,
+    LspCodeAction, LspEvent, LspLocation, LspManager, LspServerConfig, LspSignatureHelp, LspStatus,
+    LspTextEdit, LspWorkspaceEdit,
 };
 pub use error::LspError;
 pub use position::{

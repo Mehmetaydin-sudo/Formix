@@ -62,7 +62,18 @@ pub enum DapCommand {
     StepOver,
     StepIn,
     StepOut,
-    SetBreakpoints { file: PathBuf, lines: Vec<u32> },
+    SetBreakpoints {
+        file: PathBuf,
+        lines: Vec<u32>,
+    },
+    SetConditionalBreakpoints {
+        file: PathBuf,
+        breakpoints: Vec<(u32, Option<String>)>,
+    },
+    Evaluate {
+        expression: String,
+        frame_id: Option<i64>,
+    },
     Disconnect,
 }
 
@@ -265,6 +276,7 @@ pub async fn run_dap_over_streams<R, W>(
     let mut pending_stack_seq: Option<i64> = None;
     let mut pending_scopes_seq: Option<i64> = None;
     let mut pending_vars_seq: Option<i64> = None;
+    let mut pending_evals: HashMap<i64, String> = HashMap::new();
 
     loop {
         tokio::select! {
@@ -300,6 +312,22 @@ pub async fn run_dap_over_streams<R, W>(
                             ).await.is_err() {
                                 break;
                             }
+                        } else if let Some(expr) = pending_evals.remove(&req_seq) {
+                            let body = msg.get("body");
+                            let result = body
+                                .and_then(|b| b.get("result"))
+                                .and_then(Value::as_str)
+                                .unwrap_or("<no value>")
+                                .to_string();
+                            let var_type = body
+                                .and_then(|b| b.get("type"))
+                                .and_then(Value::as_str)
+                                .map(ToString::to_string);
+                            emit(DapEvent::EvaluateResult {
+                                expression: expr,
+                                result,
+                                var_type,
+                            });
                         } else if Some(req_seq) == pending_stack_seq {
                             pending_stack_seq = None;
                             let frames = parse_stack_trace_response(&msg);
@@ -434,6 +462,25 @@ pub async fn run_dap_over_streams<R, W>(
                         let s = seq;
                         seq += 1;
                         let _ = write_dap_message(&mut writer, &build_set_breakpoints_request(s, &file, &lines)).await;
+                    }
+                    DapCommand::SetConditionalBreakpoints { file, breakpoints } => {
+                        let s = seq;
+                        seq += 1;
+                        let _ = write_dap_message(
+                            &mut writer,
+                            &crate::protocol::build_set_conditional_breakpoints_request(s, &file, &breakpoints),
+                        )
+                        .await;
+                    }
+                    DapCommand::Evaluate { expression, frame_id } => {
+                        let s = seq;
+                        seq += 1;
+                        pending_evals.insert(s, expression.clone());
+                        let _ = write_dap_message(
+                            &mut writer,
+                            &crate::protocol::build_evaluate_request(s, &expression, frame_id),
+                        )
+                        .await;
                     }
                     DapCommand::Disconnect => {
                         let s = seq;

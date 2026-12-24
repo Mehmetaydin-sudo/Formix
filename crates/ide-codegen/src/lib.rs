@@ -1,6 +1,7 @@
 pub mod cpp_gtk4;
 pub mod csharp_avalonia;
 pub mod error;
+pub mod flutter_dart;
 pub mod plugin;
 pub mod python_pyside6;
 pub mod react_tailwind;
@@ -14,6 +15,7 @@ pub mod writer;
 pub use cpp_gtk4::CppGtk4Generator;
 pub use csharp_avalonia::CSharpAvaloniaGenerator;
 pub use error::CodegenError;
+pub use flutter_dart::FlutterDartGenerator;
 pub use plugin::{discover_cli_plugins, CliPluginGenerator, CodegenPluginManifest};
 pub use python_pyside6::PythonPySide6Generator;
 pub use react_tailwind::ReactTailwindGenerator;
@@ -80,6 +82,7 @@ impl CodegenRegistry {
         reg.register(Box::new(RustSlintGenerator));
         reg.register(Box::new(WebHtmlGenerator));
         reg.register(Box::new(ReactTailwindGenerator));
+        reg.register(Box::new(FlutterDartGenerator));
         reg
     }
 
@@ -893,5 +896,117 @@ void g_object_unref(void*);
             status.status.success(),
             "Generated Rust egui project failed `cargo check`:\n{stderr}"
         );
+    }
+
+    #[test]
+    fn golden_all_8_targets_emit_data_binding_validation_tokens_and_flutter_template() {
+        let mut form = sample_login_form();
+        form.tokens = ide_designer::DesignTokens::dark_preset();
+        form.model_fields.push(ide_designer::ModelField {
+            name: "email".to_string(),
+            field_type: ide_designer::ModelFieldType::String,
+            default_value: "user@example.com".to_string(),
+        });
+        if let Some(txt) = form.root.children.iter_mut().find(|w| w.id == "txt_user") {
+            txt.bind_field = "email".to_string();
+            txt.accessible_name = "User Email".to_string();
+            txt.validation.required = true;
+            txt.validation.min_length = Some(4);
+            txt.validation.error_message = "Email is required".to_string();
+        }
+
+        let reg = CodegenRegistry::with_builtin_generators();
+        assert_eq!(reg.available_targets().len(), 8);
+
+        let cs = reg
+            .generate("csharp_avalonia", &form, "LoginForm")
+            .expect("cs");
+        assert!(cs.designer_file.content.contains("INotifyPropertyChanged"));
+        assert!(cs.designer_file.content.contains("SyncModelFromControls"));
+        assert!(cs.designer_file.content.contains("ValidateForm"));
+
+        let cpp = reg.generate("cpp_gtk4", &form, "LoginForm").expect("cpp");
+        assert!(cpp
+            .designer_file
+            .content
+            .contains("struct LoginFormUiModel"));
+        assert!(cpp.designer_file.content.contains("validate_form"));
+
+        let py = reg
+            .generate("python_pyside6", &form, "LoginForm")
+            .expect("py");
+        assert!(py.designer_file.content.contains("class LoginFormModel"));
+        assert!(py.designer_file.content.contains("def read_model"));
+        assert!(py.designer_file.content.contains("def validate_form"));
+
+        let rs = reg
+            .generate("rust_egui", &form, "LoginForm")
+            .expect("rust_egui");
+        assert!(rs
+            .designer_file
+            .content
+            .contains("pub struct LoginFormModel"));
+        assert!(rs.designer_file.content.contains("pub fn validate"));
+        assert!(rs.designer_file.content.contains("TOKEN_PRIMARY_RGB"));
+
+        let slint = reg
+            .generate("rust_slint", &form, "LoginForm")
+            .expect("rust_slint");
+        assert!(slint
+            .designer_file
+            .content
+            .contains("export global ThemeTokens"));
+        assert!(slint
+            .designer_file
+            .content
+            .contains("in-out property <string> email"));
+
+        let web = reg
+            .generate("web_html", &form, "LoginForm")
+            .expect("web_html");
+        assert!(web.designer_file.content.contains("data-bind=\"email\""));
+        assert!(web
+            .designer_file
+            .content
+            .contains("aria-label=\"User Email\""));
+        assert!(web.designer_file.content.contains("required"));
+        assert!(web.user_stub_file.content.contains("validateFormixForm"));
+
+        let react = reg
+            .generate("react_tailwind", &form, "LoginForm")
+            .expect("react_tailwind");
+        assert!(react
+            .designer_file
+            .content
+            .contains("export interface LoginFormModel"));
+        assert!(react
+            .designer_file
+            .content
+            .contains("export const LoginFormTokens"));
+
+        let flutter = reg
+            .generate("flutter_dart", &form, "LoginForm")
+            .expect("flutter_dart");
+        assert!(flutter
+            .designer_file
+            .content
+            .contains("class LoginFormTokens"));
+        assert!(flutter
+            .designer_file
+            .content
+            .contains("class LoginFormModel"));
+        assert!(flutter.designer_file.content.contains("validator: (v)"));
+        assert!(flutter
+            .designer_file
+            .content
+            .contains("Semantics(label: 'User Email'"));
+
+        // Verify workspace plugins/vue3-starter.toml discovery works cleanly.
+        let workspace_plugins = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("..")
+            .join("..")
+            .join("plugins");
+        let plugins = discover_cli_plugins(&workspace_plugins);
+        assert!(plugins.iter().any(|p| p.manifest().target_id == "vue3_sfc"));
     }
 }

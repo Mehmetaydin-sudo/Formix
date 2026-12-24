@@ -101,7 +101,44 @@ fn render_ui_hpp(doc: &UiDocument, struct_name: &str) -> String {
     let _ = writeln!(out, "#pragma once");
     let _ = writeln!(out);
     let _ = writeln!(out, "#include <gtk/gtk.h>");
+    let _ = writeln!(out, "#include <string>");
+    let _ = writeln!(out, "#include <vector>");
     let _ = writeln!(out);
+
+    let model_fields = doc.effective_model_fields();
+    if !model_fields.is_empty() {
+        let _ = writeln!(out, "struct {struct_name}Model {{");
+        for f in &model_fields {
+            let fname = sanitize_ident(&f.name, "field");
+            match f.field_type {
+                ide_designer::ModelFieldType::String => {
+                    let _ = writeln!(
+                        out,
+                        "    std::string {fname} = \"{}\";",
+                        escape_string_literal(&f.default_value)
+                    );
+                }
+                ide_designer::ModelFieldType::Int => {
+                    let v = f.default_value.trim().parse::<i64>().unwrap_or(0);
+                    let _ = writeln!(out, "    int {fname} = {v};");
+                }
+                ide_designer::ModelFieldType::Float => {
+                    let v = f.default_value.trim().parse::<f64>().unwrap_or(0.0);
+                    let _ = writeln!(out, "    double {fname} = {v};");
+                }
+                ide_designer::ModelFieldType::Bool => {
+                    let v = if f.default_value.eq_ignore_ascii_case("true") {
+                        "true"
+                    } else {
+                        "false"
+                    };
+                    let _ = writeln!(out, "    bool {fname} = {v};");
+                }
+            }
+        }
+        let _ = writeln!(out, "}};");
+        let _ = writeln!(out);
+    }
 
     if !callbacks.is_empty() {
         for (cb, cb_kind) in &callbacks {
@@ -177,6 +214,38 @@ fn render_ui_hpp(doc: &UiDocument, struct_name: &str) -> String {
 
     let _ = writeln!(out, "        gtk_window_present(GTK_WINDOW(window));");
     let _ = writeln!(out, "    }}");
+    let model_fields_end = doc.effective_model_fields();
+    if !model_fields_end.is_empty() {
+        let _ = writeln!(out);
+        let _ = writeln!(out, "    {struct_name}Model model{{}};");
+    }
+    let validated: Vec<&&WidgetNode> = descendants
+        .iter()
+        .filter(|w| !w.validation.is_empty())
+        .collect();
+    if !validated.is_empty() {
+        let _ = writeln!(out);
+        let _ = writeln!(out, "    std::vector<std::string> validate_form() const {{");
+        let _ = writeln!(out, "        std::vector<std::string> errors;");
+        for w in &validated {
+            let field = sanitize_ident(&w.id, "widget");
+            if matches!(w.kind, WidgetKind::TextBox | WidgetKind::PasswordBox)
+                && w.validation.required
+            {
+                let msg = if w.validation.error_message.is_empty() {
+                    format!("{} is required.", escape_string_literal(&w.id))
+                } else {
+                    escape_string_literal(&w.validation.error_message)
+                };
+                let _ = writeln!(
+                    out,
+                    "        if ({field} && std::string(gtk_editable_get_text(GTK_EDITABLE({field}))).empty()) errors.push_back(\"{msg}\");"
+                );
+            }
+        }
+        let _ = writeln!(out, "        return errors;");
+        let _ = writeln!(out, "    }}");
+    }
     let _ = writeln!(out, "}};");
 
     out

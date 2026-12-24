@@ -1,3 +1,7 @@
+use crate::app_theme::{
+    apply_extension_chip, apply_theme, configure_fonts, spawn_terminal_for_ctx,
+    template_display_and_desc,
+};
 use crate::panels::designer::{
     render_designer_panel, render_empty_designer_panel, DesignerCanvasState,
 };
@@ -25,8 +29,8 @@ use crate::worker::{
 use crossbeam_channel::{unbounded, Receiver};
 use ide_codegen::{sanitize_project_name, ProjectTemplateKind};
 use ide_core::{
-    AppSettings, AppState, Notification, NotificationLevel, ProfileRegistry, ThemeMode,
-    ThemePalette, UiLanguage, CURRENT_VERSION,
+    AppSettings, AppState, Notification, NotificationLevel, ProfileRegistry, RecoveryManager,
+    RecoverySnapshot, ThemePalette, UiLanguage, CURRENT_VERSION,
 };
 use ide_dap::{
     DapClient, DapCommand, DapEvent, DapLaunchConfig, DapStatus, StackFrameInfo, VariableInfo,
@@ -108,10 +112,21 @@ pub struct FormixApp {
     ai_form_name: String,
     ai_form_focus: bool,
     ai_form_busy: bool,
+    ai_refine_current: bool,
+    ai_reference_image: String,
     html_import_modal_open: bool,
     html_import_input: String,
     html_import_name: String,
     live_preview: LivePreviewState,
+    recovery_manager: RecoveryManager,
+    pending_recovery_drafts: Vec<RecoverySnapshot>,
+    git_gutter_by_file: HashMap<String, HashMap<usize, ide_git::GutterDiffKind>>,
+    lsp_references: Vec<ide_lsp::LspLocation>,
+    lsp_signature_help: Option<ide_lsp::LspSignatureHelp>,
+    lsp_code_actions: Vec<ide_lsp::LspCodeAction>,
+    code_actions_modal_open: bool,
+    extra_terminals: Vec<(Option<TerminalSession>, TerminalBuffer, bool, String)>,
+    active_terminal_idx: usize,
     component_lib: ComponentLibrary,
     new_file_modal_open: bool,
     new_file_modal_input: String,
@@ -319,10 +334,21 @@ impl FormixApp {
             ai_form_name: "GeneratedForm".to_string(),
             ai_form_focus: false,
             ai_form_busy: false,
+            ai_refine_current: false,
+            ai_reference_image: String::new(),
             html_import_modal_open: false,
             html_import_input: String::new(),
             html_import_name: "ImportedForm".to_string(),
             live_preview: LivePreviewState::default(),
+            pending_recovery_drafts: RecoveryManager::default_location().list_pending_drafts(),
+            recovery_manager: RecoveryManager::default_location(),
+            git_gutter_by_file: HashMap::new(),
+            lsp_references: Vec::new(),
+            lsp_signature_help: None,
+            lsp_code_actions: Vec::new(),
+            code_actions_modal_open: false,
+            extra_terminals: Vec::new(),
+            active_terminal_idx: 0,
             component_lib,
             new_file_modal_open: false,
             new_file_modal_input: String::new(),
@@ -408,7 +434,16 @@ impl FormixApp {
                         }
                     }
 
-                    if let Some(grammar) = grammar_name {
+                    let effective_grammar = grammar_name.or_else(|| {
+                        path.extension()
+                            .and_then(|e| e.to_str())
+                            .filter(|e| ide_editor::GrammarId::from_extension(e).is_some())
+                            .map(|e| e.to_ascii_lowercase())
+                    });
+                    if let Some(grammar) = effective_grammar {
+                        if let Some(t) = self.tabs.tab_mut(tab_id) {
+                            t.grammar_name = Some(grammar.clone());
+                        }
                         let rev = self
                             .tabs
                             .active_tab()
@@ -416,6 +451,13 @@ impl FormixApp {
                             .unwrap_or(0);
                         self.highlighter
                             .request_parse(tab_id, grammar, rev, content.clone(), None);
+                    }
+
+                    if let Ok(rel) = path.strip_prefix(&self.workspace_root) {
+                        self.git_worker.dispatch(GitCommand::GutterDiff {
+                            repo_dir: self.workspace_root.clone(),
+                            file: rel.to_string_lossy().replace('\\', "/"),
+                        });
                     }
 
                     if let Some(profile) = profile_opt {
@@ -442,7 +484,14 @@ impl FormixApp {
                     }
                 }
                 WorkerEvent::FileSaved { path } => {
+                    self.recovery_manager.clear_draft(&path);
                     self.tabs.mark_saved_by_path(&path);
+                    if let Ok(rel) = path.strip_prefix(&self.workspace_root) {
+                        self.git_worker.dispatch(GitCommand::GutterDiff {
+                            repo_dir: self.workspace_root.clone(),
+                            file: rel.to_string_lossy().replace('\\', "/"),
+                        });
+                    }
                     if let Some(doc) = &mut self.designer_doc {
                         if doc.file_path.as_deref() == Some(path.as_path()) {
                             doc.mark_saved();
@@ -729,6 +778,31 @@ impl FormixApp {
                         }
                     }
                 }
+                LspEvent::References { locations } => {
+                    self.lsp_references = locations;
+                    self.settings.show_bottom_terminal = true;
+                    self.terminal_state.active_tab = BottomPanelTab::References;
+                    if self.lsp_references.is_empty() {
+                        self.toasts.info(self.lang().t(
+                            "No references found for symbol.",
+                            "Sembol için referans bulunamadı.",
+                        ));
+                    }
+                }
+                LspEvent::CodeActions { actions, .. } => {
+                    self.lsp_code_actions = actions;
+                    if self.lsp_code_actions.is_empty() {
+                        self.toasts.info(self.lang().t(
+                            "No quick fixes / code actions available here.",
+                            "Burada kullanılabilir hızlı düzeltme / kod eylemi yok.",
+                        ));
+                    } else {
+                        self.code_actions_modal_open = true;
+                    }
+                }
+                LspEvent::SignatureHelp { help } => {
+                    self.lsp_signature_help = help;
+                }
             }
         }
 
@@ -887,6 +961,22 @@ impl FormixApp {
                 DapEvent::Locals(vars) => {
                     self.dap_locals = vars;
                 }
+                DapEvent::EvaluateResult {
+                    expression, result, ..
+                } => {
+                    if let Some((_, val)) = self
+                        .terminal_state
+                        .watch_expressions
+                        .iter_mut()
+                        .find(|(e, _)| e == &expression)
+                    {
+                        *val = result;
+                    } else {
+                        self.terminal_state
+                            .watch_expressions
+                            .push((expression, result));
+                    }
+                }
                 DapEvent::Terminated => {
                     self.dap_client.clear_terminated();
                     self.dap_stack.clear();
@@ -912,7 +1002,7 @@ impl FormixApp {
             });
         }
 
-        // 7. Embedded PTY terminal events.
+        // 7. Embedded PTY terminal events (primary + extra tabs).
         if let Some(session) = &self.terminal_session {
             while let Ok(event) = session.receiver().try_recv() {
                 match event {
@@ -924,6 +1014,21 @@ impl FormixApp {
                         self.terminal_buffer.append_output("\n");
                         self.terminal_buffer.append_output(&msg);
                         self.terminal_buffer.append_output("\n");
+                    }
+                }
+            }
+        }
+        for (sess_opt, buf, running, _) in &mut self.extra_terminals {
+            if let Some(session) = sess_opt {
+                while let Ok(event) = session.receiver().try_recv() {
+                    match event {
+                        TerminalEvent::Output(chunk) => buf.append_output(&chunk),
+                        TerminalEvent::Exited(msg) => {
+                            *running = false;
+                            buf.append_output("\n");
+                            buf.append_output(&msg);
+                            buf.append_output("\n");
+                        }
                     }
                 }
             }
@@ -951,6 +1056,9 @@ impl FormixApp {
                 GitEvent::DiffLoaded(diff) => {
                     self.git_state.active_diff = Some(diff);
                     self.center_mode = CenterMode::Code;
+                }
+                GitEvent::GutterDiffLoaded { file, markers } => {
+                    self.git_gutter_by_file.insert(file, markers);
                 }
                 GitEvent::CommitSucceeded(summary) => {
                     self.git_state.commit_message.clear();
@@ -1235,6 +1343,55 @@ impl FormixApp {
                 self.live_preview.open_for(&doc.design);
             }
         }
+        if designer_action.export_svg {
+            if let Some(doc) = &self.designer_doc {
+                let svg = ide_designer::export_design_to_svg(&doc.design);
+                let out_path = doc
+                    .file_path
+                    .as_deref()
+                    .and_then(|p| p.parent())
+                    .unwrap_or(&self.workspace_root)
+                    .join(format!("{}.svg", doc.design.name));
+                match std::fs::write(&out_path, &svg) {
+                    Ok(()) => {
+                        self.toasts.success(format!(
+                            "{} {}",
+                            self.lang().t("Exported SVG:", "SVG dışa aktarıldı:"),
+                            out_path.display()
+                        ));
+                    }
+                    Err(err) => {
+                        self.toasts.error(format!("SVG export failed: {err}"));
+                    }
+                }
+            }
+        }
+        if designer_action.export_markdown {
+            if let Some(doc) = &self.designer_doc {
+                let md = ide_designer::export_design_to_markdown(&doc.design);
+                let out_path = doc
+                    .file_path
+                    .as_deref()
+                    .and_then(|p| p.parent())
+                    .unwrap_or(&self.workspace_root)
+                    .join(format!("{}_spec.md", doc.design.name));
+                match std::fs::write(&out_path, &md) {
+                    Ok(()) => {
+                        self.toasts.success(format!(
+                            "{} {}",
+                            self.lang()
+                                .t("Exported Spec:", "Spesifikasyon dışa aktarıldı:"),
+                            out_path.display()
+                        ));
+                        self.worker
+                            .dispatch(WorkerCommand::OpenFile { path: out_path });
+                    }
+                    Err(err) => {
+                        self.toasts.error(format!("Markdown export failed: {err}"));
+                    }
+                }
+            }
+        }
         if let Some(idx) = designer_action.insert_component_idx {
             if let Some(doc) = &mut self.designer_doc {
                 let offset = 24.0 + (doc.design.root.children.len() as f32 % 5.0) * 16.0;
@@ -1327,6 +1484,14 @@ impl FormixApp {
             _ => None,
         };
 
+        let empty_gutter = HashMap::new();
+        let pane_git_gutter = pane_path
+            .as_deref()
+            .and_then(|p| p.strip_prefix(&self.workspace_root).ok())
+            .map(|rel| rel.to_string_lossy().replace('\\', "/"))
+            .and_then(|rel| self.git_gutter_by_file.get(&rel))
+            .unwrap_or(&empty_gutter);
+
         let prev_mode = self.center_mode;
         let editor_action = render_editor_panel(
             ui,
@@ -1340,6 +1505,12 @@ impl FormixApp {
             &self.profiles,
             &active_diags,
             &active_breakpoints,
+            pane_git_gutter,
+            if is_focused {
+                self.lsp_signature_help.as_ref()
+            } else {
+                None
+            },
             paused_line,
             &mut self.completion_popup,
             &mut self.editor_find,
@@ -1600,6 +1771,7 @@ impl FormixApp {
             }
             if let Some(path) = tab.path.clone() {
                 let now = Instant::now();
+                let _ = self.recovery_manager.save_draft(&path, &tab.edit_cache);
                 self.pending_lsp_changes.insert(path.clone(), now);
                 if self.settings.auto_save {
                     self.pending_auto_saves.insert(path, now);
@@ -2212,6 +2384,26 @@ impl FormixApp {
         if format_doc_key && self.center_mode == CenterMode::Code {
             self.request_lsp_format_document();
         }
+        if self.center_mode == CenterMode::Code {
+            let find_refs_key =
+                ctx.input_mut(|i| i.consume_key(egui::Modifiers::SHIFT, egui::Key::F12));
+            let code_action_key =
+                ctx.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, egui::Key::Period));
+            if find_refs_key {
+                if let Some((profile, path, pos)) = self.active_lsp_cursor_context() {
+                    let _ = self.lsp_manager.request_references(&profile, path, pos);
+                }
+            }
+            if code_action_key {
+                if let Some((profile, path, pos)) = self.active_lsp_cursor_context() {
+                    let range = ide_lsp::LspRange {
+                        start: pos,
+                        end: pos,
+                    };
+                    let _ = self.lsp_manager.request_code_actions(&profile, path, range);
+                }
+            }
+        }
     }
 
     fn active_lsp_cursor_context(
@@ -2369,8 +2561,16 @@ impl FormixApp {
                     ui.label(lang.t("Form Name:", "Form Adı:"));
                     ui.add(
                         egui::TextEdit::singleline(&mut self.ai_form_name)
-                            .desired_width(180.0),
+                            .desired_width(150.0),
                     );
+                    if self.designer_doc.is_some() {
+                        ui.checkbox(
+                            &mut self.ai_refine_current,
+                            lang.t("Refine current form", "Mevcut formu geliştir"),
+                        );
+                    } else {
+                        self.ai_refine_current = false;
+                    }
                     ui.label(
                         egui::RichText::new(format!(
                             "{}: {}",
@@ -2378,6 +2578,14 @@ impl FormixApp {
                             self.settings.ai_provider.display_name()
                         ))
                         .small(),
+                    );
+                });
+                ui.horizontal(|ui| {
+                    ui.label(lang.t("🖼 Reference Image (Vision):", "🖼 Referans Görsel (Vision):"));
+                    ui.add(
+                        egui::TextEdit::singleline(&mut self.ai_reference_image)
+                            .desired_width(250.0)
+                            .hint_text(lang.t("Optional PNG/JPG wireframe path...", "İsteğe bağlı PNG/JPG wireframe yolu...")),
                     );
                 });
                 ui.add_space(4.0);
@@ -2450,6 +2658,21 @@ impl FormixApp {
 
         if generate {
             let clean_name = sanitize_project_name(&self.ai_form_name);
+            let base_design = if self.ai_refine_current {
+                self.designer_doc
+                    .as_ref()
+                    .map(|d| Box::new(d.design.clone()))
+            } else {
+                None
+            };
+            let reference_image = {
+                let raw = self.ai_reference_image.trim();
+                if raw.is_empty() {
+                    None
+                } else {
+                    Some(PathBuf::from(raw))
+                }
+            };
             self.ai_form_busy = true;
             self.worker.dispatch(WorkerCommand::GenerateAiForm {
                 prompt: self.ai_form_prompt.clone(),
@@ -2458,6 +2681,8 @@ impl FormixApp {
                 endpoint: self.settings.ai_endpoint.clone(),
                 model: self.settings.ai_model.clone(),
                 api_key: self.settings.ai_api_key.clone(),
+                base_design,
+                reference_image,
             });
         } else if close {
             self.ai_form_modal_open = false;
@@ -2905,6 +3130,8 @@ impl eframe::App for FormixApp {
         self.process_runner.stop();
         self.lsp_manager.shutdown_all();
         self.terminal_session = None;
+        self.extra_terminals.clear();
+        self.recovery_manager.clear_all();
     }
 
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
@@ -3244,9 +3471,23 @@ impl eframe::App for FormixApp {
                 );
             });
 
-        // Bottom panel (Terminal / Output / Problems / Debug)
+        // Bottom panel (Terminal / Output / Problems / References / Debug)
         if self.settings.show_bottom_terminal {
             let all_diags = self.all_diagnostics_flat();
+            let term_tab_count = 1 + self.extra_terminals.len();
+            if self.active_terminal_idx >= term_tab_count {
+                self.active_terminal_idx = 0;
+            }
+            let (cur_buf, cur_running, cur_shell) = if self.active_terminal_idx == 0 {
+                (
+                    &self.terminal_buffer,
+                    self.terminal_running,
+                    self.terminal_shell_name.as_str(),
+                )
+            } else {
+                let (_, b, r, s) = &self.extra_terminals[self.active_terminal_idx - 1];
+                (b, *r, s.as_str())
+            };
             let max_bottom_h = (ctx.screen_rect().height() * 0.5).max(160.0);
             let bottom_resp = egui::TopBottomPanel::bottom("formix_terminal_panel")
                 .resizable(true)
@@ -3257,13 +3498,16 @@ impl eframe::App for FormixApp {
                     render_bottom_panel(
                         ui,
                         &mut self.terminal_state,
-                        &self.terminal_buffer,
+                        cur_buf,
+                        term_tab_count,
+                        self.active_terminal_idx,
                         &all_diags,
+                        &self.lsp_references,
                         &self.dap_status,
                         &self.dap_locals,
                         &self.dap_stack,
-                        &self.terminal_shell_name,
-                        self.terminal_running,
+                        cur_shell,
+                        cur_running,
                         self.process_runner.is_running(),
                         self.settings.terminal_font_size,
                         lang,
@@ -3273,8 +3517,44 @@ impl eframe::App for FormixApp {
             self.app_state.layout.bottom_panel_height = bottom_resp.response.rect.height();
             let term_action = bottom_resp.inner;
 
+            if term_action.new_terminal_tab && self.extra_terminals.len() < 7 {
+                let mut new_buf = TerminalBuffer::default();
+                let (sess, running, shell_name) =
+                    spawn_terminal_for_ctx(&self.workspace_root, ctx, &mut new_buf);
+                self.extra_terminals
+                    .push((sess, new_buf, running, shell_name));
+                self.active_terminal_idx = self.extra_terminals.len();
+            }
+            if let Some(idx) = term_action.switch_terminal_tab {
+                if idx < 1 + self.extra_terminals.len() {
+                    self.active_terminal_idx = idx;
+                }
+            }
+            if let Some(idx) = term_action.close_terminal_tab {
+                if idx > 0 && idx - 1 < self.extra_terminals.len() {
+                    self.extra_terminals.remove(idx - 1);
+                    self.active_terminal_idx =
+                        self.active_terminal_idx.min(self.extra_terminals.len());
+                }
+            }
+            if let Some(expr) = term_action.evaluate_watch {
+                if self.dap_client.is_active() {
+                    let frame_id = self.dap_stack.first().map(|f| f.id);
+                    self.dap_client.send(DapCommand::Evaluate {
+                        expression: expr,
+                        frame_id,
+                    });
+                }
+            }
             if let Some(line) = term_action.send_line {
-                if let Some(session) = self.terminal_session.as_mut() {
+                let target_sess = if self.active_terminal_idx == 0 {
+                    self.terminal_session.as_mut()
+                } else {
+                    self.extra_terminals
+                        .get_mut(self.active_terminal_idx - 1)
+                        .and_then(|(s, _, _, _)| s.as_mut())
+                };
+                if let Some(session) = target_sess {
                     if let Err(err) = session.send_line(&line) {
                         self.last_notification = Some(Notification::error(format!(
                             "{}: {err}",
@@ -3284,12 +3564,25 @@ impl eframe::App for FormixApp {
                 }
             }
             if term_action.send_ctrl_c {
-                if let Some(session) = self.terminal_session.as_mut() {
+                let target_sess = if self.active_terminal_idx == 0 {
+                    self.terminal_session.as_mut()
+                } else {
+                    self.extra_terminals
+                        .get_mut(self.active_terminal_idx - 1)
+                        .and_then(|(s, _, _, _)| s.as_mut())
+                };
+                if let Some(session) = target_sess {
                     let _ = session.send_ctrl_c();
                 }
             }
             if term_action.clear_terminal {
-                self.terminal_buffer.clear();
+                if self.active_terminal_idx == 0 {
+                    self.terminal_buffer.clear();
+                } else if let Some((_, buf, _, _)) =
+                    self.extra_terminals.get_mut(self.active_terminal_idx - 1)
+                {
+                    buf.clear();
+                }
             }
             if term_action.clear_output {
                 self.terminal_state.output_lines.clear();
@@ -3397,6 +3690,16 @@ impl eframe::App for FormixApp {
             if let Some(doc) = &mut self.designer_doc {
                 self.center_mode = CenterMode::Designer;
                 doc.select(Some(widget_id));
+            }
+        }
+        if let Some(widget_id) = explorer_action.toggle_lock_widget_id {
+            if let Some(doc) = &mut self.designer_doc {
+                doc.toggle_lock(&widget_id);
+            }
+        }
+        if let Some(widget_id) = explorer_action.toggle_visible_widget_id {
+            if let Some(doc) = &mut self.designer_doc {
+                doc.toggle_visibility(&widget_id);
             }
         }
         if let Some((query, options)) = explorer_action.run_search {
@@ -3587,8 +3890,13 @@ impl eframe::App for FormixApp {
             );
         }
 
-        let settings_action =
-            render_settings_modal(ctx, &mut self.settings_modal, &mut self.settings, &palette);
+        let settings_action = render_settings_modal(
+            ctx,
+            &mut self.settings_modal,
+            &mut self.settings,
+            &self.workspace_root,
+            &palette,
+        );
         if settings_action.reset_defaults {
             let profiles_dir = self.settings.profiles_dir.clone();
             self.settings = AppSettings {
@@ -3598,6 +3906,96 @@ impl eframe::App for FormixApp {
             self.apply_and_save_settings(ctx);
         } else if settings_action.changed {
             self.apply_and_save_settings(ctx);
+        }
+
+        // Crash Recovery prompt modal when unsaved drafts were found from a previous session.
+        if !self.pending_recovery_drafts.is_empty() {
+            let mut restore_all = false;
+            let mut discard_all = false;
+            egui::Window::new(lang.t(
+                "🔄 Crash Recovery — Unsaved Drafts",
+                "🔄 Çökme Kurtarma — Kaydedilmemiş Taslaklar",
+            ))
+            .collapsible(false)
+            .anchor(egui::Align2::CENTER_CENTER, egui::vec2(0.0, 0.0))
+            .show(ctx, |ui| {
+                ui.label(lang.t(
+                    "Formix found unsaved drafts from a previous session:",
+                    "Formix önceki oturumdan kaydedilmemiş taslaklar buldu:",
+                ));
+                for snap in &self.pending_recovery_drafts {
+                    ui.label(
+                        egui::RichText::new(format!("• {}", snap.original_path.display()))
+                            .monospace()
+                            .small(),
+                    );
+                }
+                ui.add_space(6.0);
+                ui.horizontal(|ui| {
+                    if ui
+                        .button(lang.t("Restore Drafts", "Taslakları Geri Yükle"))
+                        .clicked()
+                    {
+                        restore_all = true;
+                    }
+                    if ui.button(lang.t("Discard", "Yoksay")).clicked() {
+                        discard_all = true;
+                    }
+                });
+            });
+            if restore_all {
+                let drafts = std::mem::take(&mut self.pending_recovery_drafts);
+                for snap in drafts {
+                    let _ = std::fs::write(&snap.original_path, &snap.content);
+                    self.worker.dispatch(WorkerCommand::OpenFile {
+                        path: snap.original_path,
+                    });
+                }
+                self.recovery_manager.clear_all();
+                self.toasts.success(lang.t(
+                    "Recovered unsaved drafts!",
+                    "Kaydedilmemiş taslaklar geri yüklendi!",
+                ));
+            } else if discard_all {
+                self.pending_recovery_drafts.clear();
+                self.recovery_manager.clear_all();
+            }
+        }
+
+        // LSP Code Actions (`Ctrl+.`) quick-fix picker modal.
+        if self.code_actions_modal_open {
+            let mut chosen_edit: Option<ide_lsp::LspWorkspaceEdit> = None;
+            let mut close_ca = false;
+            egui::Window::new(lang.t("💡 Code Actions (Ctrl+.)", "💡 Kod Eylemleri (Ctrl+.)"))
+                .collapsible(false)
+                .anchor(egui::Align2::CENTER_CENTER, egui::vec2(0.0, 0.0))
+                .show(ctx, |ui| {
+                    for act in &self.lsp_code_actions {
+                        if ui.selectable_label(false, &act.title).clicked() {
+                            chosen_edit = act.edit.clone();
+                            close_ca = true;
+                        }
+                    }
+                    if ui.button(lang.t("Close", "Kapat")).clicked() {
+                        close_ca = true;
+                    }
+                });
+            if let Some(ws_edit) = chosen_edit {
+                for (file, edits) in ws_edit.changes {
+                    if let Some(tab_id) = self.tabs.find_by_path(&file) {
+                        if let Some(tab) = self.tabs.tab_mut(tab_id) {
+                            tab.edit_cache = apply_lsp_text_edits(&tab.edit_cache, &edits);
+                            let delta = tab.commit_cache_to_buffer();
+                            self.on_tab_modified(tab_id, delta);
+                        }
+                    }
+                }
+                self.toasts
+                    .success(lang.t("Applied code action.", "Kod eylemi uygulandı."));
+            }
+            if close_ca {
+                self.code_actions_modal_open = false;
+            }
         }
 
         let pal_action = render_palette_overlay(
@@ -3635,255 +4033,4 @@ impl eframe::App for FormixApp {
         // Periodic gentle repaint to flush debounced LSP edits and file watcher events.
         ctx.request_repaint_after(Duration::from_millis(120));
     }
-}
-
-fn spawn_terminal_for_ctx(
-    cwd: &Path,
-    ctx: &egui::Context,
-    buffer: &mut TerminalBuffer,
-) -> (Option<TerminalSession>, bool, String) {
-    let repaint_ctx = ctx.clone();
-    let notifier: Box<dyn Fn() + Send> = Box::new(move || {
-        repaint_ctx.request_repaint();
-    });
-
-    match TerminalSession::spawn(cwd, 120, 28, Some(notifier)) {
-        Ok(session) => {
-            let name = session.shell().display_name.clone();
-            (Some(session), true, name)
-        }
-        Err(err) => {
-            warn!("Embedded terminal failed to start: {}", err);
-            buffer.append_output(&format!("Embedded terminal failed to start:\n{err}\n"));
-            (None, false, "unavailable".to_string())
-        }
-    }
-}
-
-fn apply_extension_chip(input: &mut String, ext: &str) {
-    let trimmed = input.trim();
-    if trimmed.is_empty() {
-        *input = if ext == ".uidesign.json" {
-            "MainForm.uidesign.json".to_string()
-        } else {
-            format!("main{ext}")
-        };
-        return;
-    }
-    let path = PathBuf::from(trimmed);
-    let raw_name = path.file_name().and_then(|s| s.to_str()).unwrap_or("main");
-    let stem = if let Some(s) = raw_name.strip_suffix(".uidesign.json") {
-        s
-    } else {
-        path.file_stem()
-            .and_then(|s| s.to_str())
-            .filter(|s| !s.is_empty())
-            .unwrap_or("main")
-    };
-    let stem = if stem.is_empty() { "main" } else { stem };
-    let new_file = format!("{stem}{ext}");
-    let updated = match path.parent() {
-        Some(parent) if !parent.as_os_str().is_empty() => parent.join(new_file),
-        _ => PathBuf::from(new_file),
-    };
-    *input = updated.to_string_lossy().into_owned();
-}
-
-fn template_display_and_desc(
-    tpl: ProjectTemplateKind,
-    lang: UiLanguage,
-) -> (&'static str, &'static str) {
-    match tpl {
-        ProjectTemplateKind::CSharpAvalonia => (
-            lang.t("C# Avalonia Desktop App", "C# Avalonia Masaüstü Uygulaması"),
-            lang.t(
-                ".NET 8 + Avalonia UI cross-platform desktop app with visual form designer",
-                ".NET 8 + Avalonia UI görsel form tasarımcılı çapraz platform masaüstü uygulaması",
-            ),
-        ),
-        ProjectTemplateKind::CppGtk4 => (
-            lang.t("C++ GTK4 Desktop App", "C++ GTK4 Masaüstü Uygulaması"),
-            lang.t(
-                "C++20 + CMake + GTK4 native Linux/cross-platform desktop app",
-                "C++20 + CMake + GTK4 yerel Linux/çapraz platform masaüstü uygulaması",
-            ),
-        ),
-        ProjectTemplateKind::PythonPySide6 => (
-            lang.t("Python PySide6 Desktop App", "Python PySide6 Masaüstü Uygulaması"),
-            lang.t(
-                "Python 3 + PySide6 (Qt 6) cross-platform desktop app with visual form designer",
-                "Python 3 + PySide6 (Qt 6) görsel form tasarımcılı çapraz platform masaüstü uygulaması",
-            ),
-        ),
-        ProjectTemplateKind::RustEgui => (
-            lang.t("Rust egui Desktop App", "Rust egui Masaüstü Uygulaması"),
-            lang.t(
-                "Pure Rust + eframe/egui native desktop app with visual form designer",
-                "Saf Rust + eframe/egui görsel form tasarımcılı yerel masaüstü uygulaması",
-            ),
-        ),
-        ProjectTemplateKind::RustSlint => (
-            lang.t("Rust Slint Desktop App", "Rust Slint Masaüstü Uygulaması"),
-            lang.t(
-                "Declarative Slint + Rust native GUI app from .uidesign.json",
-                ".uidesign.json üzerinden bildirimsel Slint + Rust yerel GUI uygulaması",
-            ),
-        ),
-        ProjectTemplateKind::WebHtml => (
-            lang.t("Web App (HTML5 / CSS / JS)", "Web Uygulaması (HTML5 / CSS / JS)"),
-            lang.t(
-                "Zero-dependency responsive HTML5/CSS3/JS web app from .uidesign.json",
-                ".uidesign.json üzerinden bağımlılıksız modern HTML5/CSS3/JS web uygulaması",
-            ),
-        ),
-        ProjectTemplateKind::ReactTailwind => (
-            lang.t("React + Tailwind Web App (TSX)", "React + Tailwind Web Uygulaması (TSX)"),
-            lang.t(
-                "Modern Vite + React + TypeScript + Tailwind CSS app from .uidesign.json",
-                ".uidesign.json üzerinden modern Vite + React + TypeScript + Tailwind CSS uygulaması",
-            ),
-        ),
-    }
-}
-
-fn configure_fonts(ctx: &egui::Context) {
-    let mut fonts = egui::FontDefinitions::default();
-
-    #[cfg(target_os = "windows")]
-    let ui_candidates = [
-        r"C:\Windows\Fonts\segoeui.ttf",
-        r"C:\Windows\Fonts\arial.ttf",
-        r"C:\Windows\Fonts\tahoma.ttf",
-    ];
-    #[cfg(target_os = "macos")]
-    let ui_candidates = [
-        "/System/Library/Fonts/SFNS.ttf",
-        "/System/Library/Fonts/Supplemental/Arial.ttf",
-    ];
-    #[cfg(not(any(target_os = "windows", target_os = "macos")))]
-    let ui_candidates = [
-        "/usr/share/fonts/truetype/inter/Inter-Regular.ttf",
-        "/usr/share/fonts/noto/NotoSans-Regular.ttf",
-        "/usr/share/fonts/truetype/noto/NotoSans-Regular.ttf",
-        "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
-        "/usr/share/fonts/TTF/DejaVuSans.ttf",
-        "/usr/share/fonts/truetype/liberation/LiberationSans-Regular.ttf",
-        "/usr/share/fonts/truetype/ubuntu/Ubuntu-R.ttf",
-    ];
-
-    #[cfg(target_os = "windows")]
-    let mono_candidates = [
-        r"C:\Windows\Fonts\CascadiaMono.ttf",
-        r"C:\Windows\Fonts\consola.ttf",
-        r"C:\Windows\Fonts\lucon.ttf",
-    ];
-    #[cfg(target_os = "macos")]
-    let mono_candidates = [
-        "/System/Library/Fonts/Menlo.ttc",
-        "/System/Library/Fonts/SFNSMono.ttf",
-    ];
-    #[cfg(not(any(target_os = "windows", target_os = "macos")))]
-    let mono_candidates = [
-        "/usr/share/fonts/TTF/JetBrainsMono-Regular.ttf",
-        "/usr/share/fonts/truetype/jetbrains-mono/JetBrainsMono-Regular.ttf",
-        "/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf",
-        "/usr/share/fonts/TTF/DejaVuSansMono.ttf",
-        "/usr/share/fonts/truetype/liberation/LiberationMono-Regular.ttf",
-    ];
-
-    if let Some(bytes) = load_first_existing_font(&ui_candidates) {
-        fonts.font_data.insert(
-            "system_ui".to_owned(),
-            Arc::new(egui::FontData::from_owned(bytes)),
-        );
-        fonts
-            .families
-            .entry(egui::FontFamily::Proportional)
-            .or_default()
-            .insert(0, "system_ui".to_owned());
-    }
-
-    if let Some(bytes) = load_first_existing_font(&mono_candidates) {
-        fonts.font_data.insert(
-            "system_mono".to_owned(),
-            Arc::new(egui::FontData::from_owned(bytes)),
-        );
-        fonts
-            .families
-            .entry(egui::FontFamily::Monospace)
-            .or_default()
-            .insert(0, "system_mono".to_owned());
-    }
-
-    ctx.set_fonts(fonts);
-}
-
-fn load_first_existing_font(paths: &[&str]) -> Option<Vec<u8>> {
-    for path in paths {
-        if let Ok(bytes) = std::fs::read(path) {
-            if !bytes.is_empty() {
-                return Some(bytes);
-            }
-        }
-    }
-    None
-}
-
-fn apply_theme(ctx: &egui::Context, mode: ThemeMode) {
-    match mode {
-        ThemeMode::Dark => {
-            ctx.set_theme(egui::ThemePreference::Dark);
-            let mut visuals = egui::Visuals::dark();
-            visuals.override_text_color = Some(egui::Color32::from_rgb(232, 236, 244));
-            visuals.panel_fill = egui::Color32::from_rgb(26, 29, 36);
-            visuals.window_fill = egui::Color32::from_rgb(30, 34, 42);
-            visuals.extreme_bg_color = egui::Color32::from_rgb(17, 19, 25);
-            visuals.widgets.noninteractive.fg_stroke.color = egui::Color32::from_rgb(220, 226, 236);
-            visuals.widgets.inactive.fg_stroke.color = egui::Color32::from_rgb(228, 232, 240);
-            ctx.set_visuals(visuals);
-        }
-        ThemeMode::Light => {
-            ctx.set_theme(egui::ThemePreference::Light);
-            let mut visuals = egui::Visuals::light();
-            visuals.override_text_color = Some(egui::Color32::from_rgb(26, 30, 38));
-            visuals.widgets.noninteractive.fg_stroke.color = egui::Color32::from_rgb(36, 42, 52);
-            visuals.widgets.inactive.fg_stroke.color = egui::Color32::from_rgb(28, 32, 42);
-            ctx.set_visuals(visuals);
-        }
-        ThemeMode::HighContrast => {
-            ctx.set_theme(egui::ThemePreference::Dark);
-            let mut visuals = egui::Visuals::dark();
-            visuals.override_text_color = Some(egui::Color32::WHITE);
-            visuals.panel_fill = egui::Color32::from_rgb(10, 10, 14);
-            visuals.extreme_bg_color = egui::Color32::BLACK;
-            visuals.widgets.noninteractive.bg_stroke =
-                egui::Stroke::new(1.2_f32, egui::Color32::from_rgb(140, 160, 190));
-            ctx.set_visuals(visuals);
-        }
-    }
-
-    ctx.style_mut(|style| {
-        style.text_styles.insert(
-            egui::TextStyle::Small,
-            egui::FontId::new(12.0, egui::FontFamily::Proportional),
-        );
-        style.text_styles.insert(
-            egui::TextStyle::Body,
-            egui::FontId::new(14.0, egui::FontFamily::Proportional),
-        );
-        style.text_styles.insert(
-            egui::TextStyle::Button,
-            egui::FontId::new(13.5, egui::FontFamily::Proportional),
-        );
-        style.text_styles.insert(
-            egui::TextStyle::Monospace,
-            egui::FontId::new(13.5, egui::FontFamily::Monospace),
-        );
-        style.text_styles.insert(
-            egui::TextStyle::Heading,
-            egui::FontId::new(19.0, egui::FontFamily::Proportional),
-        );
-        style.spacing.item_spacing = egui::vec2(8.0, 5.0);
-        style.spacing.button_padding = egui::vec2(7.0, 3.0);
-    });
 }

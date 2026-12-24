@@ -1,6 +1,7 @@
 pub mod error;
 pub mod events;
 pub mod profile;
+pub mod recovery;
 pub mod settings;
 pub mod state;
 pub mod updater;
@@ -10,6 +11,7 @@ pub use events::{AppEvent, Notification, NotificationLevel};
 pub use profile::{
     normalize_extension, CommandSpec, LanguageProfile, ProfileLoadWarning, ProfileRegistry,
 };
+pub use recovery::{RecoveryManager, RecoverySnapshot};
 pub use settings::{
     AiProvider, AppSettings, IdeSettings, SyntaxPalette, ThemeMode, ThemePalette, UiLanguage,
 };

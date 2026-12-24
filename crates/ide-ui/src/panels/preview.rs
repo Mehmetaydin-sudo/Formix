@@ -12,6 +12,8 @@ pub struct LivePreviewState {
     numbers: HashMap<String, f32>,
     indices: HashMap<String, usize>,
     event_log: Vec<String>,
+    validation_errors: Vec<String>,
+    validation_checked: bool,
 }
 
 impl LivePreviewState {
@@ -22,8 +24,82 @@ impl LivePreviewState {
         self.numbers.clear();
         self.indices.clear();
         self.event_log.clear();
+        self.validation_errors.clear();
+        self.validation_checked = false;
         self.seed_recursive(&design.root);
         self.open = true;
+    }
+
+    fn run_validation(&mut self, design: &FormDesign) {
+        self.validation_errors.clear();
+        self.validation_checked = true;
+        self.validate_recursive(&design.root);
+    }
+
+    fn validate_recursive(&mut self, node: &WidgetNode) {
+        if !node.validation.is_empty() {
+            let label = if !node.accessible_name.is_empty() {
+                node.accessible_name.as_str()
+            } else if !node.placeholder.is_empty() {
+                node.placeholder.as_str()
+            } else {
+                node.id.as_str()
+            };
+            let text = self.texts.get(&node.id).map(String::as_str).unwrap_or("");
+            if let Err(err) = node.validation.validate_text(text, label) {
+                self.validation_errors.push(err);
+            }
+        }
+        for child in &node.children {
+            self.validate_recursive(child);
+        }
+    }
+
+    fn collect_bound_values(&self, node: &WidgetNode, out: &mut Vec<(String, String)>) {
+        let bind = node
+            .bind_field
+            .trim()
+            .strip_prefix("model.")
+            .unwrap_or(node.bind_field.trim());
+        if !bind.is_empty() {
+            let val = match node.kind {
+                WidgetKind::CheckBox
+                | WidgetKind::RadioButton
+                | WidgetKind::ToggleSwitch
+                | WidgetKind::ToggleButton => {
+                    format!(
+                        "{}",
+                        self.bools.get(&node.id).copied().unwrap_or(node.checked)
+                    )
+                }
+                WidgetKind::Slider | WidgetKind::NumericUpDown => {
+                    format!(
+                        "{:.1}",
+                        self.numbers.get(&node.id).copied().unwrap_or(node.value)
+                    )
+                }
+                WidgetKind::ComboBox | WidgetKind::ListBox => {
+                    let idx = self
+                        .indices
+                        .get(&node.id)
+                        .copied()
+                        .unwrap_or(node.selected_index);
+                    node.items
+                        .get(idx)
+                        .cloned()
+                        .unwrap_or_else(|| idx.to_string())
+                }
+                _ => self
+                    .texts
+                    .get(&node.id)
+                    .cloned()
+                    .unwrap_or_else(|| node.text.clone()),
+            };
+            out.push((bind.to_string(), val));
+        }
+        for child in &node.children {
+            self.collect_bound_values(child, out);
+        }
     }
 
     fn seed_recursive(&mut self, node: &WidgetNode) {
@@ -112,8 +188,31 @@ pub fn render_live_preview_window(
                     if ui.small_button(lang.t("Reset", "Sıfırla")).clicked() {
                         reset_requested = true;
                     }
+                    if ui
+                        .small_button(lang.t("✓ Validate", "✓ Doğrula"))
+                        .clicked()
+                    {
+                        state.run_validation(design);
+                    }
                 });
             });
+
+            if state.validation_checked {
+                if state.validation_errors.is_empty() {
+                    ui.colored_label(
+                        Color32::from_rgb(52, 211, 153),
+                        lang.t("✓ All validation rules passed!", "✓ Tüm doğrulama kuralları geçti!"),
+                    );
+                } else {
+                    egui::Frame::group(ui.style())
+                        .fill(Color32::from_rgba_unmultiplied(220, 38, 38, 28))
+                        .show(ui, |ui| {
+                            for err in &state.validation_errors {
+                                ui.colored_label(Color32::from_rgb(248, 113, 113), format!("• {err}"));
+                            }
+                        });
+                }
+            }
             ui.separator();
 
             ScrollArea::both()
@@ -142,6 +241,34 @@ pub fn render_live_preview_window(
                     state.event_log.clear();
                 }
             });
+            let mut bound_pairs = Vec::new();
+            state.collect_bound_values(&design.root, &mut bound_pairs);
+            if !bound_pairs.is_empty() {
+                egui::CollapsingHeader::new(
+                    RichText::new(format!(
+                        "📦 {} ({})",
+                        lang.t("Live Data Model", "Canlı Veri Modeli"),
+                        bound_pairs.len()
+                    ))
+                    .small()
+                    .strong(),
+                )
+                .default_open(true)
+                .show(ui, |ui| {
+                    ui.horizontal_wrapped(|ui| {
+                        for (k, v) in &bound_pairs {
+                            ui.label(
+                                RichText::new(format!("{k} = \"{v}\""))
+                                    .monospace()
+                                    .small()
+                                    .color(Color32::from_rgb(96, 165, 250)),
+                            );
+                        }
+                    });
+                });
+                ui.separator();
+            }
+
             ScrollArea::vertical()
                 .id_salt("live_preview_events_scroll")
                 .max_height(60.0)

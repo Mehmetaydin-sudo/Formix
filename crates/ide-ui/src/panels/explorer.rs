@@ -23,6 +23,8 @@ pub struct ExplorerAction {
     pub start_toolbox_drag: Option<WidgetKind>,
     pub quick_add_widget: Option<WidgetKind>,
     pub select_widget_id: Option<String>,
+    pub toggle_lock_widget_id: Option<String>,
+    pub toggle_visible_widget_id: Option<String>,
     pub run_search: Option<(String, SearchOptions)>,
     pub jump_to_search_match: Option<(PathBuf, usize, usize)>,
     pub git_action: GitPanelAction,
@@ -532,15 +534,64 @@ pub fn render_left_panel(
                         for entry in doc.outline_entries() {
                             let indent = "  ".repeat(entry.depth);
                             let prefix = if entry.depth == 0 { "" } else { "- " };
+                            let tab_tag = entry
+                                .tab_index
+                                .map(|i| format!(" #{i}"))
+                                .unwrap_or_default();
                             let row_label = format!(
-                                "{indent}{prefix}{}  [{}]",
+                                "{indent}{prefix}{}  [{}]{tab_tag}",
                                 entry.id,
                                 entry.kind.display_name()
                             );
                             let is_selected = selected_id == Some(entry.id.as_str());
-                            if ui.selectable_label(is_selected, row_label).clicked() {
-                                action.select_widget_id = Some(entry.id);
-                            }
+                            ui.horizontal(|ui| {
+                                let label_rt = if entry.visible {
+                                    RichText::new(row_label).small()
+                                } else {
+                                    RichText::new(row_label)
+                                        .small()
+                                        .strikethrough()
+                                        .color(muted)
+                                };
+                                if ui.selectable_label(is_selected, label_rt).clicked() {
+                                    action.select_widget_id = Some(entry.id.clone());
+                                }
+                                if entry.depth > 0 {
+                                    ui.with_layout(
+                                        egui::Layout::right_to_left(egui::Align::Center),
+                                        |ui| {
+                                            let vis_icon =
+                                                if entry.visible { "👁" } else { "○" };
+                                            if ui
+                                                .small_button(vis_icon)
+                                                .on_hover_text(
+                                                    lang.t(
+                                                        "Toggle visibility",
+                                                        "Görünürlüğü değiştir",
+                                                    ),
+                                                )
+                                                .clicked()
+                                            {
+                                                action.toggle_visible_widget_id =
+                                                    Some(entry.id.clone());
+                                            }
+                                            let lock_icon =
+                                                if entry.locked { "🔒" } else { "🔓" };
+                                            if ui
+                                                .small_button(lock_icon)
+                                                .on_hover_text(lang.t(
+                                                    "Lock / Unlock widget",
+                                                    "Bileşeni kilitle/aç",
+                                                ))
+                                                .clicked()
+                                            {
+                                                action.toggle_lock_widget_id =
+                                                    Some(entry.id.clone());
+                                            }
+                                        },
+                                    );
+                                }
+                            });
                         }
                     } else {
                         ui.label(

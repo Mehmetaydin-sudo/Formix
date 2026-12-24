@@ -1,0 +1,4 @@
+target_id = "vue3_sfc"
+display_name = "Vue 3 Single-File Component (Plugin)"
+command = "python3"
+args = ["plugins/vue3-starter/generate.py"]

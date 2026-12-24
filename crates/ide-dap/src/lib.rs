@@ -7,10 +7,11 @@ pub use client::{run_dap_over_streams, DapClient, DapCommand, DapLaunchConfig};
 pub use error::DapError;
 pub use protocol::{
     build_configuration_done_request, build_continue_request, build_disconnect_request,
-    build_initialize_request, build_launch_request, build_next_request, build_scopes_request,
-    build_set_breakpoints_request, build_stack_trace_request, build_step_in_request,
-    build_step_out_request, build_variables_request, missing_adapter_install_hint, DapEvent,
-    DapStatus, StackFrameInfo, VariableInfo,
+    build_evaluate_request, build_initialize_request, build_launch_request, build_next_request,
+    build_scopes_request, build_set_breakpoints_request, build_set_conditional_breakpoints_request,
+    build_stack_trace_request, build_step_in_request, build_step_out_request,
+    build_variables_request, missing_adapter_install_hint, DapEvent, DapStatus, StackFrameInfo,
+    VariableInfo,
 };
 pub use transport::{encode_dap_message, read_dap_message, write_dap_message};
 

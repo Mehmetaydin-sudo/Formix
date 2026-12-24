@@ -1,0 +1,6 @@
+id = "vue3_sfc"
+name = "Vue 3 Single-File Component (Plugin)"
+command = "python3"
+args = ["plugins/vue3-starter/generate.py"]
+designer_extension = "View.vue"
+user_extension = ".vue"

@@ -463,6 +463,77 @@ pub async fn blame_file(repo_dir: &Path, file_path: &str) -> Result<String, GitE
     run_git(repo_dir, &["blame", "--date=short", "--", file_path]).await
 }
 
+/// Per-line change marker rendered in the code editor's Git gutter.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum GutterDiffKind {
+    Added,
+    Modified,
+    Deleted,
+}
+
+/// Parses `git diff -U0` unified diff hunks into a map of 1-based line numbers -> `GutterDiffKind`.
+pub fn parse_unified_diff_gutter(
+    diff_text: &str,
+) -> std::collections::HashMap<usize, GutterDiffKind> {
+    let mut markers = std::collections::HashMap::new();
+    for line in diff_text.lines() {
+        if !line.starts_with("@@ ") {
+            continue;
+        }
+        // Format: @@ -old_start[,old_count] +new_start[,new_count] @@
+        let mut parts = line.split_whitespace();
+        let _at = parts.next();
+        let Some(old_part) = parts.next() else {
+            continue;
+        };
+        let Some(new_part) = parts.next() else {
+            continue;
+        };
+        let old_count = parse_hunk_count(old_part.trim_start_matches('-'));
+        let (new_start, new_count) = parse_hunk_range(new_part.trim_start_matches('+'));
+        if new_count == 0 {
+            markers.insert(new_start.max(1), GutterDiffKind::Deleted);
+        } else {
+            let kind = if old_count == 0 {
+                GutterDiffKind::Added
+            } else {
+                GutterDiffKind::Modified
+            };
+            for ln in new_start..(new_start + new_count) {
+                markers.insert(ln, kind);
+            }
+        }
+    }
+    markers
+}
+
+fn parse_hunk_count(spec: &str) -> usize {
+    match spec.split_once(',') {
+        Some((_, cnt)) => cnt.parse::<usize>().unwrap_or(1),
+        None => 1,
+    }
+}
+
+fn parse_hunk_range(spec: &str) -> (usize, usize) {
+    match spec.split_once(',') {
+        Some((start, cnt)) => (
+            start.parse::<usize>().unwrap_or(1),
+            cnt.parse::<usize>().unwrap_or(1),
+        ),
+        None => (spec.parse::<usize>().unwrap_or(1), 1),
+    }
+}
+
+/// Computes per-line Git gutter markers (`git diff -U0 HEAD -- <file>`) for an open editor file.
+pub async fn file_gutter_diff(
+    repo_dir: &Path,
+    file_path: &str,
+) -> Result<std::collections::HashMap<usize, GutterDiffKind>, GitError> {
+    let _ = resolve_repo_relative_path(repo_dir, file_path)?;
+    let output = run_git(repo_dir, &["diff", "-U0", "--", file_path]).await?;
+    Ok(parse_unified_diff_gutter(&output))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -598,5 +669,25 @@ mod tests {
         assert_eq!(st_restored.unstaged.len(), 1);
 
         let _ = std::fs::remove_dir_all(&repo);
+    }
+
+    #[test]
+    fn parses_unified_diff_into_gutter_markers() {
+        let diff = "\
+@@ -0,0 +1,2 @@
++line1
++line2
+@@ -5,1 +7,1 @@
+-old
++new
+@@ -10,2 +12,0 @@
+-del1
+-del2
+";
+        let markers = parse_unified_diff_gutter(diff);
+        assert_eq!(markers.get(&1), Some(&GutterDiffKind::Added));
+        assert_eq!(markers.get(&2), Some(&GutterDiffKind::Added));
+        assert_eq!(markers.get(&7), Some(&GutterDiffKind::Modified));
+        assert_eq!(markers.get(&12), Some(&GutterDiffKind::Deleted));
     }
 }

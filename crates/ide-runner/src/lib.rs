@@ -4,7 +4,7 @@ pub mod runner;
 pub mod template;
 pub mod terminal;
 
-pub use ansi::AnsiCleaner;
+pub use ansi::{AnsiCleaner, VtScreenBuffer};
 pub use error::RunnerError;
 pub use runner::{BuildTaskSpec, OutputStreamKind, ProcessRunner, RunnerEvent};
 pub use template::{

@@ -1,8 +1,8 @@
 name = "React + Tailwind"
 extensions = [".tsx", ".jsx", ".ts"]
-treesitter_grammar = ""
-lsp_command = ""
-lsp_args = []
+treesitter_grammar = "tsx"
+lsp_command = "typescript-language-server"
+lsp_args = ["--stdio"]
 build_command = "npm run build"
 run_command = "npm run dev"
 supports_designer = true

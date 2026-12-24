@@ -96,7 +96,12 @@ fn render_html(doc: &UiDocument, title_fallback: &str, file_stem: &str) -> Strin
     let _ = writeln!(out, "  <style>");
     let _ = writeln!(
         out,
-        "    :root {{ --bg: #0f131a; --surface: #181e29; --border: #2c3648; --text: #e6edf3; --muted: #8b949e; --accent: #388bfd; }}"
+        "    :root {{ --bg: #0f131a; --surface: {}; --border: #2c3648; --text: {}; --muted: #8b949e; --accent: {}; --danger: {}; --radius: {:.0}px; }}",
+        ide_designer::DesignTokens::rgb_hex(doc.tokens.surface_color),
+        ide_designer::DesignTokens::rgb_hex(doc.tokens.text_color),
+        ide_designer::DesignTokens::rgb_hex(doc.tokens.primary_color),
+        ide_designer::DesignTokens::rgb_hex(doc.tokens.danger_color),
+        doc.tokens.border_radius
     );
     let _ = writeln!(
         out,
@@ -318,16 +323,18 @@ fn emit_widget_html(out: &mut String, widget: &WidgetNode, depth: usize) {
         }
         WidgetKind::TextBox => {
             let ev = event_attr("on_text_changed", "oninput");
+            let extra = html_meta_attrs(widget);
             let _ = writeln!(
                 out,
-                "{ind}<input id=\"{id}\" type=\"text\" class=\"fx-input\" value=\"{text}\" placeholder=\"{placeholder}\"{disabled}{ev} />"
+                "{ind}<input id=\"{id}\" type=\"text\" class=\"fx-input\" value=\"{text}\" placeholder=\"{placeholder}\"{disabled}{extra}{ev} />"
             );
         }
         WidgetKind::TextArea => {
             let ev = event_attr("on_text_changed", "oninput");
+            let extra = html_meta_attrs(widget);
             let _ = writeln!(
                 out,
-                "{ind}<textarea id=\"{id}\" class=\"fx-input\" rows=\"4\" placeholder=\"{placeholder}\"{disabled}{ev}>{text}</textarea>"
+                "{ind}<textarea id=\"{id}\" class=\"fx-input\" rows=\"4\" placeholder=\"{placeholder}\"{disabled}{extra}{ev}>{text}</textarea>"
             );
         }
         WidgetKind::PasswordBox => {
@@ -445,6 +452,52 @@ fn emit_widget_html(out: &mut String, widget: &WidgetNode, depth: usize) {
     }
 }
 
+fn html_meta_attrs(widget: &WidgetNode) -> String {
+    let mut s = String::new();
+    let bind = widget
+        .bind_field
+        .trim()
+        .strip_prefix("model.")
+        .unwrap_or(widget.bind_field.trim());
+    if !bind.is_empty() {
+        let _ = write!(s, " data-bind=\"{}\"", escape_html(bind));
+    }
+    if !widget.accessible_name.trim().is_empty() {
+        let _ = write!(
+            s,
+            " aria-label=\"{}\"",
+            escape_html(&widget.accessible_name)
+        );
+    }
+    if let Some(tab) = widget.tab_index {
+        let _ = write!(s, " tabindex=\"{tab}\"");
+    }
+    if widget.validation.required {
+        s.push_str(" required");
+    }
+    if let Some(min) = widget.validation.min_length {
+        let _ = write!(s, " minlength=\"{min}\"");
+    }
+    if let Some(max) = widget.validation.max_length {
+        let _ = write!(s, " maxlength=\"{max}\"");
+    }
+    if !widget.validation.pattern.trim().is_empty() {
+        let _ = write!(
+            s,
+            " pattern=\"{}\"",
+            escape_html(&widget.validation.pattern)
+        );
+    }
+    if !widget.validation.error_message.trim().is_empty() {
+        let _ = write!(
+            s,
+            " data-error-message=\"{}\"",
+            escape_html(&widget.validation.error_message)
+        );
+    }
+    s
+}
+
 fn render_user_stub_js(form_name: &str, handlers: &BTreeSet<String>) -> String {
     let mut out = String::with_capacity(512);
     let _ = writeln!(
@@ -452,10 +505,37 @@ fn render_user_stub_js(form_name: &str, handlers: &BTreeSet<String>) -> String {
         "// User logic for {} — Formix will never overwrite this file.",
         escape_string_literal(form_name)
     );
+    let _ = writeln!(out, "window.FormixModel = window.FormixModel || {{}};");
+    let _ = writeln!(out, "window.syncFormixModel = function () {{");
+    let _ = writeln!(
+        out,
+        "  document.querySelectorAll('[data-bind]').forEach((el) => {{"
+    );
+    let _ = writeln!(out, "    const key = el.getAttribute('data-bind');");
+    let _ = writeln!(
+        out,
+        "    window.FormixModel[key] = el.type === 'checkbox' ? el.checked : el.value;"
+    );
+    let _ = writeln!(out, "  }});");
+    let _ = writeln!(out, "  return window.FormixModel;");
+    let _ = writeln!(out, "}};");
+    let _ = writeln!(out, "window.validateFormixForm = function () {{");
+    let _ = writeln!(out, "  const errors = [];");
+    let _ = writeln!(
+        out,
+        "  document.querySelectorAll('[required], [minlength], [pattern]').forEach((el) => {{"
+    );
+    let _ = writeln!(out, "    if (!el.checkValidity()) errors.push(el.dataset.errorMessage || el.validationMessage);");
+    let _ = writeln!(out, "  }});");
+    let _ = writeln!(out, "  return errors;");
+    let _ = writeln!(out, "}};");
     let _ = writeln!(out, "window.FormixHandlers = {{");
     for handler in handlers {
         let _ = writeln!(out, "  {handler}(event) {{");
-        let _ = writeln!(out, "    console.log(\"{handler} triggered\", event);");
+        let _ = writeln!(
+            out,
+            "    console.log(\"{handler} triggered\", event, window.syncFormixModel());"
+        );
         let _ = writeln!(out, "  }},");
     }
     let _ = writeln!(out, "}};");

@@ -25,7 +25,7 @@ pub struct HighlightSpan {
     pub token_kind: TokenKind,
 }
 
-/// Supported built-in `tree-sitter` grammars loaded by name from TOML profiles.
+/// Supported built-in syntax highlighting grammars loaded by name from TOML profiles or extensions.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum GrammarId {
     C,
@@ -33,6 +33,14 @@ pub enum GrammarId {
     CSharp,
     Python,
     Rust,
+    JavaScript,
+    TypeScript,
+    Html,
+    Css,
+    Json,
+    Toml,
+    Slint,
+    Dart,
 }
 
 impl GrammarId {
@@ -43,34 +51,56 @@ impl GrammarId {
             "csharp" | "c-sharp" | "c_sharp" | "c#" => Some(Self::CSharp),
             "python" | "py" => Some(Self::Python),
             "rust" | "rs" => Some(Self::Rust),
+            "javascript" | "js" | "jsx" | "mjs" | "cjs" => Some(Self::JavaScript),
+            "typescript" | "ts" | "tsx" | "react" => Some(Self::TypeScript),
+            "html" | "htm" | "web" | "xml" | "svg" => Some(Self::Html),
+            "css" | "scss" => Some(Self::Css),
+            "json" => Some(Self::Json),
+            "toml" => Some(Self::Toml),
+            "slint" => Some(Self::Slint),
+            "dart" | "flutter" => Some(Self::Dart),
+            _ => None,
+        }
+    }
+
+    pub fn from_extension(ext: &str) -> Option<Self> {
+        Self::from_profile_name(ext)
+    }
+
+    pub fn tree_sitter_language(self) -> Option<Language> {
+        match self {
+            Self::C => Some(tree_sitter_c::LANGUAGE.into()),
+            Self::Cpp => Some(tree_sitter_cpp::LANGUAGE.into()),
+            Self::CSharp => Some(tree_sitter_c_sharp::LANGUAGE.into()),
+            Self::Python => Some(tree_sitter_python::LANGUAGE.into()),
+            Self::Rust => Some(tree_sitter_rust::LANGUAGE.into()),
             _ => None,
         }
     }
 
     pub fn language(self) -> Language {
-        match self {
-            Self::C => tree_sitter_c::LANGUAGE.into(),
-            Self::Cpp => tree_sitter_cpp::LANGUAGE.into(),
-            Self::CSharp => tree_sitter_c_sharp::LANGUAGE.into(),
-            Self::Python => tree_sitter_python::LANGUAGE.into(),
-            Self::Rust => tree_sitter_rust::LANGUAGE.into(),
-        }
+        self.tree_sitter_language()
+            .unwrap_or_else(|| tree_sitter_c::LANGUAGE.into())
     }
 }
 
-/// Incremental `tree-sitter`-backed syntax highlighter for C, C++, and C#.
+/// Incremental `tree-sitter` + fast lexical syntax highlighter for 13 languages.
 pub struct TreeSitterHighlighter {
     grammar: GrammarId,
-    parser: Parser,
+    parser: Option<Parser>,
     tree: Option<Tree>,
 }
 
 impl TreeSitterHighlighter {
     pub fn new(grammar: GrammarId) -> Result<Self, EditorError> {
-        let mut parser = Parser::new();
-        parser
-            .set_language(&grammar.language())
-            .map_err(|err| EditorError::GrammarInit(err.to_string()))?;
+        let parser = if let Some(lang) = grammar.tree_sitter_language() {
+            let mut p = Parser::new();
+            p.set_language(&lang)
+                .map_err(|err| EditorError::GrammarInit(err.to_string()))?;
+            Some(p)
+        } else {
+            None
+        };
         Ok(Self {
             grammar,
             parser,
@@ -96,12 +126,15 @@ impl TreeSitterHighlighter {
     }
 
     /// Incrementally updates the syntax tree when `delta` is provided, falling back to a full
-    /// parse if no previous tree exists.
+    /// parse if no previous tree exists. Non-tree-sitter grammars use the fast lexical engine.
     pub fn parse_incremental(
         &mut self,
         source: &str,
         delta: Option<&TextEditDelta>,
     ) -> Vec<HighlightSpan> {
+        let Some(parser) = self.parser.as_mut() else {
+            return lex_highlight(self.grammar, source);
+        };
         if let (Some(tree), Some(edit)) = (self.tree.as_mut(), delta) {
             let ts_edit = InputEdit {
                 start_byte: edit.start_byte,
@@ -121,9 +154,9 @@ impl TreeSitterHighlighter {
                 },
             };
             tree.edit(&ts_edit);
-            self.tree = self.parser.parse(source, Some(tree));
+            self.tree = parser.parse(source, Some(tree));
         } else {
-            self.tree = self.parser.parse(source, None);
+            self.tree = parser.parse(source, None);
         }
 
         let Some(tree) = self.tree.as_ref() else {
@@ -624,6 +657,369 @@ fn is_punctuation_text(text: &str) -> bool {
     )
 }
 
+/// Fast O(n) streaming lexical highlighter for TypeScript/TSX/JS, HTML, CSS, JSON, TOML, Slint & Dart.
+fn lex_highlight(grammar: GrammarId, source: &str) -> Vec<HighlightSpan> {
+    let bytes = source.as_bytes();
+    let len = bytes.len();
+    let mut i = 0usize;
+    let mut spans = Vec::with_capacity(len / 8);
+
+    while i < len {
+        let b = bytes[i];
+        // Line comments: // (JS/TS/CSS/Slint/Dart) or # (TOML)
+        if b == b'/'
+            && i + 1 < len
+            && bytes[i + 1] == b'/'
+            && !matches!(grammar, GrammarId::Html | GrammarId::Json)
+        {
+            let start = i;
+            i += 2;
+            while i < len && bytes[i] != b'\n' {
+                i += 1;
+            }
+            spans.push(HighlightSpan {
+                start_byte: start,
+                end_byte: i,
+                token_kind: TokenKind::Comment,
+            });
+            continue;
+        }
+        if b == b'#' && matches!(grammar, GrammarId::Toml) {
+            let start = i;
+            while i < len && bytes[i] != b'\n' {
+                i += 1;
+            }
+            spans.push(HighlightSpan {
+                start_byte: start,
+                end_byte: i,
+                token_kind: TokenKind::Comment,
+            });
+            continue;
+        }
+        // Block comments: /* ... */
+        if b == b'/' && i + 1 < len && bytes[i + 1] == b'*' {
+            let start = i;
+            i += 2;
+            while i + 1 < len && !(bytes[i] == b'*' && bytes[i + 1] == b'/') {
+                i += 1;
+            }
+            i = (i + 2).min(len);
+            spans.push(HighlightSpan {
+                start_byte: start,
+                end_byte: i,
+                token_kind: TokenKind::Comment,
+            });
+            continue;
+        }
+        // HTML comments: <!-- ... -->
+        if matches!(grammar, GrammarId::Html) && source[i..].starts_with("<!--") {
+            let start = i;
+            i += 4;
+            if let Some(rel) = source[i..].find("-->") {
+                i += rel + 3;
+            } else {
+                i = len;
+            }
+            spans.push(HighlightSpan {
+                start_byte: start,
+                end_byte: i,
+                token_kind: TokenKind::Comment,
+            });
+            continue;
+        }
+        // Strings: "...", '...', `...`
+        if b == b'"'
+            || b == b'\''
+            || (b == b'`' && matches!(grammar, GrammarId::JavaScript | GrammarId::TypeScript))
+        {
+            let quote = b;
+            let start = i;
+            i += 1;
+            while i < len {
+                if bytes[i] == b'\\' && i + 1 < len {
+                    i += 2;
+                    continue;
+                }
+                if bytes[i] == quote {
+                    i += 1;
+                    break;
+                }
+                i += 1;
+            }
+            // In JSON, keys followed by `:` highlight as Preprocessor/Property
+            let mut kind = TokenKind::String;
+            if matches!(grammar, GrammarId::Json) {
+                let mut j = i;
+                while j < len && bytes[j].is_ascii_whitespace() {
+                    j += 1;
+                }
+                if j < len && bytes[j] == b':' {
+                    kind = TokenKind::Type;
+                }
+            }
+            spans.push(HighlightSpan {
+                start_byte: start,
+                end_byte: i,
+                token_kind: kind,
+            });
+            continue;
+        }
+        // HTML / JSX tag names after `<` or `</`
+        if matches!(grammar, GrammarId::Html) && b == b'<' {
+            let start = i;
+            i += 1;
+            if i < len && (bytes[i] == b'/' || bytes[i] == b'!') {
+                i += 1;
+            }
+            while i < len
+                && (bytes[i].is_ascii_alphanumeric() || bytes[i] == b'-' || bytes[i] == b'_')
+            {
+                i += 1;
+            }
+            if i > start + 1 {
+                spans.push(HighlightSpan {
+                    start_byte: start,
+                    end_byte: i,
+                    token_kind: TokenKind::Keyword,
+                });
+            }
+            continue;
+        }
+        // TOML section headers `[section]`
+        if matches!(grammar, GrammarId::Toml) && b == b'[' {
+            let start = i;
+            while i < len && bytes[i] != b']' && bytes[i] != b'\n' {
+                i += 1;
+            }
+            if i < len && bytes[i] == b']' {
+                i += 1;
+            }
+            spans.push(HighlightSpan {
+                start_byte: start,
+                end_byte: i,
+                token_kind: TokenKind::Preprocessor,
+            });
+            continue;
+        }
+        // Numbers & hex colors (#RRGGBB in CSS/Slint)
+        if b.is_ascii_digit()
+            || (b == b'#'
+                && matches!(grammar, GrammarId::Css | GrammarId::Slint)
+                && i + 1 < len
+                && bytes[i + 1].is_ascii_hexdigit())
+        {
+            let start = i;
+            i += 1;
+            while i < len
+                && (bytes[i].is_ascii_alphanumeric() || bytes[i] == b'.' || bytes[i] == b'_')
+            {
+                i += 1;
+            }
+            spans.push(HighlightSpan {
+                start_byte: start,
+                end_byte: i,
+                token_kind: TokenKind::Number,
+            });
+            continue;
+        }
+        // Identifiers / Keywords / Types / Functions
+        if b.is_ascii_alphabetic() || b == b'_' || b == b'@' {
+            let start = i;
+            i += 1;
+            while i < len
+                && (bytes[i].is_ascii_alphanumeric()
+                    || bytes[i] == b'_'
+                    || (matches!(grammar, GrammarId::Css | GrammarId::Slint) && bytes[i] == b'-'))
+            {
+                i += 1;
+            }
+            let word = &source[start..i];
+            let kind = classify_lex_word(grammar, word, bytes.get(i).copied());
+            if kind != TokenKind::Plain {
+                spans.push(HighlightSpan {
+                    start_byte: start,
+                    end_byte: i,
+                    token_kind: kind,
+                });
+            }
+            continue;
+        }
+        // Advance safely by UTF-8 char length
+        let ch_len = source[i..]
+            .chars()
+            .next()
+            .map(|c| c.len_utf8())
+            .unwrap_or(1);
+        i += ch_len;
+    }
+
+    spans
+}
+
+fn classify_lex_word(grammar: GrammarId, word: &str, next_byte: Option<u8>) -> TokenKind {
+    if word.starts_with('@') {
+        return TokenKind::Preprocessor;
+    }
+    let is_kw = match grammar {
+        GrammarId::JavaScript | GrammarId::TypeScript => matches!(
+            word,
+            "import"
+                | "export"
+                | "from"
+                | "default"
+                | "const"
+                | "let"
+                | "var"
+                | "function"
+                | "return"
+                | "if"
+                | "else"
+                | "for"
+                | "while"
+                | "switch"
+                | "case"
+                | "break"
+                | "continue"
+                | "class"
+                | "extends"
+                | "implements"
+                | "interface"
+                | "type"
+                | "enum"
+                | "async"
+                | "await"
+                | "try"
+                | "catch"
+                | "finally"
+                | "throw"
+                | "new"
+                | "typeof"
+                | "as"
+                | "true"
+                | "false"
+                | "null"
+                | "undefined"
+                | "readonly"
+                | "public"
+                | "private"
+        ),
+        GrammarId::Dart => matches!(
+            word,
+            "import"
+                | "export"
+                | "class"
+                | "extends"
+                | "implements"
+                | "with"
+                | "mixin"
+                | "final"
+                | "const"
+                | "var"
+                | "void"
+                | "return"
+                | "if"
+                | "else"
+                | "for"
+                | "while"
+                | "switch"
+                | "case"
+                | "break"
+                | "continue"
+                | "async"
+                | "await"
+                | "try"
+                | "catch"
+                | "throw"
+                | "new"
+                | "this"
+                | "super"
+                | "static"
+                | "late"
+                | "required"
+                | "true"
+                | "false"
+                | "null"
+        ),
+        GrammarId::Slint => matches!(
+            word,
+            "import"
+                | "from"
+                | "export"
+                | "component"
+                | "inherits"
+                | "global"
+                | "in"
+                | "out"
+                | "in-out"
+                | "property"
+                | "callback"
+                | "struct"
+                | "enum"
+                | "if"
+                | "else"
+                | "for"
+                | "true"
+                | "false"
+                | "root"
+                | "self"
+                | "parent"
+        ),
+        GrammarId::Json | GrammarId::Toml => matches!(word, "true" | "false" | "null"),
+        GrammarId::Css => matches!(
+            word,
+            "display"
+                | "flex"
+                | "grid"
+                | "color"
+                | "background"
+                | "border"
+                | "padding"
+                | "margin"
+                | "width"
+                | "height"
+                | "font-size"
+                | "font-family"
+                | "border-radius"
+                | "gap"
+                | "position"
+                | "var"
+                | "none"
+                | "auto"
+                | "solid"
+                | "important"
+        ),
+        GrammarId::Html => matches!(
+            word,
+            "class"
+                | "id"
+                | "style"
+                | "type"
+                | "value"
+                | "placeholder"
+                | "href"
+                | "src"
+                | "required"
+                | "disabled"
+        ),
+        _ => false,
+    };
+    if is_kw {
+        return TokenKind::Keyword;
+    }
+    if next_byte == Some(b'(') {
+        return TokenKind::Function;
+    }
+    if word.chars().next().is_some_and(|c| c.is_ascii_uppercase())
+        && matches!(
+            grammar,
+            GrammarId::TypeScript | GrammarId::JavaScript | GrammarId::Dart | GrammarId::Slint
+        )
+    {
+        return TokenKind::Type;
+    }
+    TokenKind::Plain
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -792,5 +1188,39 @@ impl Greeter {
         assert!(has_token(&spans, src, "println", TokenKind::Function));
         assert!(has_token(&spans, src, "\"Merhaba\"", TokenKind::String));
         assert!(has_token(&spans, src, "42", TokenKind::Number));
+    }
+
+    #[test]
+    fn lexically_highlights_tsx_html_json_slint_and_dart() {
+        let tsx = "import React from \"react\";\nexport const App = () => <div>42</div>;";
+        let mut hl_ts = TreeSitterHighlighter::new(GrammarId::TypeScript).expect("ts");
+        let spans_ts = hl_ts.parse_full(tsx);
+        assert!(has_token(&spans_ts, tsx, "import", TokenKind::Keyword));
+        assert!(has_token(&spans_ts, tsx, "React", TokenKind::Type));
+        assert!(has_token(&spans_ts, tsx, "\"react\"", TokenKind::String));
+
+        let dart = "class MyForm extends StatelessWidget { final int x = 7; }";
+        let mut hl_dart = TreeSitterHighlighter::new(GrammarId::Dart).expect("dart");
+        let spans_dart = hl_dart.parse_full(dart);
+        assert!(has_token(&spans_dart, dart, "class", TokenKind::Keyword));
+        assert!(has_token(
+            &spans_dart,
+            dart,
+            "StatelessWidget",
+            TokenKind::Type
+        ));
+        assert!(has_token(&spans_dart, dart, "7", TokenKind::Number));
+
+        let json = r#"{ "name": "Formix", "active": true }"#;
+        let mut hl_json = TreeSitterHighlighter::new(GrammarId::Json).expect("json");
+        let spans_json = hl_json.parse_full(json);
+        assert!(has_token(&spans_json, json, "\"name\"", TokenKind::Type));
+        assert!(has_token(
+            &spans_json,
+            json,
+            "\"Formix\"",
+            TokenKind::String
+        ));
+        assert!(has_token(&spans_json, json, "true", TokenKind::Keyword));
     }
 }

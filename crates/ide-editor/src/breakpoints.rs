@@ -1,10 +1,11 @@
 use std::collections::{BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 
-/// Stores 1-based line breakpoints per source file path (normalized cross-platform).
+/// Stores 1-based line breakpoints (with optional conditions) per source file path.
 #[derive(Debug, Default, Clone)]
 pub struct BreakpointStore {
     by_key: HashMap<String, (PathBuf, BTreeSet<u32>)>,
+    conditions: HashMap<(String, u32), String>,
 }
 
 impl BreakpointStore {
@@ -17,15 +18,56 @@ impl BreakpointStore {
         let key = normalize_path_key(path);
         let entry = self
             .by_key
-            .entry(key)
+            .entry(key.clone())
             .or_insert_with(|| (path.to_path_buf(), BTreeSet::new()));
         if entry.1.contains(&line_1) {
             entry.1.remove(&line_1);
+            self.conditions.remove(&(key, line_1));
             false
         } else {
             entry.1.insert(line_1);
             true
         }
+    }
+
+    /// Sets or clears a conditional expression for a breakpoint (auto-creating it if absent).
+    pub fn set_condition(&mut self, path: &Path, line_1: u32, condition: Option<String>) {
+        let key = normalize_path_key(path);
+        let entry = self
+            .by_key
+            .entry(key.clone())
+            .or_insert_with(|| (path.to_path_buf(), BTreeSet::new()));
+        entry.1.insert(line_1);
+        match condition
+            .map(|c| c.trim().to_string())
+            .filter(|c| !c.is_empty())
+        {
+            Some(cond) => {
+                self.conditions.insert((key, line_1), cond);
+            }
+            None => {
+                self.conditions.remove(&(key, line_1));
+            }
+        }
+    }
+
+    pub fn condition(&self, path: &Path, line_1: u32) -> Option<&str> {
+        let key = normalize_path_key(path);
+        self.conditions.get(&(key, line_1)).map(String::as_str)
+    }
+
+    pub fn conditions_for(&self, path: &Path) -> HashMap<u32, String> {
+        let key = normalize_path_key(path);
+        self.conditions
+            .iter()
+            .filter_map(|((k, line), cond)| {
+                if k == &key {
+                    Some((*line, cond.clone()))
+                } else {
+                    None
+                }
+            })
+            .collect()
     }
 
     pub fn has(&self, path: &Path, line_1: u32) -> bool {
@@ -80,5 +122,11 @@ mod tests {
         assert!(!store.toggle(p, 10));
         assert!(!store.has(p, 10));
         assert_eq!(store.lines_for(p), vec![4]);
+
+        store.set_condition(p, 4, Some("count > 10".to_string()));
+        assert_eq!(store.condition(p, 4), Some("count > 10"));
+        assert_eq!(store.conditions_for(p).len(), 1);
+        store.set_condition(p, 4, None);
+        assert_eq!(store.condition(p, 4), None);
     }
 }

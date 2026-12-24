@@ -9,7 +9,7 @@ set -euo pipefail
 #   curl -fsSL https://raw.githubusercontent.com/Mehmetaydin-sudo/Formix/main/scripts/install-macos.sh | bash
 
 REPO="Mehmetaydin-sudo/Formix"
-VERSION="${FORMIX_VERSION:-v1.3.0}"
+VERSION="${FORMIX_VERSION:-v1.4.0}"
 TARBALL="formix-macos-arm64.tar.gz"
 BASE_URL="https://github.com/${REPO}/releases/download/${VERSION}"
 TAR_URL="${BASE_URL}/${TARBALL}"

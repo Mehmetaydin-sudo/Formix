@@ -228,8 +228,80 @@ fn render_designer_rs(
         out,
         "    pub const WINDOW_SIZE: [f32; 2] = [{width:.1}, {height:.1}];"
     );
+    let _ = writeln!(
+        out,
+        "    pub const TOKEN_PRIMARY_RGB: [u8; 3] = [{}, {}, {}];",
+        doc.tokens.primary_color[0], doc.tokens.primary_color[1], doc.tokens.primary_color[2]
+    );
+    let _ = writeln!(
+        out,
+        "    pub const TOKEN_BORDER_RADIUS: f32 = {:.1};",
+        doc.tokens.border_radius
+    );
+
+    let mut descendants = Vec::new();
+    crate::util::collect_descendants(&doc.root, &mut descendants);
+    let validated: Vec<&&WidgetNode> = descendants
+        .iter()
+        .filter(|w| !w.validation.is_empty())
+        .collect();
+    let _ = writeln!(out, "    pub fn validate(&self) -> Vec<String> {{");
+    let _ = writeln!(out, "        let mut errors = Vec::new();");
+    for w in &validated {
+        if matches!(
+            w.kind,
+            WidgetKind::TextBox
+                | WidgetKind::TextArea
+                | WidgetKind::PasswordBox
+                | WidgetKind::DatePicker
+        ) {
+            let fname = rust_field_name(&w.id);
+            if w.validation.required {
+                let msg = if w.validation.error_message.is_empty() {
+                    format!("{} is required.", escape_string_literal(&w.id))
+                } else {
+                    escape_string_literal(&w.validation.error_message)
+                };
+                let _ = writeln!(
+                    out,
+                    "        if self.{fname}.trim().is_empty() {{ errors.push(\"{msg}\".to_string()); }}"
+                );
+            }
+            if let Some(min) = w.validation.min_length {
+                let label = escape_string_literal(&w.id);
+                let _ = writeln!(
+                    out,
+                    "        if self.{fname}.trim().chars().count() < {min} {{ errors.push(\"{label} must be at least {min} characters.\".to_string()); }}"
+                );
+            }
+        }
+    }
+    let _ = writeln!(out, "        errors");
+    let _ = writeln!(out, "    }}");
     let _ = writeln!(out, "}}");
     let _ = writeln!(out);
+
+    let model_fields = doc.effective_model_fields();
+    if !model_fields.is_empty() {
+        let _ = writeln!(
+            out,
+            "/// Typed data model generated from Formix `model_fields` / `bind_field`."
+        );
+        let _ = writeln!(out, "#[derive(Debug, Clone, Default)]");
+        let _ = writeln!(out, "pub struct {struct_name}Model {{");
+        for f in &model_fields {
+            let fname = rust_field_name(&f.name);
+            let ty = match f.field_type {
+                ide_designer::ModelFieldType::String => "String",
+                ide_designer::ModelFieldType::Int => "i64",
+                ide_designer::ModelFieldType::Float => "f32",
+                ide_designer::ModelFieldType::Bool => "bool",
+            };
+            let _ = writeln!(out, "    pub {fname}: {ty},");
+        }
+        let _ = writeln!(out, "}}");
+        let _ = writeln!(out);
+    }
 
     let _ = writeln!(out, "impl Default for {struct_name}State {{");
     let _ = writeln!(out, "    fn default() -> Self {{");

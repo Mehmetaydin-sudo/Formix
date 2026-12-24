@@ -1,0 +1,9 @@
+name = "Flutter (Dart)"
+extensions = [".dart"]
+treesitter_grammar = "dart"
+lsp_command = "dart"
+lsp_args = ["language-server", "--protocol=lsp"]
+build_command = "flutter analyze"
+run_command = "flutter run"
+supports_designer = true
+codegen_target = "flutter_dart"

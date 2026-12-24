@@ -1,6 +1,7 @@
 pub mod components;
 pub mod document;
 pub mod error;
+pub mod export;
 pub mod html_import;
 pub mod prompt_gen;
 pub mod schema;
@@ -12,12 +13,17 @@ pub use document::{
     SnapGuide, WidgetOutlineEntry,
 };
 pub use error::DesignerError;
+pub use export::{export_design_to_markdown, export_design_to_svg};
 pub use html_import::import_html_to_form;
-pub use prompt_gen::{generate_form_from_prompt, parse_ai_form_json, AI_FORM_SYSTEM_PROMPT};
+pub use prompt_gen::{
+    build_refine_user_prompt, generate_form_from_prompt, parse_ai_form_json,
+    refine_form_from_prompt, AI_FORM_REFINE_SYSTEM_PROMPT, AI_FORM_SYSTEM_PROMPT,
+    AI_FORM_VISION_SYSTEM_PROMPT,
+};
 pub use schema::{
-    default_event_handler_name, is_valid_widget_id, snap_to_grid, AnchorFlags, DockMode,
-    FormDesign, GridProps, LayoutProps, ModelField, ModelFieldType, Orientation, StackPanelProps,
-    ToolboxCategory, UiNode, WidgetKind, WidgetNode, WidgetStyle,
+    default_event_handler_name, is_valid_widget_id, snap_to_grid, AnchorFlags, DesignTokens,
+    DockMode, FormDesign, GridProps, LayoutProps, ModelField, ModelFieldType, Orientation,
+    StackPanelProps, ToolboxCategory, UiNode, ValidationRule, WidgetKind, WidgetNode, WidgetStyle,
 };
 pub use templates::{build_form_template, FormTemplateKind};
 
@@ -284,5 +290,46 @@ mod tests {
             .find_widget_canvas_rect(&child_in_tab)
             .expect("tab child rect");
         assert!(tab_child_rect.y >= tab_rect.y + 26.0);
+    }
+
+    #[test]
+    fn supports_lock_visibility_z_order_tab_order_and_validation_rules() {
+        let mut doc = DesignerDocument::new_empty("LayerTest");
+        doc.design.snap_to_grid = false;
+        let b1 = doc.add_widget_at(WidgetKind::TextBox, 100.0, 60.0);
+        let b2 = doc.add_widget_at(WidgetKind::Button, 100.0, 120.0);
+
+        assert!(doc.toggle_lock(&b1));
+        assert!(doc.is_widget_locked(&b1));
+        assert!(doc.toggle_visibility(&b2));
+        let b2_rect = doc.find_widget_canvas_rect(&b2).expect("b2 rect");
+        assert_ne!(
+            doc.hit_test(b2_rect.center_x(), b2_rect.center_y()),
+            Some(b2.clone())
+        );
+
+        assert!(doc.toggle_visibility(&b2));
+        let assigned = doc.auto_assign_tab_order();
+        assert_eq!(assigned, 2);
+        assert_eq!(doc.find_widget(&b1).and_then(|w| w.tab_index), Some(1));
+        assert_eq!(doc.find_widget(&b2).and_then(|w| w.tab_index), Some(2));
+
+        doc.select(Some(b2.clone()));
+        assert!(doc.move_selected_backward());
+        assert_eq!(doc.design.root.children[0].id, b2);
+        assert!(doc.move_selected_forward());
+        assert_eq!(doc.design.root.children[1].id, b2);
+
+        let rule = ValidationRule {
+            required: true,
+            min_length: Some(5),
+            max_length: Some(20),
+            pattern: "@".to_string(),
+            error_message: String::new(),
+        };
+        assert!(rule.validate_text("", "Email").is_err());
+        assert!(rule.validate_text("abc", "Email").is_err());
+        assert!(rule.validate_text("noatsign", "Email").is_err());
+        assert!(rule.validate_text("hi@formix.dev", "Email").is_ok());
     }
 }

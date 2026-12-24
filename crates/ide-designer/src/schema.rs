@@ -507,6 +507,177 @@ impl Default for LayoutProps {
 }
 
 /// Optional visual styling attached to a widget node.
+/// Per-widget form validation rules evaluated in Live Preview and emitted by code generators.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct ValidationRule {
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub required: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub min_length: Option<usize>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_length: Option<usize>,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub pattern: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub error_message: String,
+}
+
+impl ValidationRule {
+    pub fn is_empty(&self) -> bool {
+        !self.required
+            && self.min_length.is_none()
+            && self.max_length.is_none()
+            && self.pattern.is_empty()
+            && self.error_message.is_empty()
+    }
+
+    /// Validates a text value against this rule, returning `Err(message)` on violation.
+    pub fn validate_text(&self, value: &str, field_label: &str) -> Result<(), String> {
+        let trimmed = value.trim();
+        let fallback = |default_msg: String| {
+            if self.error_message.trim().is_empty() {
+                default_msg
+            } else {
+                self.error_message.clone()
+            }
+        };
+        if self.required && trimmed.is_empty() {
+            return Err(fallback(format!("{field_label} is required.")));
+        }
+        if !trimmed.is_empty() {
+            let char_len = trimmed.chars().count();
+            if let Some(min) = self.min_length {
+                if char_len < min {
+                    return Err(fallback(format!(
+                        "{field_label} must be at least {min} characters."
+                    )));
+                }
+            }
+            if let Some(max) = self.max_length {
+                if char_len > max {
+                    return Err(fallback(format!(
+                        "{field_label} must be at most {max} characters."
+                    )));
+                }
+            }
+            if !self.pattern.trim().is_empty() {
+                // Lightweight built-in checks for common patterns without heavy dependencies
+                let pat = self.pattern.trim();
+                let matches = if pat.contains('@') {
+                    trimmed.contains('@') && trimmed.contains('.')
+                } else if pat == "^[0-9]+$" || pat == r"^\d+$" {
+                    trimmed.chars().all(|c| c.is_ascii_digit())
+                } else {
+                    trimmed.contains(pat.trim_matches(|c| c == '^' || c == '$'))
+                };
+                if !matches {
+                    return Err(fallback(format!("{field_label} format is invalid.")));
+                }
+            }
+        }
+        Ok(())
+    }
+}
+
+/// Global design tokens applied across the form canvas, Live Preview, and generated targets.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct DesignTokens {
+    #[serde(default = "default_primary_color")]
+    pub primary_color: [u8; 3],
+    #[serde(default = "default_surface_color")]
+    pub surface_color: [u8; 3],
+    #[serde(default = "default_text_color")]
+    pub text_color: [u8; 3],
+    #[serde(default = "default_accent_color")]
+    pub accent_color: [u8; 3],
+    #[serde(default = "default_danger_color")]
+    pub danger_color: [u8; 3],
+    #[serde(default = "default_font_family")]
+    pub font_family: String,
+    #[serde(default = "default_font_size")]
+    pub font_size_base: f32,
+    #[serde(default = "default_border_radius")]
+    pub border_radius: f32,
+    #[serde(default = "default_spacing")]
+    pub spacing_unit: f32,
+}
+
+impl Default for DesignTokens {
+    fn default() -> Self {
+        Self {
+            primary_color: default_primary_color(),
+            surface_color: default_surface_color(),
+            text_color: default_text_color(),
+            accent_color: default_accent_color(),
+            danger_color: default_danger_color(),
+            font_family: default_font_family(),
+            font_size_base: default_font_size(),
+            border_radius: default_border_radius(),
+            spacing_unit: default_spacing(),
+        }
+    }
+}
+
+impl DesignTokens {
+    pub fn is_default(&self) -> bool {
+        *self == Self::default()
+    }
+
+    pub fn rgb_hex(rgb: [u8; 3]) -> String {
+        format!("#{:02X}{:02X}{:02X}", rgb[0], rgb[1], rgb[2])
+    }
+
+    pub fn dark_preset() -> Self {
+        Self {
+            primary_color: [59, 130, 246],
+            surface_color: [24, 28, 36],
+            text_color: [232, 238, 248],
+            accent_color: [16, 185, 129],
+            danger_color: [239, 68, 68],
+            ..Self::default()
+        }
+    }
+
+    pub fn light_preset() -> Self {
+        Self {
+            primary_color: [37, 99, 235],
+            surface_color: [248, 250, 252],
+            text_color: [15, 23, 42],
+            accent_color: [5, 150, 105],
+            danger_color: [220, 38, 38],
+            ..Self::default()
+        }
+    }
+}
+
+fn default_primary_color() -> [u8; 3] {
+    [59, 130, 246]
+}
+
+fn default_surface_color() -> [u8; 3] {
+    [30, 34, 44]
+}
+
+fn default_text_color() -> [u8; 3] {
+    [226, 232, 240]
+}
+
+fn default_accent_color() -> [u8; 3] {
+    [16, 185, 129]
+}
+
+fn default_danger_color() -> [u8; 3] {
+    [239, 68, 68]
+}
+
+fn default_font_family() -> String {
+    "Inter, Segoe UI, sans-serif".to_string()
+}
+
+fn default_border_radius() -> f32 {
+    6.0
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct WidgetStyle {
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -599,6 +770,16 @@ pub struct WidgetNode {
     pub style: WidgetStyle,
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub bind_field: String,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub locked: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tab_index: Option<u32>,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub accessible_name: String,
+    #[serde(default, skip_serializing_if = "ValidationRule::is_empty")]
+    pub validation: ValidationRule,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub image_path: String,
     #[serde(default)]
     pub events: BTreeMap<String, String>,
     #[serde(default)]
@@ -682,6 +863,11 @@ impl WidgetNode {
             layout_props: LayoutProps::default(),
             style: WidgetStyle::default(),
             bind_field: String::new(),
+            locked: false,
+            tab_index: None,
+            accessible_name: String::new(),
+            validation: ValidationRule::default(),
+            image_path: String::new(),
             events: BTreeMap::new(),
             children: Vec::new(),
         }
@@ -728,6 +914,8 @@ pub struct FormDesign {
     pub snap_to_grid: bool,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub model_fields: Vec<ModelField>,
+    #[serde(default, skip_serializing_if = "DesignTokens::is_default")]
+    pub tokens: DesignTokens,
     pub root: WidgetNode,
 }
 
@@ -742,8 +930,19 @@ impl FormDesign {
             grid_size: default_grid_size(),
             snap_to_grid: true,
             model_fields: Vec::new(),
+            tokens: DesignTokens::default(),
             root,
         }
+    }
+
+    /// Returns all model fields explicitly defined in `model_fields` plus any additional fields
+    /// inferred from `bind_field` attributes on widgets (deduplicated, preserving order).
+    pub fn effective_model_fields(&self) -> Vec<ModelField> {
+        let mut out = self.model_fields.clone();
+        let mut seen: std::collections::HashSet<String> =
+            out.iter().map(|f| f.name.clone()).collect();
+        collect_inferred_fields(&self.root, &mut seen, &mut out);
+        out
     }
 
     pub fn to_json_pretty(&self) -> Result<String, DesignerError> {
@@ -752,6 +951,43 @@ impl FormDesign {
 
     pub fn from_json(raw: &str) -> Result<Self, DesignerError> {
         Ok(serde_json::from_str(raw)?)
+    }
+}
+
+fn collect_inferred_fields(
+    node: &WidgetNode,
+    seen: &mut std::collections::HashSet<String>,
+    out: &mut Vec<ModelField>,
+) {
+    let raw = node.bind_field.trim();
+    if !raw.is_empty() {
+        let name = raw.strip_prefix("model.").unwrap_or(raw).trim().to_string();
+        if !name.is_empty() && seen.insert(name.clone()) {
+            let (field_type, default_value) = match node.kind {
+                WidgetKind::CheckBox
+                | WidgetKind::RadioButton
+                | WidgetKind::ToggleSwitch
+                | WidgetKind::ToggleButton => (
+                    ModelFieldType::Bool,
+                    if node.checked { "true" } else { "false" }.to_string(),
+                ),
+                WidgetKind::Slider | WidgetKind::ProgressBar => {
+                    (ModelFieldType::Float, format!("{}", node.value))
+                }
+                WidgetKind::NumericUpDown | WidgetKind::ComboBox | WidgetKind::ListBox => {
+                    (ModelFieldType::Int, format!("{}", node.selected_index))
+                }
+                _ => (ModelFieldType::String, node.text.clone()),
+            };
+            out.push(ModelField {
+                name,
+                field_type,
+                default_value,
+            });
+        }
+    }
+    for child in &node.children {
+        collect_inferred_fields(child, seen, out);
     }
 }
 

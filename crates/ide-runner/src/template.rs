@@ -218,6 +218,86 @@ pub fn detect_project_steps(
         return Ok(Some(steps));
     }
 
+    // 5. React / Vite / Node web project (`package.json` in workspace root)
+    if project_dir.join("package.json").is_file() {
+        let npm_exe = if cfg!(windows) { "npm.cmd" } else { "npm" };
+        let steps = if also_run {
+            vec![(
+                "Dev Server (npm run dev)".to_string(),
+                ResolvedCommand {
+                    program: npm_exe.to_string(),
+                    args: vec!["run".to_string(), "dev".to_string()],
+                },
+            )]
+        } else {
+            vec![(
+                "Derle (npm run build)".to_string(),
+                ResolvedCommand {
+                    program: npm_exe.to_string(),
+                    args: vec!["run".to_string(), "build".to_string()],
+                },
+            )]
+        };
+        return Ok(Some(steps));
+    }
+
+    // 6. Flutter / Dart project (`pubspec.yaml` in workspace root)
+    if project_dir.join("pubspec.yaml").is_file() {
+        let flutter_exe = if cfg!(windows) {
+            "flutter.bat"
+        } else {
+            "flutter"
+        };
+        let steps = if also_run {
+            vec![(
+                "Çalıştır (Flutter)".to_string(),
+                ResolvedCommand {
+                    program: flutter_exe.to_string(),
+                    args: vec!["run".to_string()],
+                },
+            )]
+        } else {
+            vec![(
+                "Analiz (Flutter)".to_string(),
+                ResolvedCommand {
+                    program: flutter_exe.to_string(),
+                    args: vec!["analyze".to_string()],
+                },
+            )]
+        };
+        return Ok(Some(steps));
+    }
+
+    // 7. Static HTML5 / Web project (`index.html` or `main_form.html`)
+    if project_dir.join("index.html").is_file() || has_file_with_extension(project_dir, "html") {
+        let py_exe = if cfg!(windows) { "python" } else { "python3" };
+        let steps = if also_run {
+            vec![(
+                "Web Önizleme Sunucusu (http://localhost:8080)".to_string(),
+                ResolvedCommand {
+                    program: py_exe.to_string(),
+                    args: vec![
+                        "-m".to_string(),
+                        "http.server".to_string(),
+                        "8080".to_string(),
+                    ],
+                },
+            )]
+        } else {
+            vec![(
+                "Web Dosya Kontrolü".to_string(),
+                ResolvedCommand {
+                    program: py_exe.to_string(),
+                    args: vec![
+                        "-c".to_string(),
+                        "import glob; print('HTML files:', glob.glob('*.html'))".to_string(),
+                    ],
+                },
+            )]
+        };
+        return Ok(Some(steps));
+    }
+
     Ok(None)
 }
 
@@ -471,5 +551,34 @@ mod tests {
         assert_eq!(rs_run[0].1.program, "cargo");
         assert_eq!(rs_run[0].1.args, vec!["run"]);
         let _ = std::fs::remove_dir_all(&rs_dir);
+
+        let react_dir = std::env::temp_dir().join(format!("formix_runner_react_{nanos}"));
+        let _ = std::fs::create_dir_all(&react_dir);
+        std::fs::write(react_dir.join("package.json"), "{}").expect("write package.json");
+        let react_run = detect_project_steps(&react_dir, true)
+            .expect("detect react")
+            .expect("some react");
+        assert!(react_run[0].1.program.starts_with("npm"));
+        assert_eq!(react_run[0].1.args, vec!["run", "dev"]);
+        let _ = std::fs::remove_dir_all(&react_dir);
+
+        let flutter_dir = std::env::temp_dir().join(format!("formix_runner_flutter_{nanos}"));
+        let _ = std::fs::create_dir_all(&flutter_dir);
+        std::fs::write(flutter_dir.join("pubspec.yaml"), "name: demo\n").expect("write pubspec");
+        let fl_run = detect_project_steps(&flutter_dir, true)
+            .expect("detect flutter")
+            .expect("some flutter");
+        assert!(fl_run[0].1.program.starts_with("flutter"));
+        assert_eq!(fl_run[0].1.args, vec!["run"]);
+        let _ = std::fs::remove_dir_all(&flutter_dir);
+
+        let web_dir = std::env::temp_dir().join(format!("formix_runner_web_{nanos}"));
+        let _ = std::fs::create_dir_all(&web_dir);
+        std::fs::write(web_dir.join("index.html"), "<html></html>").expect("write index.html");
+        let web_run = detect_project_steps(&web_dir, true)
+            .expect("detect web")
+            .expect("some web");
+        assert!(web_run[0].1.args.contains(&"http.server".to_string()));
+        let _ = std::fs::remove_dir_all(&web_dir);
     }
 }

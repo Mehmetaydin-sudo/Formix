@@ -97,6 +97,19 @@ pub struct LspWorkspaceEdit {
     pub changes: HashMap<PathBuf, Vec<LspTextEdit>>,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LspCodeAction {
+    pub title: String,
+    pub kind: Option<String>,
+    pub edit: Option<LspWorkspaceEdit>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LspSignatureHelp {
+    pub label: String,
+    pub active_parameter: Option<usize>,
+}
+
 /// Asynchronous events pushed from LSP server tasks back to the UI thread.
 #[derive(Debug, Clone)]
 pub enum LspEvent {
@@ -115,6 +128,16 @@ pub enum LspEvent {
     },
     Definition {
         locations: Vec<LspLocation>,
+    },
+    References {
+        locations: Vec<LspLocation>,
+    },
+    CodeActions {
+        file: PathBuf,
+        actions: Vec<LspCodeAction>,
+    },
+    SignatureHelp {
+        help: Option<LspSignatureHelp>,
     },
     RenameEdits {
         edit: LspWorkspaceEdit,
@@ -153,6 +176,18 @@ enum ServerCommand {
         path: PathBuf,
         position: LspPosition,
     },
+    References {
+        path: PathBuf,
+        position: LspPosition,
+    },
+    CodeAction {
+        path: PathBuf,
+        range: LspRange,
+    },
+    SignatureHelp {
+        path: PathBuf,
+        position: LspPosition,
+    },
     Rename {
         path: PathBuf,
         position: LspPosition,
@@ -168,6 +203,9 @@ enum ServerCommand {
 enum PendingRequest {
     Completion { request_id: u64, file: PathBuf },
     Definition,
+    References,
+    CodeAction { file: PathBuf },
+    SignatureHelp,
     Rename,
     Formatting { file: PathBuf },
 }
@@ -350,6 +388,44 @@ impl LspManager {
             return false;
         };
         tx.send(ServerCommand::Formatting { path, tab_size })
+            .is_ok()
+    }
+
+    pub fn request_references(
+        &mut self,
+        profile: &LanguageProfile,
+        path: PathBuf,
+        position: LspPosition,
+    ) -> bool {
+        let Some(tx) = self.ensure_server(profile) else {
+            return false;
+        };
+        tx.send(ServerCommand::References { path, position })
+            .is_ok()
+    }
+
+    pub fn request_code_actions(
+        &mut self,
+        profile: &LanguageProfile,
+        path: PathBuf,
+        range: LspRange,
+    ) -> bool {
+        let Some(tx) = self.ensure_server(profile) else {
+            return false;
+        };
+        tx.send(ServerCommand::CodeAction { path, range }).is_ok()
+    }
+
+    pub fn request_signature_help(
+        &mut self,
+        profile: &LanguageProfile,
+        path: PathBuf,
+        position: LspPosition,
+    ) -> bool {
+        let Some(tx) = self.ensure_server(profile) else {
+            return false;
+        };
+        tx.send(ServerCommand::SignatureHelp { path, position })
             .is_ok()
     }
 
@@ -582,6 +658,18 @@ async fn run_lsp_server_task(
                                 let locations = parse_definition_response(&msg);
                                 let _ = event_tx.send(LspEvent::Definition { locations });
                             }
+                            PendingRequest::References => {
+                                let locations = parse_definition_response(&msg);
+                                let _ = event_tx.send(LspEvent::References { locations });
+                            }
+                            PendingRequest::CodeAction { file } => {
+                                let actions = parse_code_actions_response(&msg);
+                                let _ = event_tx.send(LspEvent::CodeActions { file, actions });
+                            }
+                            PendingRequest::SignatureHelp => {
+                                let help = parse_signature_help_response(&msg);
+                                let _ = event_tx.send(LspEvent::SignatureHelp { help });
+                            }
                             PendingRequest::Rename => {
                                 let edit = parse_workspace_edit_response(&msg);
                                 let _ = event_tx.send(LspEvent::RenameEdits { edit });
@@ -771,6 +859,53 @@ async fn handle_server_command(
                         "tabSize": tab_size.max(1),
                         "insertSpaces": true
                     }
+                }
+            })
+        }
+        ServerCommand::References { path, position } => {
+            let rpc_id = *next_rpc_id;
+            *next_rpc_id = next_rpc_id.saturating_add(1);
+            pending_requests.insert(rpc_id, PendingRequest::References);
+            json!({
+                "jsonrpc": "2.0",
+                "id": rpc_id,
+                "method": "textDocument/references",
+                "params": {
+                    "textDocument": { "uri": path_to_file_uri(&path) },
+                    "position": { "line": position.line, "character": position.character },
+                    "context": { "includeDeclaration": true }
+                }
+            })
+        }
+        ServerCommand::CodeAction { path, range } => {
+            let rpc_id = *next_rpc_id;
+            *next_rpc_id = next_rpc_id.saturating_add(1);
+            pending_requests.insert(rpc_id, PendingRequest::CodeAction { file: path.clone() });
+            json!({
+                "jsonrpc": "2.0",
+                "id": rpc_id,
+                "method": "textDocument/codeAction",
+                "params": {
+                    "textDocument": { "uri": path_to_file_uri(&path) },
+                    "range": {
+                        "start": { "line": range.start.line, "character": range.start.character },
+                        "end": { "line": range.end.line, "character": range.end.character }
+                    },
+                    "context": { "diagnostics": [] }
+                }
+            })
+        }
+        ServerCommand::SignatureHelp { path, position } => {
+            let rpc_id = *next_rpc_id;
+            *next_rpc_id = next_rpc_id.saturating_add(1);
+            pending_requests.insert(rpc_id, PendingRequest::SignatureHelp);
+            json!({
+                "jsonrpc": "2.0",
+                "id": rpc_id,
+                "method": "textDocument/signatureHelp",
+                "params": {
+                    "textDocument": { "uri": path_to_file_uri(&path) },
+                    "position": { "line": position.line, "character": position.character }
                 }
             })
         }
@@ -973,6 +1108,48 @@ fn parse_workspace_edit_response(msg: &Value) -> LspWorkspaceEdit {
     }
 
     edit
+}
+
+fn parse_workspace_edit_value(result: &Value) -> LspWorkspaceEdit {
+    let wrapped = json!({ "result": result });
+    parse_workspace_edit_response(&wrapped)
+}
+
+fn parse_code_actions_response(msg: &Value) -> Vec<LspCodeAction> {
+    let Some(arr) = msg.get("result").and_then(Value::as_array) else {
+        return Vec::new();
+    };
+    arr.iter()
+        .filter_map(|item| {
+            let title = item.get("title")?.as_str()?.to_string();
+            let kind = item
+                .get("kind")
+                .and_then(Value::as_str)
+                .map(ToString::to_string);
+            let edit = item.get("edit").map(parse_workspace_edit_value);
+            Some(LspCodeAction { title, kind, edit })
+        })
+        .collect()
+}
+
+fn parse_signature_help_response(msg: &Value) -> Option<LspSignatureHelp> {
+    let result = msg.get("result")?;
+    let sigs = result.get("signatures")?.as_array()?;
+    let active_sig = result
+        .get("activeSignature")
+        .and_then(Value::as_u64)
+        .unwrap_or(0) as usize;
+    let sig = sigs.get(active_sig).or_else(|| sigs.first())?;
+    let label = sig.get("label")?.as_str()?.to_string();
+    let active_parameter = result
+        .get("activeParameter")
+        .or_else(|| sig.get("activeParameter"))
+        .and_then(Value::as_u64)
+        .map(|n| n as usize);
+    Some(LspSignatureHelp {
+        label,
+        active_parameter,
+    })
 }
 
 /// Applies a set of LSP `TextEdit`s to `source` in reverse offset order so earlier ranges

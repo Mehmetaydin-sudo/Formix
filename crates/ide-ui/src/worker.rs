@@ -5,14 +5,16 @@ use ide_codegen::{
 };
 use ide_core::{AiProvider, Notification, UiLanguage};
 use ide_designer::{
-    generate_form_from_prompt, parse_ai_form_json, FormDesign, AI_FORM_SYSTEM_PROMPT,
+    build_refine_user_prompt, generate_form_from_prompt, parse_ai_form_json,
+    refine_form_from_prompt, FormDesign, AI_FORM_REFINE_SYSTEM_PROMPT, AI_FORM_SYSTEM_PROMPT,
+    AI_FORM_VISION_SYSTEM_PROMPT,
 };
 use ide_editor::{HighlightSpan, TabId, TextEditDelta, TreeSitterHighlighter};
 use ide_fs::{
     create_file, index_workspace_files, read_file_to_string, scan_directory, search_workspace,
     write_string_to_file, FsNode, IndexedFile, SearchMatch, SearchOptions, TreeOptions,
 };
-use ide_git::{GitBranch, GitDiff, GitError, GitStatus};
+use ide_git::{GitBranch, GitDiff, GitError, GitStatus, GutterDiffKind};
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU8, Ordering};
@@ -73,6 +75,8 @@ pub enum WorkerCommand {
         endpoint: String,
         model: String,
         api_key: String,
+        base_design: Option<Box<FormDesign>>,
+        reference_image: Option<PathBuf>,
     },
 }
 
@@ -327,9 +331,19 @@ impl BackgroundWorker {
                     endpoint,
                     model,
                     api_key,
+                    base_design,
+                    reference_image,
                 } => {
                     let (design, note) = generate_ai_form_blocking(
-                        &prompt, &form_name, provider, &endpoint, &model, &api_key, lang,
+                        &prompt,
+                        &form_name,
+                        provider,
+                        &endpoint,
+                        &model,
+                        &api_key,
+                        base_design.as_deref(),
+                        reference_image.as_deref(),
+                        lang,
                     );
                     let _ = tx.send(WorkerEvent::AiFormGenerated {
                         design: Box::new(design),
@@ -343,6 +357,7 @@ impl BackgroundWorker {
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn generate_ai_form_blocking(
     prompt: &str,
     form_name: &str,
@@ -350,20 +365,43 @@ fn generate_ai_form_blocking(
     endpoint: &str,
     model: &str,
     api_key: &str,
+    base_design: Option<&FormDesign>,
+    reference_image: Option<&std::path::Path>,
     lang: UiLanguage,
 ) -> (FormDesign, String) {
+    let offline_fallback = || match base_design {
+        Some(existing) => refine_form_from_prompt(existing, prompt),
+        None => generate_form_from_prompt(prompt, form_name),
+    };
+
     if provider == AiProvider::Offline {
-        let design = generate_form_from_prompt(prompt, form_name);
-        let note = lang
-            .t(
+        let design = offline_fallback();
+        let note = if base_design.is_some() {
+            lang.t(
+                "Refined current form offline! Review changes or press Undo (Ctrl+Z).",
+                "Mevcut form çevrimdışı güncellendi! Değişiklikleri inceleyin veya Geri Al (Ctrl+Z) yapın.",
+            )
+            .to_string()
+        } else {
+            lang.t(
                 "Generated visual form offline! Save or press Generate Code to export.",
                 "Çevrimdışı görsel form oluşturuldu! Kodu üretmek için kaydedin veya Kod Üret'e basın.",
             )
-            .to_string();
+            .to_string()
+        };
         return (design, note);
     }
 
-    match call_llm_for_form_blocking(prompt, form_name, provider, endpoint, model, api_key) {
+    match call_llm_for_form_blocking(
+        prompt,
+        form_name,
+        provider,
+        endpoint,
+        model,
+        api_key,
+        base_design,
+        reference_image,
+    ) {
         Ok(design) => {
             let note = match lang {
                 UiLanguage::English => {
@@ -380,15 +418,13 @@ fn generate_ai_form_blocking(
                 "AI provider {:?} failed ({err}); falling back to offline form generator",
                 provider
             );
-            let design = generate_form_from_prompt(prompt, form_name);
+            let design = offline_fallback();
             let note = match lang {
                 UiLanguage::English => {
-                    format!("LLM unavailable ({err}); generated form with built-in offline engine.")
+                    format!("LLM unavailable ({err}); applied built-in offline engine.")
                 }
                 UiLanguage::Turkish => {
-                    format!(
-                        "LLM kullanılamadı ({err}); yerleşik çevrimdışı motorla form oluşturuldu."
-                    )
+                    format!("LLM kullanılamadı ({err}); yerleşik çevrimdışı motor uygulandı.")
                 }
             };
             (design, note)
@@ -396,6 +432,7 @@ fn generate_ai_form_blocking(
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn call_llm_for_form_blocking(
     prompt: &str,
     form_name: &str,
@@ -403,6 +440,8 @@ fn call_llm_for_form_blocking(
     endpoint: &str,
     model: &str,
     api_key: &str,
+    base_design: Option<&FormDesign>,
+    reference_image: Option<&std::path::Path>,
 ) -> Result<FormDesign, String> {
     let curl = if cfg!(target_os = "windows") {
         "curl.exe"
@@ -419,18 +458,51 @@ fn call_llm_for_form_blocking(
     } else {
         endpoint.trim()
     };
-    let user_prompt =
-        format!("Create a Formix FormDesign JSON named \"{form_name}\" for this request: {prompt}");
+
+    let encoded_img: Option<(String, String)> = reference_image.and_then(|img_path| {
+        let bytes = std::fs::read(img_path).ok()?;
+        if bytes.is_empty() || bytes.len() > 8 * 1024 * 1024 {
+            return None;
+        }
+        let mime = match img_path
+            .extension()
+            .and_then(|s| s.to_str())
+            .map(|s| s.to_ascii_lowercase())
+            .as_deref()
+        {
+            Some("jpg") | Some("jpeg") => "image/jpeg",
+            Some("webp") => "image/webp",
+            _ => "image/png",
+        };
+        Some((mime.to_string(), encode_base64(&bytes)))
+    });
+
+    let system_prompt = if encoded_img.is_some() {
+        AI_FORM_VISION_SYSTEM_PROMPT
+    } else if base_design.is_some() {
+        AI_FORM_REFINE_SYSTEM_PROMPT
+    } else {
+        AI_FORM_SYSTEM_PROMPT
+    };
+
+    let user_prompt = if let Some(existing) = base_design {
+        build_refine_user_prompt(existing, prompt)
+    } else {
+        format!("Create a Formix FormDesign JSON named \"{form_name}\" for this request: {prompt}")
+    };
 
     let (url, body_json, auth_header) = match provider {
         AiProvider::Ollama => {
-            let body = serde_json::json!({
+            let mut body = serde_json::json!({
                 "model": effective_model,
-                "system": AI_FORM_SYSTEM_PROMPT,
+                "system": system_prompt,
                 "prompt": user_prompt,
                 "format": "json",
                 "stream": false
             });
+            if let Some((_, b64)) = &encoded_img {
+                body["images"] = serde_json::json!([b64]);
+            }
             (effective_endpoint.to_string(), body.to_string(), None)
         }
         AiProvider::Gemini => {
@@ -443,9 +515,15 @@ fn call_llm_for_form_blocking(
             };
             let base = effective_endpoint.trim_end_matches('/');
             let url = format!("{base}/{effective_model}:generateContent?key={key}");
+            let mut parts = vec![serde_json::json!({ "text": user_prompt })];
+            if let Some((mime, b64)) = &encoded_img {
+                parts.push(serde_json::json!({
+                    "inlineData": { "mimeType": mime, "data": b64 }
+                }));
+            }
             let body = serde_json::json!({
-                "systemInstruction": { "parts": [{ "text": AI_FORM_SYSTEM_PROMPT }] },
-                "contents": [{ "parts": [{ "text": user_prompt }] }],
+                "systemInstruction": { "parts": [{ "text": system_prompt }] },
+                "contents": [{ "parts": parts }],
                 "generationConfig": { "responseMimeType": "application/json" }
             });
             (url, body.to_string(), None)
@@ -458,12 +536,20 @@ fn call_llm_for_form_blocking(
                     "Missing OpenAI API key (set in Settings or OPENAI_API_KEY)".to_string()
                 })?
             };
+            let user_content = if let Some((mime, b64)) = &encoded_img {
+                serde_json::json!([
+                    { "type": "text", "text": user_prompt },
+                    { "type": "image_url", "image_url": { "url": format!("data:{mime};base64,{b64}") } }
+                ])
+            } else {
+                serde_json::json!(user_prompt)
+            };
             let body = serde_json::json!({
                 "model": effective_model,
                 "response_format": { "type": "json_object" },
                 "messages": [
-                    { "role": "system", "content": AI_FORM_SYSTEM_PROMPT },
-                    { "role": "user", "content": user_prompt }
+                    { "role": "system", "content": system_prompt },
+                    { "role": "user", "content": user_content }
                 ]
             });
             (
@@ -715,6 +801,10 @@ pub enum GitCommand {
         staged: bool,
         untracked: bool,
     },
+    GutterDiff {
+        repo_dir: PathBuf,
+        file: String,
+    },
 }
 
 #[derive(Debug)]
@@ -726,6 +816,10 @@ pub enum GitEvent {
     NotARepository,
     GitNotInstalled,
     DiffLoaded(GitDiff),
+    GutterDiffLoaded {
+        file: String,
+        markers: HashMap<usize, GutterDiffKind>,
+    },
     CommitSucceeded(String),
     OperationMessage(Notification),
     Error(String),
@@ -896,10 +990,39 @@ impl GitWorker {
                     }
                     Err(err) => send_git_err(err, &tx),
                 },
+                GitCommand::GutterDiff { repo_dir, file } => {
+                    if let Ok(markers) = ide_git::file_gutter_diff(&repo_dir, &file).await {
+                        let _ = tx.send(GitEvent::GutterDiffLoaded { file, markers });
+                    }
+                }
             }
             ctx.request_repaint();
         });
     }
+}
+
+fn encode_base64(input: &[u8]) -> String {
+    const TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::with_capacity(input.len().div_ceil(3) * 4);
+    for chunk in input.chunks(3) {
+        let b0 = chunk[0] as u32;
+        let b1 = if chunk.len() > 1 { chunk[1] as u32 } else { 0 };
+        let b2 = if chunk.len() > 2 { chunk[2] as u32 } else { 0 };
+        let triple = (b0 << 16) | (b1 << 8) | b2;
+        out.push(TABLE[((triple >> 18) & 0x3F) as usize] as char);
+        out.push(TABLE[((triple >> 12) & 0x3F) as usize] as char);
+        if chunk.len() > 1 {
+            out.push(TABLE[((triple >> 6) & 0x3F) as usize] as char);
+        } else {
+            out.push('=');
+        }
+        if chunk.len() > 2 {
+            out.push(TABLE[(triple & 0x3F) as usize] as char);
+        } else {
+            out.push('=');
+        }
+    }
+    out
 }
 
 async fn send_refresh(repo_dir: &std::path::Path, tx: &Sender<GitEvent>) {

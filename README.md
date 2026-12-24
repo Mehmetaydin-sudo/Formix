@@ -2,7 +2,7 @@
 
 [![CI](https://github.com/Mehmetaydin-sudo/Formix/actions/workflows/ci.yml/badge.svg)](https://github.com/Mehmetaydin-sudo/Formix/actions/workflows/ci.yml)
 [![Release](https://github.com/Mehmetaydin-sudo/Formix/actions/workflows/release.yml/badge.svg)](https://github.com/Mehmetaydin-sudo/Formix/actions/workflows/release.yml)
-[![Version](https://img.shields.io/badge/Version-v1.3.0-brightgreen.svg)](CHANGELOG.md)
+[![Version](https://img.shields.io/badge/Version-v1.4.0-brightgreen.svg)](CHANGELOG.md)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 [![Rust](https://img.shields.io/badge/Built%20with-Rust-orange.svg)](https://www.rust-lang.org/)
 
@@ -100,6 +100,7 @@ Formix/
 - [x] **`v1.1.0`:** **Web (`HTML5/CSS3/JS`)** 5th codegen target, **`MenuBar` & `ToolBar`** (28 controls), **✨ AI Prompt-to-Form Generator**, **Form Templates + Multi-Form Switcher + Viewport/Theme Preview**, **LSP Go-to-Definition (`F12`) / Rename (`F2`) / Format (`Shift+Alt+F`)**, **editor ergonomics & fold indicators**, and **macOS (arm64) release & installer**.
 - [x] **`v1.2.0`:** **AI Form Generator v2 (Ollama / Gemini / OpenAI)**, **▶ Zero-Compile Live Interactive Preview**, **Reusable Custom Components Library**, **Git Create Branch + Stash/Pop + Blame**, **interactive gutter fold toggles**, **GitHub Pages site**, **Winget & Homebrew manifests**, and **5-target E2E CI**.
 - [x] **`v1.3.0`:** **Native Formix App Icon** (Windows/Linux/macOS), **React+Tailwind (TSX) & Rust Slint** (7 built-in targets), **HTML → `.uidesign.json` Reverse Importer**, **External CLI Codegen Plugin API**, **Data Binding (`bind_field`)**, **`examples/` Gallery**, and **automated multi-PM hash sync**.
+- [x] **`v1.4.0`:** **End-to-End Data Binding, Validation & Design Tokens** across all **8 built-in targets (adding Flutter / Dart Material 3)**, **Vue 3 starter CLI plugin**, **Iterative AI Refinement & Vision Image-to-Form**, **SVG/Markdown Export**, **Tab Order / Lock / Hide**, **13-language highlighting**, **Multi-Cursor (`Ctrl+D`)**, **Git Gutter & Code Minimap**, **Multi-Tab Terminal**, **LSP References/Code Actions & DAP Watch/Conditional Breakpoints**, and **Crash Recovery**.
 
 ---
 
@@ -168,7 +169,7 @@ curl -fsSL https://raw.githubusercontent.com/Mehmetaydin-sudo/Formix/main/script
 
 ## Documentation & Contributing
 
-* **Release History:** See [`CHANGELOG.md`](CHANGELOG.md) for detailed release notes across all versions (`v0.1.0-alpha` → `v1.3.0`).
+* **Release History:** See [`CHANGELOG.md`](CHANGELOG.md) for detailed release notes across all versions (`v0.1.0-alpha` → `v1.4.0`).
 * **Website & Docs:** https://mehmetaydin-sudo.github.io/Formix/ ([`docs/site/index.html`](docs/site/index.html))
 * **Examples Gallery:** [`examples/`](examples/README.md) (Calculator, Todo Manager, System Monitor)
 * **External CLI Plugins:** [`docs/PLUGIN_API.md`](docs/PLUGIN_API.md)

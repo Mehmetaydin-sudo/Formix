@@ -16,6 +16,7 @@ pub fn render_settings_modal(
     ctx: &egui::Context,
     state: &mut SettingsModalState,
     settings: &mut AppSettings,
+    workspace_root: &std::path::Path,
     palette: &ThemePalette,
 ) -> SettingsAction {
     let mut action = SettingsAction::default();
@@ -336,6 +337,37 @@ pub fn render_settings_modal(
 
             ui.add_space(10.0);
             ui.separator();
+
+            ui.add_space(6.0);
+            ui.separator();
+            ui.label(
+                RichText::new(lang.t("🔌 Codegen Plugins", "🔌 Kod Üretici Eklentiler"))
+                    .strong()
+                    .color(accent),
+            );
+            let plugins = ide_codegen::discover_cli_plugins(&workspace_root.join("plugins"));
+            if plugins.is_empty() {
+                ui.label(
+                    RichText::new(lang.t(
+                        "No external plugins found in workspace plugins/*.toml",
+                        "Çalışma alanında plugins/*.toml harici eklenti bulunamadı",
+                    ))
+                    .small()
+                    .color(muted),
+                );
+            } else {
+                for p in &plugins {
+                    ui.label(
+                        RichText::new(format!(
+                            "• {} ({}) — {}",
+                            p.manifest().display_name,
+                            p.manifest().target_id,
+                            p.manifest().command
+                        ))
+                        .small(),
+                    );
+                }
+            }
 
             if let Some(cfg_path) = AppSettings::default_config_path() {
                 ui.label(

@@ -5,6 +5,32 @@ All notable changes to **Formix** are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.4.0] - 2026-12-24
+
+### Added
+- **End-to-End Data Binding, Validation & Design Tokens Across All 8 Targets:**
+  - Added `DesignTokens` (Primary, Surface, Text, Accent, Danger colors, border radius, font scale, Dark/Light presets), `ValidationRule` (`required`, `min_length`, `max_length`, `pattern`, `error_message`), `accessible_name`, `locked`, `tab_index`, and `image_path` to `.uidesign.json`.
+  - Wired typed Data Models (`model_fields` + `bind_field`), validation helpers, and design tokens into **all 8 built-in code generators** (C# Avalonia `INotifyPropertyChanged`, C++ GTK4, Python PySide6 `@dataclass`, Rust egui, Rust Slint `ThemeTokens` + `in-out property`, Web HTML5/CSS3/JS, React+Tailwind, and Flutter).
+- **8th Built-in Target — Flutter (Dart / Material 3) (`ide-codegen` + `profiles/flutter.toml`):**
+  - Generates `lib/<form>_view.dart` + protected `lib/<form>.dart`, Material 3 `ThemeData` tokens, `TextFormField` validators, `Semantics` accessibility wrappers, and a runnable `Flutter Cross-Platform App` template in the New Project Wizard.
+- **Reference External CLI Codegen Plugin (`plugins/vue3-starter.toml` + `plugins/vue3-starter/generate.py`):**
+  - Ready-to-use Vue 3 `<script setup>` plugin demonstrating Formix's external CLI plugin protocol, plus an **Installed Codegen Plugins** viewer inside Settings (`Ctrl+,`).
+- **Iterative AI Form Refinement & Vision Image-to-Form (`ide-designer` + `ide-ui`):**
+  - Refine the currently open form iteratively (*Refine current form* mode) both offline and via Ollama/Gemini/OpenAI without losing existing widgets or event handlers, plus attach PNG/JPG/WebP wireframes for multimodal Vision generation.
+- **Vector SVG & Markdown Spec Export + Canvas Layer Controls (`ide-designer` + `ide-ui`):**
+  - One-click **SVG** vector export and **MD** form specification export directly from the Designer toolbar, **Tab Order** visual overlay + auto-assignment, Document Outline **Lock (`🔒`) / Visibility (`👁`)** toggles, and Z-order stepping.
+- **Live Preview v2 (`ide-ui`):**
+  - Added live **✓ Validate** button with inline validation error banners and a real-time **Live Data Model** state inspector.
+- **13-Language Syntax Highlighting, Multi-Cursor (`Ctrl+D`), Git Gutter & Code Minimap (`ide-editor`, `ide-git`, `ide-ui`):**
+  - Added fast O(n) lexical highlighting for **TypeScript/TSX, JavaScript/JSX, HTML, CSS, JSON, TOML, Slint, and Dart** alongside incremental tree-sitter for C/C++/C#/Python/Rust.
+  - Added `Ctrl+D` multi-cursor selection & batch replacement, per-line **Git Gutter** diff markers, and a clickable right-hand **Code Minimap**.
+- **Runner Parity, Multi-Tab Terminal & VT Screen Buffer (`ide-runner`, `ide-ui`):**
+  - Added `F5` Build/Run auto-detection for **React/Node (`package.json`)**, **Flutter (`pubspec.yaml`)**, and **Static Web (`index.html`)**, plus multi-tab PTY terminals (`+` / `×`) and `VtScreenBuffer`.
+- **LSP & DAP Extensions (`ide-lsp`, `ide-dap`, `ide-editor`):**
+  - Added LSP **Find All References (`Shift+F12`)**, **Code Actions (`Ctrl+.`)**, and **Signature Help**; DAP **Watch Expressions (`evaluate`)**, **Conditional Breakpoints**, and Python `debugpy` profile support.
+- **Automatic Crash Recovery (`ide-core`) & UI Modularization (`app_theme.rs`):**
+  - Atomic draft snapshots for unsaved code buffers with one-click startup recovery after unexpected shutdowns, plus golden snapshot codegen tests across all 8 targets.
+
 ## [1.3.0] - 2026-12-20
 
 ### Added

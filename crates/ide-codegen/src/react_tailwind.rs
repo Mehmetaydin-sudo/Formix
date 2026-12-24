@@ -69,7 +69,48 @@ fn render_view_tsx(doc: &UiDocument, comp_name: &str, handlers: &BTreeSet<String
     let _ = writeln!(out, "{AUTO_GENERATED_HEADER}");
     let _ = writeln!(out, "import React from \"react\";");
     let _ = writeln!(out);
+    let model_fields = doc.effective_model_fields();
+    if !model_fields.is_empty() {
+        let _ = writeln!(out, "export interface {comp_name}Model {{");
+        for f in &model_fields {
+            let fname = sanitize_ident(&f.name, "field");
+            let ty = match f.field_type {
+                ide_designer::ModelFieldType::String => "string",
+                ide_designer::ModelFieldType::Int | ide_designer::ModelFieldType::Float => "number",
+                ide_designer::ModelFieldType::Bool => "boolean",
+            };
+            let _ = writeln!(out, "  {fname}: {ty};");
+        }
+        let _ = writeln!(out, "}}");
+        let _ = writeln!(out);
+    }
+    let _ = writeln!(out, "export const {comp_name}Tokens = {{");
+    let _ = writeln!(
+        out,
+        "  primary: \"{}\",",
+        ide_designer::DesignTokens::rgb_hex(doc.tokens.primary_color)
+    );
+    let _ = writeln!(
+        out,
+        "  surface: \"{}\",",
+        ide_designer::DesignTokens::rgb_hex(doc.tokens.surface_color)
+    );
+    let _ = writeln!(
+        out,
+        "  accent: \"{}\",",
+        ide_designer::DesignTokens::rgb_hex(doc.tokens.accent_color)
+    );
+    let _ = writeln!(out, "  borderRadius: {:.0},", doc.tokens.border_radius);
+    let _ = writeln!(out, "}} as const;");
+    let _ = writeln!(out);
     let _ = writeln!(out, "export interface {comp_name}ViewProps {{");
+    if !model_fields.is_empty() {
+        let _ = writeln!(out, "  model?: Partial<{comp_name}Model>;");
+        let _ = writeln!(
+            out,
+            "  onModelChange?: (patch: Partial<{comp_name}Model>) => void;"
+        );
+    }
     for h in handlers {
         let _ = writeln!(out, "  {h}?: () => void;");
     }

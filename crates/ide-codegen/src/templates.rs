@@ -15,10 +15,11 @@ pub enum ProjectTemplateKind {
     RustSlint,
     WebHtml,
     ReactTailwind,
+    FlutterDart,
 }
 
 impl ProjectTemplateKind {
-    pub const ALL: [Self; 7] = [
+    pub const ALL: [Self; 8] = [
         Self::CSharpAvalonia,
         Self::CppGtk4,
         Self::PythonPySide6,
@@ -26,6 +27,7 @@ impl ProjectTemplateKind {
         Self::RustSlint,
         Self::WebHtml,
         Self::ReactTailwind,
+        Self::FlutterDart,
     ];
 
     pub const fn display_name(self) -> &'static str {
@@ -37,6 +39,7 @@ impl ProjectTemplateKind {
             Self::RustSlint => "Rust Slint Desktop (Native)",
             Self::WebHtml => "Web App (HTML5 / CSS / JS)",
             Self::ReactTailwind => "React + Tailwind Web App (TSX)",
+            Self::FlutterDart => "Flutter Cross-Platform App (Dart)",
         }
     }
 
@@ -61,6 +64,9 @@ impl ProjectTemplateKind {
             Self::ReactTailwind => {
                 "Modern Vite + React + TypeScript + Tailwind CSS web app from .uidesign.json."
             }
+            Self::FlutterDart => {
+                "Material 3 Flutter app for Mobile, Desktop & Web generated from .uidesign.json."
+            }
         }
     }
 
@@ -73,6 +79,7 @@ impl ProjectTemplateKind {
             Self::RustSlint => "rust_slint",
             Self::WebHtml => "web_html",
             Self::ReactTailwind => "react_tailwind",
+            Self::FlutterDart => "flutter_dart",
         }
     }
 }
@@ -143,6 +150,9 @@ pub fn create_project_from_template(
         }
         ProjectTemplateKind::ReactTailwind => {
             write_react_tailwind_project_files(&project_dir, &project_name)?;
+        }
+        ProjectTemplateKind::FlutterDart => {
+            write_flutter_dart_project_files(&project_dir, &project_name)?;
         }
     }
 
@@ -482,6 +492,60 @@ ReactDOM.createRoot(document.getElementById("root")!).render(
     write_file(&project_dir.join("package.json"), &pkg_json)?;
     write_file(&project_dir.join("index.html"), &index_html)?;
     write_file(&src_dir.join("main.tsx"), main_tsx)?;
+    Ok(())
+}
+
+fn write_flutter_dart_project_files(
+    project_dir: &Path,
+    project_name: &str,
+) -> Result<(), CodegenError> {
+    let pkg = to_snake_case(project_name, "formix_flutter_app");
+    let pubspec = format!(
+        r#"name: {pkg}
+description: Flutter Material 3 application scaffolded by Formix.
+publish_to: 'none'
+version: 0.1.0+1
+
+environment:
+  sdk: '>=3.2.0 <4.0.0'
+
+dependencies:
+  flutter:
+    sdk: flutter
+
+flutter:
+  uses-material-design: true
+"#
+    );
+    let main_dart = format!(
+        r#"import 'package:flutter/material.dart';
+import 'main_form.dart';
+
+void main() {{
+  runApp(const FormixFlutterApp());
+}}
+
+class FormixFlutterApp extends StatelessWidget {{
+  const FormixFlutterApp({{super.key}});
+
+  @override
+  Widget build(BuildContext context) {{
+    return MaterialApp(
+      title: '{project_name}',
+      theme: ThemeData(colorSchemeSeed: Colors.blue, useMaterial3: true),
+      home: const MainForm(),
+    );
+  }}
+}}
+"#
+    );
+    let lib_dir = project_dir.join("lib");
+    fs::create_dir_all(&lib_dir).map_err(|source| CodegenError::CreateDir {
+        path: lib_dir.clone(),
+        source,
+    })?;
+    write_file(&project_dir.join("pubspec.yaml"), &pubspec)?;
+    write_file(&lib_dir.join("main.dart"), &main_dart)?;
     Ok(())
 }
 

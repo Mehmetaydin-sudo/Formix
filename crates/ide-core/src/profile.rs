@@ -338,7 +338,11 @@ codegen_target = "csharp-avalonia"
             .expect("workspace profiles/ directory should load");
 
         assert!(registry.warnings().is_empty());
-        assert_eq!(registry.len(), 8);
+        assert_eq!(registry.len(), 9);
+        let dart = registry
+            .find_for_path(Path::new("lib/main.dart"))
+            .expect("Flutter Dart profile");
+        assert_eq!(dart.codegen_target, "flutter_dart");
         let c = registry
             .find_for_path(Path::new("main.c"))
             .expect("C profile");

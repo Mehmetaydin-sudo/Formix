@@ -61,6 +61,7 @@ fn render_designer_py(doc: &UiDocument, class_name: &str) -> String {
     let mut out = String::with_capacity(2048);
     let _ = writeln!(out, "{PY_AUTO_GENERATED_HEADER}");
     let _ = writeln!(out, "from __future__ import annotations");
+    let _ = writeln!(out, "from dataclasses import dataclass");
     let _ = writeln!(out);
     let _ = writeln!(out, "from PySide6.QtCore import Qt");
     let _ = writeln!(out, "from PySide6.QtWidgets import (");
@@ -113,6 +114,122 @@ fn render_designer_py(doc: &UiDocument, class_name: &str) -> String {
             WidgetKind::Window,
             None,
         );
+    }
+
+    let model_fields = doc.effective_model_fields();
+    let mut descendants = Vec::new();
+    crate::util::collect_descendants(&doc.root, &mut descendants);
+    let validated: Vec<&&WidgetNode> = descendants
+        .iter()
+        .filter(|w| !w.validation.is_empty())
+        .collect();
+
+    if !model_fields.is_empty() {
+        let _ = writeln!(out);
+        let _ = writeln!(out, "    def read_model(self) -> dict[str, object]:");
+        let _ = writeln!(
+            out,
+            "        \"\"\"Reads bound widget values into a dictionary.\"\"\""
+        );
+        let _ = writeln!(out, "        return {{");
+        for w in &descendants {
+            let bind = w
+                .bind_field
+                .trim()
+                .strip_prefix("model.")
+                .unwrap_or(w.bind_field.trim());
+            if bind.is_empty() {
+                continue;
+            }
+            let field = sanitize_ident(&w.id, "widget");
+            let key = escape_string_literal(bind);
+            let expr = match w.kind {
+                WidgetKind::TextBox | WidgetKind::PasswordBox => format!("self.{field}.text()"),
+                WidgetKind::TextArea => format!("self.{field}.toPlainText()"),
+                WidgetKind::CheckBox
+                | WidgetKind::RadioButton
+                | WidgetKind::ToggleSwitch
+                | WidgetKind::ToggleButton => {
+                    format!("self.{field}.isChecked()")
+                }
+                WidgetKind::Slider | WidgetKind::NumericUpDown => format!("self.{field}.value()"),
+                WidgetKind::ComboBox => format!("self.{field}.currentIndex()"),
+                WidgetKind::ListBox => format!("self.{field}.currentRow()"),
+                _ => continue,
+            };
+            let _ = writeln!(out, "            \"{key}\": {expr},");
+        }
+        let _ = writeln!(out, "        }}");
+    }
+
+    if !validated.is_empty() {
+        let _ = writeln!(out);
+        let _ = writeln!(out, "    def validate_form(self) -> list[str]:");
+        let _ = writeln!(out, "        errors: list[str] = []");
+        for w in &validated {
+            let field = sanitize_ident(&w.id, "widget");
+            let label = escape_string_literal(&w.id);
+            if matches!(w.kind, WidgetKind::TextBox | WidgetKind::PasswordBox) {
+                if w.validation.required {
+                    let msg = if w.validation.error_message.is_empty() {
+                        format!("{label} is required.")
+                    } else {
+                        escape_string_literal(&w.validation.error_message)
+                    };
+                    let _ = writeln!(
+                        out,
+                        "        if not self.{field}.text().strip(): errors.append(\"{msg}\")"
+                    );
+                }
+                if let Some(min) = w.validation.min_length {
+                    let _ = writeln!(
+                        out,
+                        "        if len(self.{field}.text().strip()) < {min}: errors.append(\"{label} must be at least {min} characters.\")"
+                    );
+                }
+            }
+        }
+        let _ = writeln!(out, "        return errors");
+    }
+
+    if !model_fields.is_empty() {
+        let _ = writeln!(out);
+        let _ = writeln!(out, "@dataclass");
+        let _ = writeln!(out, "class {class_name}Model:");
+        for f in &model_fields {
+            let fname = sanitize_ident(&f.name, "field");
+            let (ty, def) = match f.field_type {
+                ide_designer::ModelFieldType::String => (
+                    "str",
+                    format!("\"{}\"", escape_string_literal(&f.default_value)),
+                ),
+                ide_designer::ModelFieldType::Int => (
+                    "int",
+                    f.default_value
+                        .trim()
+                        .parse::<i64>()
+                        .map(|n| n.to_string())
+                        .unwrap_or_else(|_| "0".to_string()),
+                ),
+                ide_designer::ModelFieldType::Float => (
+                    "float",
+                    f.default_value
+                        .trim()
+                        .parse::<f64>()
+                        .map(|n| format!("{n}"))
+                        .unwrap_or_else(|_| "0.0".to_string()),
+                ),
+                ide_designer::ModelFieldType::Bool => (
+                    "bool",
+                    if f.default_value.eq_ignore_ascii_case("true") {
+                        "True".to_string()
+                    } else {
+                        "False".to_string()
+                    },
+                ),
+            };
+            let _ = writeln!(out, "    {fname}: {ty} = {def}");
+        }
     }
 
     out

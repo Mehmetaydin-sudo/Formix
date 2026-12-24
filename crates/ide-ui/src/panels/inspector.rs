@@ -13,6 +13,9 @@ pub struct InspectorPanelState {
     id_error: Option<String>,
     custom_event_key: String,
     custom_event_handler: String,
+    new_model_field_name: String,
+    new_model_field_type: ide_designer::ModelFieldType,
+    new_model_field_default: String,
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -197,6 +200,158 @@ fn render_designer_properties(
                 }
                 ui.end_row();
             });
+
+        // --- 2b. Design Tokens (Global Theme Palette) ---
+        ui.add_space(6.0);
+        egui::CollapsingHeader::new(
+            RichText::new(lang.t("🎨 Design Tokens", "🎨 Tasarım Token'ları")).strong(),
+        )
+        .default_open(false)
+        .show(ui, |ui| {
+            ui.horizontal(|ui| {
+                if ui.small_button(lang.t("Dark Preset", "Koyu")).clicked() {
+                    doc.design.tokens = ide_designer::DesignTokens::dark_preset();
+                    doc.mark_dirty();
+                }
+                if ui.small_button(lang.t("Light Preset", "Açık")).clicked() {
+                    doc.design.tokens = ide_designer::DesignTokens::light_preset();
+                    doc.mark_dirty();
+                }
+            });
+            egui::Grid::new("design_tokens_grid")
+                .num_columns(2)
+                .spacing([10.0, 5.0])
+                .show(ui, |ui| {
+                    let t = &mut doc.design.tokens;
+                    let mut changed = false;
+                    ui.label(
+                        RichText::new(lang.t("Primary", "Ana Renk"))
+                            .small()
+                            .color(muted),
+                    );
+                    changed |= ui.color_edit_button_srgb(&mut t.primary_color).changed();
+                    ui.end_row();
+
+                    ui.label(
+                        RichText::new(lang.t("Surface", "Yüzey"))
+                            .small()
+                            .color(muted),
+                    );
+                    changed |= ui.color_edit_button_srgb(&mut t.surface_color).changed();
+                    ui.end_row();
+
+                    ui.label(RichText::new(lang.t("Text", "Metin")).small().color(muted));
+                    changed |= ui.color_edit_button_srgb(&mut t.text_color).changed();
+                    ui.end_row();
+
+                    ui.label(
+                        RichText::new(lang.t("Accent", "Vurgu"))
+                            .small()
+                            .color(muted),
+                    );
+                    changed |= ui.color_edit_button_srgb(&mut t.accent_color).changed();
+                    ui.end_row();
+
+                    ui.label(RichText::new(lang.t("Danger", "Hata")).small().color(muted));
+                    changed |= ui.color_edit_button_srgb(&mut t.danger_color).changed();
+                    ui.end_row();
+
+                    ui.label(RichText::new(lang.t("Radius", "Köşe")).small().color(muted));
+                    changed |= ui
+                        .add(
+                            egui::DragValue::new(&mut t.border_radius)
+                                .range(0.0..=24.0)
+                                .suffix("px"),
+                        )
+                        .changed();
+                    ui.end_row();
+
+                    if changed {
+                        doc.mark_dirty();
+                    }
+                });
+        });
+
+        // --- 2c. Data Model (`model_fields`) ---
+        ui.add_space(4.0);
+        egui::CollapsingHeader::new(
+            RichText::new(format!(
+                "📦 {} ({})",
+                lang.t("Data Model", "Veri Modeli"),
+                doc.design.model_fields.len()
+            ))
+            .strong(),
+        )
+        .default_open(false)
+        .show(ui, |ui| {
+            let mut remove_idx = None;
+            for (idx, field) in doc.design.model_fields.iter().enumerate() {
+                ui.horizontal(|ui| {
+                    ui.label(
+                        RichText::new(format!("{} : {:?}", field.name, field.field_type))
+                            .monospace()
+                            .small()
+                            .color(accent),
+                    );
+                    if !field.default_value.is_empty() {
+                        ui.label(
+                            RichText::new(format!("= {}", field.default_value))
+                                .small()
+                                .color(muted),
+                        );
+                    }
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if ui.small_button("×").clicked() {
+                            remove_idx = Some(idx);
+                        }
+                    });
+                });
+            }
+            if let Some(idx) = remove_idx {
+                doc.design.model_fields.remove(idx);
+                doc.mark_dirty();
+            }
+
+            ui.separator();
+            ui.horizontal(|ui| {
+                ui.add(
+                    egui::TextEdit::singleline(&mut state.new_model_field_name)
+                        .desired_width(82.0)
+                        .hint_text(lang.t("field_name", "alan_adi")),
+                );
+                egui::ComboBox::from_id_salt("new_model_field_type_combo")
+                    .width(58.0)
+                    .selected_text(format!("{:?}", state.new_model_field_type))
+                    .show_ui(ui, |ui| {
+                        for ft in [
+                            ide_designer::ModelFieldType::String,
+                            ide_designer::ModelFieldType::Int,
+                            ide_designer::ModelFieldType::Float,
+                            ide_designer::ModelFieldType::Bool,
+                        ] {
+                            ui.selectable_value(
+                                &mut state.new_model_field_type,
+                                ft,
+                                format!("{ft:?}"),
+                            );
+                        }
+                    });
+                if ui.small_button("+").clicked() {
+                    let clean = state.new_model_field_name.trim().to_string();
+                    if !clean.is_empty() && !doc.design.model_fields.iter().any(|f| f.name == clean)
+                    {
+                        doc.design.model_fields.push(ide_designer::ModelField {
+                            name: clean,
+                            field_type: state.new_model_field_type,
+                            default_value: state.new_model_field_default.clone(),
+                        });
+                        state.new_model_field_name.clear();
+                        state.new_model_field_default.clear();
+                        doc.mark_dirty();
+                    }
+                }
+            });
+        });
     }
 
     // --- 3. Layout (X, Y, Width, Height + Alignment) ---
@@ -687,6 +842,138 @@ fn render_designer_properties(
     }
     if content_changed {
         doc.mark_dirty();
+    }
+
+    // --- 4b. Validation, Accessibility, Layer & Image Asset (for non-root widgets) ---
+    if !is_root {
+        ui.add_space(6.0);
+        egui::CollapsingHeader::new(
+            RichText::new(lang.t("Validation & Accessibility", "Doğrulama & Erişilebilirlik"))
+                .strong(),
+        )
+        .default_open(false)
+        .show(ui, |ui| {
+            let mut extra_changed = false;
+            if let Some(widget) = doc.find_widget_mut(&sel_id) {
+                egui::Grid::new("widget_validation_grid")
+                    .num_columns(2)
+                    .spacing([10.0, 5.0])
+                    .show(ui, |ui| {
+                        ui.label(
+                            RichText::new(lang.t("Locked", "Kilitli"))
+                                .small()
+                                .color(muted),
+                        );
+                        extra_changed |= ui.checkbox(&mut widget.locked, "").changed();
+                        ui.end_row();
+
+                        ui.label(
+                            RichText::new(lang.t("Tab Order", "Tab Sırası"))
+                                .small()
+                                .color(muted),
+                        );
+                        let mut tab_val = widget.tab_index.unwrap_or(0) as i32;
+                        if ui
+                            .add(egui::DragValue::new(&mut tab_val).range(0..=999))
+                            .changed()
+                        {
+                            widget.tab_index = if tab_val > 0 {
+                                Some(tab_val as u32)
+                            } else {
+                                None
+                            };
+                            extra_changed = true;
+                        }
+                        ui.end_row();
+
+                        ui.label(
+                            RichText::new(lang.t("ARIA Label", "Erişim Adı"))
+                                .small()
+                                .color(muted),
+                        );
+                        extra_changed |= ui
+                            .add(
+                                egui::TextEdit::singleline(&mut widget.accessible_name)
+                                    .desired_width(120.0),
+                            )
+                            .changed();
+                        ui.end_row();
+
+                        if widget.kind == WidgetKind::Image {
+                            ui.label(
+                                RichText::new(lang.t("Image Path", "Görsel Yolu"))
+                                    .small()
+                                    .color(muted),
+                            );
+                            extra_changed |= ui
+                                .add(
+                                    egui::TextEdit::singleline(&mut widget.image_path)
+                                        .desired_width(120.0)
+                                        .hint_text("assets/logo.png"),
+                                )
+                                .changed();
+                            ui.end_row();
+                        }
+
+                        ui.label(
+                            RichText::new(lang.t("Required", "Zorunlu"))
+                                .small()
+                                .color(muted),
+                        );
+                        extra_changed |= ui.checkbox(&mut widget.validation.required, "").changed();
+                        ui.end_row();
+
+                        ui.label(
+                            RichText::new(lang.t("Min Len", "Min Uzunluk"))
+                                .small()
+                                .color(muted),
+                        );
+                        let mut min_v = widget.validation.min_length.unwrap_or(0) as i32;
+                        if ui
+                            .add(egui::DragValue::new(&mut min_v).range(0..=512))
+                            .changed()
+                        {
+                            widget.validation.min_length = if min_v > 0 {
+                                Some(min_v as usize)
+                            } else {
+                                None
+                            };
+                            extra_changed = true;
+                        }
+                        ui.end_row();
+
+                        ui.label(
+                            RichText::new(lang.t("Pattern", "Regex/Desen"))
+                                .small()
+                                .color(muted),
+                        );
+                        extra_changed |= ui
+                            .add(
+                                egui::TextEdit::singleline(&mut widget.validation.pattern)
+                                    .desired_width(120.0)
+                                    .hint_text("@ or ^[0-9]+$"),
+                            )
+                            .changed();
+                        ui.end_row();
+
+                        ui.label(
+                            RichText::new(lang.t("Error Msg", "Hata Mesajı"))
+                                .small()
+                                .color(muted),
+                        );
+                        extra_changed |= ui
+                            .add(
+                                egui::TextEdit::singleline(&mut widget.validation.error_message)
+                                    .desired_width(120.0),
+                            )
+                            .changed();
+                        ui.end_row();
+                    });
+            }
+            if extra_changed {
+                doc.mark_dirty();
+            }
+        });
     }
 
     // --- 5. Events (`events` BTreeMap) ---

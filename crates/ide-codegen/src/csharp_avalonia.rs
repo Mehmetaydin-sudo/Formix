@@ -134,6 +134,8 @@ fn render_designer_cs(doc: &UiDocument, class_name: &str) -> String {
 
     let _ = writeln!(out, "{AUTO_GENERATED_HEADER}");
     let _ = writeln!(out, "using System;");
+    let _ = writeln!(out, "using System.Collections.Generic;");
+    let _ = writeln!(out, "using System.ComponentModel;");
     let _ = writeln!(out, "using Avalonia;");
     let _ = writeln!(out, "using Avalonia.Controls;");
     let _ = writeln!(out, "using Avalonia.Controls.Primitives;");
@@ -142,8 +144,78 @@ fn render_designer_cs(doc: &UiDocument, class_name: &str) -> String {
     let _ = writeln!(out);
     let _ = writeln!(out, "namespace FormixApp;");
     let _ = writeln!(out);
+    let model_fields = doc.effective_model_fields();
+    if !model_fields.is_empty() {
+        let _ = writeln!(
+            out,
+            "public partial class {class_name}Model : INotifyPropertyChanged"
+        );
+        let _ = writeln!(out, "{{");
+        let _ = writeln!(
+            out,
+            "    public event PropertyChangedEventHandler? PropertyChanged;"
+        );
+        let _ = writeln!(
+            out,
+            "    private void OnPropertyChanged(string name) => PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(name));"
+        );
+        for f in &model_fields {
+            let prop = to_pascal_ident(&f.name, "Field");
+            let backing = format!("_{}", sanitize_ident(&f.name, "field"));
+            let (ty, def) = match f.field_type {
+                ide_designer::ModelFieldType::String => (
+                    "string",
+                    format!("\"{}\"", escape_string_literal(&f.default_value)),
+                ),
+                ide_designer::ModelFieldType::Int => (
+                    "int",
+                    f.default_value
+                        .trim()
+                        .parse::<i64>()
+                        .map(|n| n.to_string())
+                        .unwrap_or_else(|_| "0".to_string()),
+                ),
+                ide_designer::ModelFieldType::Float => (
+                    "double",
+                    f.default_value
+                        .trim()
+                        .parse::<f64>()
+                        .map(|n| format!("{n}"))
+                        .unwrap_or_else(|_| "0.0".to_string()),
+                ),
+                ide_designer::ModelFieldType::Bool => (
+                    "bool",
+                    if f.default_value.eq_ignore_ascii_case("true") {
+                        "true".to_string()
+                    } else {
+                        "false".to_string()
+                    },
+                ),
+            };
+            let _ = writeln!(out, "    private {ty} {backing} = {def};");
+            let _ = writeln!(
+                out,
+                "    public {ty} {prop} {{ get => {backing}; set {{ {backing} = value; OnPropertyChanged(nameof({prop})); }} }}"
+            );
+        }
+        let _ = writeln!(out, "}}");
+        let _ = writeln!(out);
+    }
     let _ = writeln!(out, "public partial class {class_name} : Window");
     let _ = writeln!(out, "{{");
+    let _ = writeln!(
+        out,
+        "    // Design Tokens: Primary={}, Surface={}, Accent={}",
+        ide_designer::DesignTokens::rgb_hex(doc.tokens.primary_color),
+        ide_designer::DesignTokens::rgb_hex(doc.tokens.surface_color),
+        ide_designer::DesignTokens::rgb_hex(doc.tokens.accent_color),
+    );
+    if !model_fields.is_empty() {
+        let _ = writeln!(
+            out,
+            "    public {class_name}Model Model {{ get; }} = new();"
+        );
+    }
     let _ = writeln!(out, "    private Canvas _rootCanvas = null!;");
 
     for widget in &descendants {
@@ -180,6 +252,86 @@ fn render_designer_cs(doc: &UiDocument, class_name: &str) -> String {
 
     let _ = writeln!(out, "        Content = _rootCanvas;");
     let _ = writeln!(out, "    }}");
+
+    // Emit data-binding sync & validation helpers when model fields or validation rules are present.
+    let validated: Vec<&&WidgetNode> = descendants
+        .iter()
+        .filter(|w| !w.validation.is_empty())
+        .collect();
+    if !model_fields.is_empty() {
+        let _ = writeln!(out);
+        let _ = writeln!(out, "    public void SyncModelFromControls()");
+        let _ = writeln!(out, "    {{");
+        for w in &descendants {
+            let bind = w
+                .bind_field
+                .trim()
+                .strip_prefix("model.")
+                .unwrap_or(w.bind_field.trim());
+            if bind.is_empty() {
+                continue;
+            }
+            let field = sanitize_ident(&w.id, "control");
+            let prop = to_pascal_ident(bind, "Field");
+            match w.kind {
+                WidgetKind::TextBox | WidgetKind::TextArea | WidgetKind::PasswordBox => {
+                    let _ = writeln!(out, "        Model.{prop} = {field}.Text ?? string.Empty;");
+                }
+                WidgetKind::CheckBox | WidgetKind::RadioButton | WidgetKind::ToggleButton => {
+                    let _ = writeln!(out, "        Model.{prop} = {field}.IsChecked == true;");
+                }
+                WidgetKind::ToggleSwitch => {
+                    let _ = writeln!(out, "        Model.{prop} = {field}.IsChecked == true;");
+                }
+                WidgetKind::Slider => {
+                    let _ = writeln!(out, "        Model.{prop} = {field}.Value;");
+                }
+                WidgetKind::ComboBox | WidgetKind::ListBox => {
+                    let _ = writeln!(out, "        Model.{prop} = {field}.SelectedIndex;");
+                }
+                _ => {}
+            }
+        }
+        let _ = writeln!(out, "    }}");
+    }
+    if !validated.is_empty() {
+        let _ = writeln!(out);
+        let _ = writeln!(out, "    public List<string> ValidateForm()");
+        let _ = writeln!(out, "    {{");
+        let _ = writeln!(out, "        var errors = new List<string>();");
+        for w in &validated {
+            let field = sanitize_ident(&w.id, "control");
+            let label = escape_string_literal(if !w.accessible_name.is_empty() {
+                &w.accessible_name
+            } else {
+                &w.id
+            });
+            if matches!(
+                w.kind,
+                WidgetKind::TextBox | WidgetKind::TextArea | WidgetKind::PasswordBox
+            ) {
+                if w.validation.required {
+                    let msg = if w.validation.error_message.is_empty() {
+                        format!("{label} is required.")
+                    } else {
+                        escape_string_literal(&w.validation.error_message)
+                    };
+                    let _ = writeln!(
+                        out,
+                        "        if (string.IsNullOrWhiteSpace({field}.Text)) errors.Add(\"{msg}\");"
+                    );
+                }
+                if let Some(min) = w.validation.min_length {
+                    let _ = writeln!(
+                        out,
+                        "        if (({field}.Text ?? string.Empty).Length < {min}) errors.Add(\"{label} must be at least {min} characters.\");"
+                    );
+                }
+            }
+        }
+        let _ = writeln!(out, "        return errors;");
+        let _ = writeln!(out, "    }}");
+    }
     let _ = writeln!(out, "}}");
 
     out

@@ -1,7 +1,7 @@
 use egui::{Color32, FontId, RichText, ScrollArea, Ui};
 use ide_core::{ThemePalette, UiLanguage};
 use ide_dap::{DapStatus, StackFrameInfo, VariableInfo};
-use ide_lsp::{Diagnostic, DiagnosticSeverity, LspPosition};
+use ide_lsp::{Diagnostic, DiagnosticSeverity, LspLocation, LspPosition};
 use ide_runner::{OutputStreamKind, TerminalBuffer};
 use std::path::PathBuf;
 
@@ -10,6 +10,7 @@ pub enum BottomPanelTab {
     Terminal,
     Output,
     Problems,
+    References,
     Debug,
 }
 
@@ -34,9 +35,13 @@ pub struct TerminalAction {
     pub send_ctrl_c: bool,
     pub clear_terminal: bool,
     pub restart_shell: bool,
+    pub new_terminal_tab: bool,
+    pub switch_terminal_tab: Option<usize>,
+    pub close_terminal_tab: Option<usize>,
     pub clear_output: bool,
     pub jump_to_problem: Option<(PathBuf, LspPosition)>,
     pub jump_to_stack_frame: Option<(PathBuf, u32)>,
+    pub evaluate_watch: Option<String>,
 }
 
 pub struct TerminalPanelState {
@@ -45,6 +50,8 @@ pub struct TerminalPanelState {
     pub command_history: Vec<String>,
     pub history_cursor: Option<usize>,
     pub output_lines: Vec<OutputLineEntry>,
+    pub watch_input: String,
+    pub watch_expressions: Vec<(String, String)>,
 }
 
 impl Default for TerminalPanelState {
@@ -55,6 +62,8 @@ impl Default for TerminalPanelState {
             command_history: Vec::new(),
             history_cursor: None,
             output_lines: Vec::new(),
+            watch_input: String::new(),
+            watch_expressions: Vec::new(),
         }
     }
 }
@@ -82,7 +91,10 @@ pub fn render_bottom_panel(
     ui: &mut Ui,
     state: &mut TerminalPanelState,
     buffer: &TerminalBuffer,
+    terminal_tab_count: usize,
+    active_terminal_tab: usize,
     diagnostics: &[Diagnostic],
+    references: &[LspLocation],
     dap_status: &DapStatus,
     dap_locals: &[VariableInfo],
     dap_stack: &[StackFrameInfo],
@@ -151,6 +163,17 @@ pub fn render_bottom_panel(
             BottomPanelTab::Problems,
             problems_label,
         );
+        if !references.is_empty() || state.active_tab == BottomPanelTab::References {
+            ui.selectable_value(
+                &mut state.active_tab,
+                BottomPanelTab::References,
+                format!(
+                    "{} ({})",
+                    lang.t("References", "Referanslar"),
+                    references.len()
+                ),
+            );
+        }
         ui.selectable_value(
             &mut state.active_tab,
             BottomPanelTab::Debug,
@@ -159,6 +182,30 @@ pub fn render_bottom_panel(
 
         ui.separator();
         if state.active_tab == BottomPanelTab::Terminal {
+            for idx in 0..terminal_tab_count.max(1) {
+                let selected = idx == active_terminal_tab;
+                if ui
+                    .selectable_label(selected, format!("T{}", idx + 1))
+                    .clicked()
+                {
+                    action.switch_terminal_tab = Some(idx);
+                }
+            }
+            if ui
+                .small_button("+")
+                .on_hover_text(lang.t("New Terminal Tab", "Yeni Terminal Sekmesi"))
+                .clicked()
+            {
+                action.new_terminal_tab = true;
+            }
+            if terminal_tab_count > 1
+                && ui
+                    .small_button("×")
+                    .on_hover_text(lang.t("Close Terminal Tab", "Terminal Sekmesini Kapat"))
+                    .clicked()
+            {
+                action.close_terminal_tab = Some(active_terminal_tab);
+            }
             ui.label(
                 RichText::new(format!(
                     "{}: {shell_label} ({})",
@@ -199,7 +246,7 @@ pub fn render_bottom_panel(
                         action.clear_output = true;
                     }
                 }
-                BottomPanelTab::Problems | BottomPanelTab::Debug => {}
+                BottomPanelTab::Problems | BottomPanelTab::References | BottomPanelTab::Debug => {}
             },
         );
     });
@@ -392,6 +439,48 @@ pub fn render_bottom_panel(
                     }
                 });
         }
+        BottomPanelTab::References => {
+            let scroll_height = (ui.available_height() - 12.0).max(40.0);
+            ScrollArea::vertical()
+                .id_salt("lsp_references_scroll")
+                .max_height(scroll_height)
+                .auto_shrink([false, false])
+                .show(ui, |ui| {
+                    if references.is_empty() {
+                        ui.label(
+                            RichText::new(lang.t(
+                                "Press Shift+F12 on a symbol to find all references.",
+                                "Tüm referansları bulmak için bir sembol üzerinde Shift+F12'ye basın.",
+                            ))
+                            .small()
+                            .italics()
+                            .color(muted),
+                        );
+                    } else {
+                        for loc in references {
+                            let fname = loc
+                                .file
+                                .file_name()
+                                .and_then(|n| n.to_str())
+                                .unwrap_or("file");
+                            let line_1 = loc.range.start.line + 1;
+                            let col_1 = loc.range.start.character + 1;
+                            if ui
+                                .selectable_label(
+                                    false,
+                                    RichText::new(format!("{fname}:{line_1}:{col_1}"))
+                                        .monospace()
+                                        .small()
+                                        .color(accent),
+                                )
+                                .clicked()
+                            {
+                                action.jump_to_problem = Some((loc.file.clone(), loc.range.start));
+                            }
+                        }
+                    }
+                });
+        }
         BottomPanelTab::Debug => {
             let scroll_height = (ui.available_height() - 10.0).max(50.0);
             let status_text = match dap_status {
@@ -430,7 +519,7 @@ pub fn render_bottom_panel(
             ui.label(RichText::new(status_text).small().color(status_col));
             ui.separator();
 
-            ui.columns(2, |cols| {
+            ui.columns(3, |cols| {
                 cols[0].label(
                     RichText::new(lang.t("Locals", "Yerel Değişkenler"))
                         .strong()
@@ -517,6 +606,56 @@ pub fn render_bottom_panel(
                                     }
                                 }
                             }
+                        }
+                    });
+
+                cols[2].label(
+                    RichText::new(lang.t("Watch Expressions", "İzleme İfadeleri"))
+                        .strong()
+                        .small(),
+                );
+                cols[2].horizontal(|ui| {
+                    let resp = ui.add(
+                        egui::TextEdit::singleline(&mut state.watch_input)
+                            .desired_width(110.0)
+                            .hint_text("expr..."),
+                    );
+                    if ui.small_button("+").clicked()
+                        || (resp.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)))
+                    {
+                        let expr = state.watch_input.trim().to_string();
+                        if !expr.is_empty() {
+                            if !state.watch_expressions.iter().any(|(e, _)| e == &expr) {
+                                state
+                                    .watch_expressions
+                                    .push((expr.clone(), "...".to_string()));
+                            }
+                            action.evaluate_watch = Some(expr);
+                            state.watch_input.clear();
+                        }
+                    }
+                });
+                ScrollArea::vertical()
+                    .id_salt("dap_watch_scroll")
+                    .max_height((scroll_height - 52.0).max(32.0))
+                    .auto_shrink([false, false])
+                    .show(&mut cols[2], |ui| {
+                        let mut remove_idx = None;
+                        for (idx, (expr, val)) in state.watch_expressions.iter().enumerate() {
+                            ui.horizontal(|ui| {
+                                ui.label(
+                                    RichText::new(format!("{expr} = {val}"))
+                                        .monospace()
+                                        .small()
+                                        .color(accent),
+                                );
+                                if ui.small_button("×").clicked() {
+                                    remove_idx = Some(idx);
+                                }
+                            });
+                        }
+                        if let Some(idx) = remove_idx {
+                            state.watch_expressions.remove(idx);
                         }
                     });
             });

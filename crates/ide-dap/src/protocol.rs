@@ -35,9 +35,17 @@ pub struct VariableInfo {
 #[derive(Debug, Clone)]
 pub enum DapEvent {
     StatusChanged(DapStatus),
-    Output { category: String, text: String },
+    Output {
+        category: String,
+        text: String,
+    },
     StackTrace(Vec<StackFrameInfo>),
     Locals(Vec<VariableInfo>),
+    EvaluateResult {
+        expression: String,
+        result: String,
+        var_type: Option<String>,
+    },
     Terminated,
 }
 
@@ -83,6 +91,49 @@ pub fn build_set_breakpoints_request(seq: i64, file: &Path, lines: &[u32]) -> Va
             },
             "breakpoints": bps
         }
+    })
+}
+
+pub fn build_set_conditional_breakpoints_request(
+    seq: i64,
+    file: &Path,
+    breakpoints: &[(u32, Option<String>)],
+) -> Value {
+    let bps: Vec<Value> = breakpoints
+        .iter()
+        .map(
+            |(line, cond)| match cond.as_deref().filter(|c| !c.trim().is_empty()) {
+                Some(c) => json!({ "line": line, "condition": c }),
+                None => json!({ "line": line }),
+            },
+        )
+        .collect();
+    json!({
+        "seq": seq,
+        "type": "request",
+        "command": "setBreakpoints",
+        "arguments": {
+            "source": {
+                "path": file.to_string_lossy()
+            },
+            "breakpoints": bps
+        }
+    })
+}
+
+pub fn build_evaluate_request(seq: i64, expression: &str, frame_id: Option<i64>) -> Value {
+    let mut args = json!({
+        "expression": expression,
+        "context": "watch"
+    });
+    if let Some(fid) = frame_id {
+        args["frameId"] = json!(fid);
+    }
+    json!({
+        "seq": seq,
+        "type": "request",
+        "command": "evaluate",
+        "arguments": args
     })
 }
 
