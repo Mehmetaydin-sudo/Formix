@@ -24,7 +24,7 @@ jobs:
         uses: Swatinem/rust-cache@v2
 
       - name: Build release binary
-        run: cargo build --release --locked --bin formix --bin formix-cli
+        run: cargo build --release --locked --workspace --bin formix --bin formix-cli
 
       - name: Package Windows release zip
         shell: pwsh
@@ -72,7 +72,7 @@ jobs:
         uses: Swatinem/rust-cache@v2
 
       - name: Build release binary
-        run: cargo build --release --locked --bin formix --bin formix-cli
+        run: cargo build --release --locked --workspace --bin formix --bin formix-cli
 
       - name: Package Linux release tar.gz
         run: |
@@ -105,7 +105,7 @@ jobs:
         uses: Swatinem/rust-cache@v2
 
       - name: Build release binary
-        run: cargo build --release --locked --bin formix --bin formix-cli
+        run: cargo build --release --locked --workspace --bin formix --bin formix-cli
 
       - name: Package macOS release tar.gz
         run: |
