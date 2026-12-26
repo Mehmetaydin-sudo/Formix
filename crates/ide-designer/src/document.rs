@@ -1,378 +1,19 @@
-use crate::error::DesignerError;
-use crate::schema::{
-    is_valid_widget_id, snap_to_grid, DockMode, FormDesign, Orientation, WidgetKind, WidgetNode,
+mod layout;
+mod tree_ops;
+
+pub use layout::{
+    compute_layout_rects, resolve_grid_tracks, AlignOp, CanvasRect, ResizeHandle, SnapGuide,
+    WidgetOutlineEntry,
 };
-use std::collections::{HashMap, HashSet, VecDeque};
+
+use crate::error::DesignerError;
+use crate::schema::{is_valid_widget_id, snap_to_grid, FormDesign, WidgetKind, WidgetNode};
+use std::collections::{HashSet, VecDeque};
 use std::path::PathBuf;
+use tree_ops::*;
 
 const MAX_UNDO_HISTORY: usize = 100;
 const ALIGN_SNAP_THRESHOLD: f32 = 5.0;
-
-/// Axis-aligned rectangle in form-canvas coordinates (relative to the `Window` interior).
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct CanvasRect {
-    pub x: f32,
-    pub y: f32,
-    pub width: f32,
-    pub height: f32,
-}
-
-impl CanvasRect {
-    pub fn right(self) -> f32 {
-        self.x + self.width
-    }
-
-    pub fn bottom(self) -> f32 {
-        self.y + self.height
-    }
-
-    pub fn center_x(self) -> f32 {
-        self.x + self.width * 0.5
-    }
-
-    pub fn center_y(self) -> f32 {
-        self.y + self.height * 0.5
-    }
-
-    pub fn contains(self, px: f32, py: f32) -> bool {
-        px >= self.x && px <= self.right() && py >= self.y && py <= self.bottom()
-    }
-
-    pub fn intersects(self, other: Self) -> bool {
-        self.x <= other.right()
-            && self.right() >= other.x
-            && self.y <= other.bottom()
-            && self.bottom() >= other.y
-    }
-}
-
-/// All 8 Visual Studio resize handles around a selected widget or root window.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ResizeHandle {
-    NorthWest,
-    North,
-    NorthEast,
-    East,
-    SouthEast,
-    South,
-    SouthWest,
-    West,
-}
-
-impl ResizeHandle {
-    pub const ALL: [Self; 8] = [
-        Self::NorthWest,
-        Self::North,
-        Self::NorthEast,
-        Self::East,
-        Self::SouthEast,
-        Self::South,
-        Self::SouthWest,
-        Self::West,
-    ];
-
-    /// Normalized `(u, v)` anchor position on a `[0..1, 0..1]` rect.
-    pub const fn normalized_pos(self) -> (f32, f32) {
-        match self {
-            Self::NorthWest => (0.0, 0.0),
-            Self::North => (0.5, 0.0),
-            Self::NorthEast => (1.0, 0.0),
-            Self::East => (1.0, 0.5),
-            Self::SouthEast => (1.0, 1.0),
-            Self::South => (0.5, 1.0),
-            Self::SouthWest => (0.0, 1.0),
-            Self::West => (0.0, 0.5),
-        }
-    }
-}
-
-/// Alignment and distribution actions offered in the Designer v2 toolbar.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum AlignOp {
-    Left,
-    CenterH,
-    Right,
-    Top,
-    MiddleV,
-    Bottom,
-    DistributeH,
-    DistributeV,
-}
-
-/// Alignment guide rendered while dragging or resizing a widget.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub enum SnapGuide {
-    Vertical(f32),
-    Horizontal(f32),
-}
-
-/// Flat display entry for the Document Outline hierarchy tree.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct WidgetOutlineEntry {
-    pub id: String,
-    pub kind: WidgetKind,
-    pub text: String,
-    pub depth: usize,
-    pub locked: bool,
-    pub visible: bool,
-    pub tab_index: Option<u32>,
-}
-
-/// Computes the rendered canvas rectangle for every widget in `design` (handling nested
-/// `Panel`, `StackPanel`, `Grid`, and `DockMode` cleanly so rendering and hit-testing match).
-pub fn compute_layout_rects(root: &WidgetNode) -> HashMap<String, CanvasRect> {
-    let mut map = HashMap::new();
-    let root_rect = CanvasRect {
-        x: 0.0,
-        y: 0.0,
-        width: root.width,
-        height: root.height,
-    };
-    map.insert(root.id.clone(), root_rect);
-    layout_children_into(root, root_rect, &mut map);
-    map
-}
-
-fn layout_children_into(
-    parent: &WidgetNode,
-    parent_rect: CanvasRect,
-    out: &mut HashMap<String, CanvasRect>,
-) {
-    match parent.kind {
-        WidgetKind::StackPanel => {
-            let sp = &parent.layout_props.stack_panel;
-            let pad = sp.padding.max(0.0);
-            let spacing = sp.spacing.max(0.0);
-            let mut cursor_x = parent_rect.x + pad;
-            let mut cursor_y = parent_rect.y + pad;
-            let inner_w = (parent_rect.width - pad * 2.0).max(16.0);
-            let inner_h = (parent_rect.height - pad * 2.0).max(16.0);
-
-            for child in &parent.children {
-                let m = child.layout_props.margin;
-                let rect = match sp.orientation {
-                    Orientation::Vertical => {
-                        let w = (inner_w - m[0] - m[2]).min(child.width.max(inner_w - m[0] - m[2]));
-                        let h = child.height.max(16.0);
-                        let r = CanvasRect {
-                            x: cursor_x + m[0],
-                            y: cursor_y + m[1],
-                            width: w.max(20.0),
-                            height: h,
-                        };
-                        cursor_y += m[1] + h + m[3] + spacing;
-                        r
-                    }
-                    Orientation::Horizontal => {
-                        let w = child.width.max(20.0);
-                        let h =
-                            (inner_h - m[1] - m[3]).min(child.height.max(inner_h - m[1] - m[3]));
-                        let r = CanvasRect {
-                            x: cursor_x + m[0],
-                            y: cursor_y + m[1],
-                            width: w,
-                            height: h.max(16.0),
-                        };
-                        cursor_x += m[0] + w + m[2] + spacing;
-                        r
-                    }
-                };
-                out.insert(child.id.clone(), rect);
-                layout_children_into(child, rect, out);
-            }
-        }
-        WidgetKind::Grid => {
-            let gp = &parent.layout_props.grid;
-            let pad = 6.0;
-            let row_sp = gp.row_spacing.max(0.0);
-            let col_sp = gp.col_spacing.max(0.0);
-            let row_tracks =
-                resolve_grid_tracks(&gp.rows, (parent_rect.height - pad * 2.0).max(20.0), row_sp);
-            let col_tracks = resolve_grid_tracks(
-                &gp.columns,
-                (parent_rect.width - pad * 2.0).max(20.0),
-                col_sp,
-            );
-
-            for child in &parent.children {
-                let r_idx = child
-                    .layout_props
-                    .grid_row
-                    .min(row_tracks.len().saturating_sub(1));
-                let c_idx = child
-                    .layout_props
-                    .grid_col
-                    .min(col_tracks.len().saturating_sub(1));
-                let (ry, rh) = row_tracks
-                    .get(r_idx)
-                    .copied()
-                    .unwrap_or((0.0, child.height));
-                let (cx, cw) = col_tracks.get(c_idx).copied().unwrap_or((0.0, child.width));
-                let m = child.layout_props.margin;
-                let rect = CanvasRect {
-                    x: parent_rect.x + pad + cx + m[0],
-                    y: parent_rect.y + pad + ry + m[1],
-                    width: (cw - m[0] - m[2]).max(20.0),
-                    height: (rh - m[1] - m[3]).max(16.0),
-                };
-                out.insert(child.id.clone(), rect);
-                layout_children_into(child, rect, out);
-            }
-        }
-        WidgetKind::Window
-        | WidgetKind::Panel
-        | WidgetKind::GroupBox
-        | WidgetKind::ScrollViewer
-        | WidgetKind::TabControl
-        | WidgetKind::Card => {
-            let content_rect = match parent.kind {
-                WidgetKind::GroupBox => CanvasRect {
-                    x: parent_rect.x,
-                    y: parent_rect.y + 18.0,
-                    width: parent_rect.width,
-                    height: (parent_rect.height - 18.0).max(16.0),
-                },
-                WidgetKind::TabControl => CanvasRect {
-                    x: parent_rect.x,
-                    y: parent_rect.y + 26.0,
-                    width: parent_rect.width,
-                    height: (parent_rect.height - 26.0).max(16.0),
-                },
-                WidgetKind::Card => CanvasRect {
-                    x: parent_rect.x + 10.0,
-                    y: parent_rect.y + 34.0,
-                    width: (parent_rect.width - 20.0).max(16.0),
-                    height: (parent_rect.height - 44.0).max(16.0),
-                },
-                _ => parent_rect,
-            };
-            let mut rem = content_rect;
-            for child in &parent.children {
-                let m = child.layout_props.margin;
-                let rect = match child.layout_props.dock {
-                    DockMode::None => CanvasRect {
-                        x: content_rect.x + child.x,
-                        y: content_rect.y + child.y,
-                        width: child.width,
-                        height: child.height,
-                    },
-                    DockMode::Top => {
-                        let h = child.height.min(rem.height).max(16.0);
-                        let r = CanvasRect {
-                            x: rem.x + m[0],
-                            y: rem.y + m[1],
-                            width: (rem.width - m[0] - m[2]).max(20.0),
-                            height: (h - m[1] - m[3]).max(16.0),
-                        };
-                        rem.y += h;
-                        rem.height = (rem.height - h).max(0.0);
-                        r
-                    }
-                    DockMode::Bottom => {
-                        let h = child.height.min(rem.height).max(16.0);
-                        let r = CanvasRect {
-                            x: rem.x + m[0],
-                            y: rem.bottom() - h + m[1],
-                            width: (rem.width - m[0] - m[2]).max(20.0),
-                            height: (h - m[1] - m[3]).max(16.0),
-                        };
-                        rem.height = (rem.height - h).max(0.0);
-                        r
-                    }
-                    DockMode::Left => {
-                        let w = child.width.min(rem.width).max(20.0);
-                        let r = CanvasRect {
-                            x: rem.x + m[0],
-                            y: rem.y + m[1],
-                            width: (w - m[0] - m[2]).max(20.0),
-                            height: (rem.height - m[1] - m[3]).max(16.0),
-                        };
-                        rem.x += w;
-                        rem.width = (rem.width - w).max(0.0);
-                        r
-                    }
-                    DockMode::Right => {
-                        let w = child.width.min(rem.width).max(20.0);
-                        let r = CanvasRect {
-                            x: rem.right() - w + m[0],
-                            y: rem.y + m[1],
-                            width: (w - m[0] - m[2]).max(20.0),
-                            height: (rem.height - m[1] - m[3]).max(16.0),
-                        };
-                        rem.width = (rem.width - w).max(0.0);
-                        r
-                    }
-                    DockMode::Fill => CanvasRect {
-                        x: rem.x + m[0],
-                        y: rem.y + m[1],
-                        width: (rem.width - m[0] - m[2]).max(20.0),
-                        height: (rem.height - m[1] - m[3]).max(16.0),
-                    },
-                };
-                out.insert(child.id.clone(), rect);
-                layout_children_into(child, rect, out);
-            }
-        }
-        _ => {}
-    }
-}
-
-/// Resolves Avalonia/CSS-style grid track definitions (`"Auto"`, `"*"`, `"2*"`, `"100"`, `"100px"`)
-/// into `(offset, size)` segments along one axis.
-pub fn resolve_grid_tracks(tracks: &[String], total: f32, spacing: f32) -> Vec<(f32, f32)> {
-    let count = tracks.len().max(1);
-    let total_spacing = spacing * (count.saturating_sub(1) as f32);
-    let usable = (total - total_spacing).max(20.0);
-
-    let mut fixed_sum = 0.0_f32;
-    let mut star_sum = 0.0_f32;
-    let mut parsed = Vec::with_capacity(count);
-
-    if tracks.is_empty() {
-        return vec![(0.0, usable)];
-    }
-
-    for raw in tracks {
-        let t = raw.trim();
-        if t.eq_ignore_ascii_case("auto") {
-            let px = 40.0_f32;
-            fixed_sum += px;
-            parsed.push((true, px));
-        } else if let Some(star_prefix) = t.strip_suffix('*') {
-            let weight = if star_prefix.is_empty() {
-                1.0
-            } else {
-                star_prefix.trim().parse::<f32>().unwrap_or(1.0).max(0.1)
-            };
-            star_sum += weight;
-            parsed.push((false, weight));
-        } else {
-            let num_str = t.strip_suffix("px").unwrap_or(t).trim();
-            let px = num_str.parse::<f32>().unwrap_or(60.0).max(16.0);
-            fixed_sum += px;
-            parsed.push((true, px));
-        }
-    }
-
-    let rem_for_stars = (usable - fixed_sum).max(0.0);
-    let mut out = Vec::with_capacity(count);
-    let mut cursor = 0.0_f32;
-
-    for (is_fixed, val) in parsed {
-        let size = if is_fixed {
-            val
-        } else if star_sum > 0.0 {
-            rem_for_stars * (val / star_sum)
-        } else {
-            usable / (count as f32)
-        };
-        let clamped = size.max(16.0);
-        out.push((cursor, clamped));
-        cursor += clamped + spacing;
-    }
-
-    out
-}
 
 /// Full UI-independent visual designer state machine with undo/redo, flexible containers,
 /// multi-selection, clipboard copy/paste, alignment toolbar, 8-handle resizing, and smart guides.
@@ -1448,355 +1089,6 @@ impl DesignerDocument {
     }
 }
 
-fn nearest_track(tracks: &[(f32, f32)], pos: f32) -> usize {
-    for (idx, &(start, size)) in tracks.iter().enumerate() {
-        if pos <= start + size {
-            return idx;
-        }
-    }
-    tracks.len().saturating_sub(1)
-}
-
-fn compute_alignment_snaps(
-    x: f32,
-    y: f32,
-    w: f32,
-    h: f32,
-    siblings: &[CanvasRect],
-    parent_origin_x: f32,
-    parent_origin_y: f32,
-) -> (f32, f32, Vec<SnapGuide>) {
-    let mut best_x = x;
-    let mut best_dx = ALIGN_SNAP_THRESHOLD + 1.0;
-    let mut guide_x: Option<f32> = None;
-
-    let mut best_y = y;
-    let mut best_dy = ALIGN_SNAP_THRESHOLD + 1.0;
-    let mut guide_y: Option<f32> = None;
-
-    for sib in siblings {
-        let x_candidates = [
-            (sib.x, sib.x),
-            (sib.right() - w, sib.right()),
-            (sib.center_x() - w * 0.5, sib.center_x()),
-            (sib.right(), sib.right()),
-            (sib.x - w, sib.x),
-        ];
-        for (cand_x, line_x) in x_candidates {
-            let diff = (cand_x - x).abs();
-            if diff <= ALIGN_SNAP_THRESHOLD && diff < best_dx {
-                best_dx = diff;
-                best_x = cand_x;
-                guide_x = Some(parent_origin_x + line_x);
-            }
-        }
-
-        let y_candidates = [
-            (sib.y, sib.y),
-            (sib.bottom() - h, sib.bottom()),
-            (sib.center_y() - h * 0.5, sib.center_y()),
-            (sib.bottom(), sib.bottom()),
-            (sib.y - h, sib.y),
-        ];
-        for (cand_y, line_y) in y_candidates {
-            let diff = (cand_y - y).abs();
-            if diff <= ALIGN_SNAP_THRESHOLD && diff < best_dy {
-                best_dy = diff;
-                best_y = cand_y;
-                guide_y = Some(parent_origin_y + line_y);
-            }
-        }
-    }
-
-    let mut guides = Vec::new();
-    if let Some(gx) = guide_x {
-        guides.push(SnapGuide::Vertical(gx));
-    }
-    if let Some(gy) = guide_y {
-        guides.push(SnapGuide::Horizontal(gy));
-    }
-
-    (best_x, best_y, guides)
-}
-
-fn find_node_recursive<'a>(node: &'a WidgetNode, id: &str) -> Option<&'a WidgetNode> {
-    if node.id == id {
-        return Some(node);
-    }
-    for child in &node.children {
-        if let Some(found) = find_node_recursive(child, id) {
-            return Some(found);
-        }
-    }
-    None
-}
-
-fn find_node_mut_recursive<'a>(node: &'a mut WidgetNode, id: &str) -> Option<&'a mut WidgetNode> {
-    if node.id == id {
-        return Some(node);
-    }
-    for child in &mut node.children {
-        if let Some(found) = find_node_mut_recursive(child, id) {
-            return Some(found);
-        }
-    }
-    None
-}
-
-fn find_parent_id_recursive(parent: &WidgetNode, target_id: &str) -> Option<String> {
-    for child in &parent.children {
-        if child.id == target_id {
-            return Some(parent.id.clone());
-        }
-        if let Some(found) = find_parent_id_recursive(child, target_id) {
-            return Some(found);
-        }
-    }
-    None
-}
-
-fn hit_test_with_rects(
-    parent: &WidgetNode,
-    rects: &HashMap<String, CanvasRect>,
-    px: f32,
-    py: f32,
-) -> Option<String> {
-    for child in parent.children.iter().rev() {
-        if !child.style.visible {
-            continue;
-        }
-        if let Some(&rect) = rects.get(&child.id) {
-            if rect.contains(px, py) {
-                if let Some(nested) = hit_test_with_rects(child, rects, px, py) {
-                    return Some(nested);
-                }
-                return Some(child.id.clone());
-            }
-        }
-    }
-    None
-}
-
-fn find_container_with_rects(
-    parent: &WidgetNode,
-    rects: &HashMap<String, CanvasRect>,
-    px: f32,
-    py: f32,
-) -> Option<(String, CanvasRect, WidgetKind)> {
-    for child in parent.children.iter().rev() {
-        if !child.kind.is_container() {
-            continue;
-        }
-        if let Some(&rect) = rects.get(&child.id) {
-            if rect.contains(px, py) {
-                if let Some(deeper) = find_container_with_rects(child, rects, px, py) {
-                    return Some(deeper);
-                }
-                return Some((child.id.clone(), rect, child.kind));
-            }
-        }
-    }
-    None
-}
-
-fn collect_ids(node: &WidgetNode, set: &mut HashSet<String>) {
-    set.insert(node.id.clone());
-    for child in &node.children {
-        collect_ids(child, set);
-    }
-}
-
-fn assign_unique_ids_recursive(node: &mut WidgetNode, existing: &mut HashSet<String>) {
-    let prefix = node.kind.id_prefix();
-    let mut idx = 1usize;
-    loop {
-        let candidate = format!("{prefix}_{idx}");
-        if !existing.contains(&candidate) {
-            existing.insert(candidate.clone());
-            node.id = candidate;
-            break;
-        }
-        idx += 1;
-    }
-    for child in &mut node.children {
-        assign_unique_ids_recursive(child, existing);
-    }
-}
-
-fn collect_outline(node: &WidgetNode, depth: usize, out: &mut Vec<WidgetOutlineEntry>) {
-    out.push(WidgetOutlineEntry {
-        id: node.id.clone(),
-        kind: node.kind,
-        text: node.text.clone(),
-        depth,
-        locked: node.locked,
-        visible: node.style.visible,
-        tab_index: node.tab_index,
-    });
-    for child in &node.children {
-        collect_outline(child, depth + 1, out);
-    }
-}
-
-fn collect_focusable_ids(
-    node: &WidgetNode,
-    rects: &HashMap<String, CanvasRect>,
-    out: &mut Vec<(String, f32, f32)>,
-) {
-    let is_focusable = matches!(
-        node.kind,
-        WidgetKind::Button
-            | WidgetKind::ToggleButton
-            | WidgetKind::LinkButton
-            | WidgetKind::TextBox
-            | WidgetKind::TextArea
-            | WidgetKind::PasswordBox
-            | WidgetKind::NumericUpDown
-            | WidgetKind::CheckBox
-            | WidgetKind::RadioButton
-            | WidgetKind::ToggleSwitch
-            | WidgetKind::ComboBox
-            | WidgetKind::DatePicker
-            | WidgetKind::Slider
-            | WidgetKind::ListBox
-            | WidgetKind::TreeView
-    );
-    if is_focusable && node.style.visible {
-        if let Some(r) = rects.get(&node.id) {
-            out.push((node.id.clone(), r.x, r.y));
-        }
-    }
-    for child in &node.children {
-        collect_focusable_ids(child, rects, out);
-    }
-}
-
-fn step_child_z_order_recursive(parent: &mut WidgetNode, id: &str, delta: isize) -> bool {
-    if let Some(pos) = parent.children.iter().position(|c| c.id == id) {
-        let len = parent.children.len();
-        let target = (pos as isize + delta).clamp(0, len.saturating_sub(1) as isize) as usize;
-        if target == pos {
-            return false;
-        }
-        let item = parent.children.remove(pos);
-        parent.children.insert(target, item);
-        return true;
-    }
-    for child in &mut parent.children {
-        if step_child_z_order_recursive(child, id, delta) {
-            return true;
-        }
-    }
-    false
-}
-
-fn remove_node_recursive(parent: &mut WidgetNode, id: &str) -> bool {
-    if let Some(pos) = parent.children.iter().position(|c| c.id == id) {
-        parent.children.remove(pos);
-        return true;
-    }
-    for child in &mut parent.children {
-        if remove_node_recursive(child, id) {
-            return true;
-        }
-    }
-    false
-}
-
-fn insert_sibling_after(parent: &mut WidgetNode, target_id: &str, new_node: WidgetNode) -> bool {
-    if let Some(pos) = parent.children.iter().position(|c| c.id == target_id) {
-        parent.children.insert(pos + 1, new_node);
-        return true;
-    }
-    for child in &mut parent.children {
-        if insert_sibling_after(child, target_id, new_node.clone()) {
-            return true;
-        }
-    }
-    false
-}
-
-fn reorder_child_recursive(parent: &mut WidgetNode, id: &str, to_front: bool) -> bool {
-    if let Some(pos) = parent.children.iter().position(|c| c.id == id) {
-        let item = parent.children.remove(pos);
-        if to_front {
-            parent.children.push(item);
-        } else {
-            parent.children.insert(0, item);
-        }
-        return true;
-    }
-    for child in &mut parent.children {
-        if reorder_child_recursive(child, id, to_front) {
-            return true;
-        }
-    }
-    false
-}
-
-fn extract_node_recursive(parent: &mut WidgetNode, id: &str) -> Option<WidgetNode> {
-    if let Some(pos) = parent.children.iter().position(|c| c.id == id) {
-        return Some(parent.children.remove(pos));
-    }
-    for child in &mut parent.children {
-        if let Some(found) = extract_node_recursive(child, id) {
-            return Some(found);
-        }
-    }
-    None
-}
-
-fn find_drop_container_recursive(
-    parent: &WidgetNode,
-    rects: &HashMap<String, CanvasRect>,
-    excluded: &HashSet<String>,
-    px: f32,
-    py: f32,
-) -> Option<(String, CanvasRect)> {
-    for child in parent.children.iter().rev() {
-        if excluded.contains(&child.id) || !child.kind.is_container() {
-            continue;
-        }
-        if let Some(&rect) = rects.get(&child.id) {
-            if rect.contains(px, py) {
-                if let Some(deeper) = find_drop_container_recursive(child, rects, excluded, px, py)
-                {
-                    return Some(deeper);
-                }
-                return Some((child.id.clone(), rect));
-            }
-        }
-    }
-    None
-}
-
-fn collect_sibling_rects(
-    parent: &WidgetNode,
-    target_id: &str,
-    excluding: &HashSet<&str>,
-    out: &mut Vec<CanvasRect>,
-) -> bool {
-    if parent.children.iter().any(|c| c.id == target_id) {
-        for child in &parent.children {
-            if !excluding.contains(child.id.as_str()) {
-                out.push(CanvasRect {
-                    x: child.x,
-                    y: child.y,
-                    width: child.width,
-                    height: child.height,
-                });
-            }
-        }
-        return true;
-    }
-    for child in &parent.children {
-        if collect_sibling_rects(child, target_id, excluding, out) {
-            return true;
-        }
-    }
-    false
-}
-
 #[cfg(test)]
 mod reparent_tests {
     use super::*;
@@ -1843,5 +1135,82 @@ mod reparent_tests {
             doc.find_parent_id(&btn_id).as_deref(),
             Some(root_id.as_str())
         );
+    }
+
+    #[test]
+    fn copy_paste_duplicate_undo_redo_and_rename_work_cleanly() {
+        let mut doc = DesignerDocument::new_empty("MainForm");
+        let b1 = doc.add_widget_at(WidgetKind::Button, 40.0, 40.0);
+        doc.select(Some(b1.clone()));
+
+        assert_eq!(doc.copy_selected(), 1);
+        assert!(doc.has_clipboard());
+        let pasted = doc.paste_clipboard();
+        assert_eq!(pasted.len(), 1);
+        assert_ne!(pasted[0], b1);
+
+        let dup = doc.duplicate_selected().expect("duplicate");
+        assert_ne!(dup, pasted[0]);
+        assert_eq!(doc.design.root.children.len(), 3);
+
+        // Undo / Redo round-trip
+        assert!(doc.can_undo());
+        assert!(doc.undo());
+        assert_eq!(doc.design.root.children.len(), 2);
+        assert!(doc.can_redo());
+        assert!(doc.redo());
+        assert_eq!(doc.design.root.children.len(), 3);
+
+        // Rename valid & reject duplicate/invalid
+        doc.rename_widget_id(&b1, "btn_primary")
+            .expect("valid rename");
+        assert!(doc.find_widget("btn_primary").is_some());
+        assert!(doc.rename_widget_id(&dup, "btn_primary").is_err());
+        assert!(doc.rename_widget_id(&dup, "123 invalid").is_err());
+    }
+
+    #[test]
+    fn align_lock_visibility_z_order_and_tab_order_operations() {
+        let mut doc = DesignerDocument::new_empty("AlignForm");
+        let a = doc.add_widget_at(WidgetKind::Button, 20.0, 30.0);
+        let b = doc.add_widget_at(WidgetKind::TextBox, 100.0, 90.0);
+        let c = doc.add_widget_at(WidgetKind::CheckBox, 260.0, 150.0);
+
+        // Multi-select all 3 and align Left
+        doc.select(Some(a.clone()));
+        doc.toggle_select(b.clone());
+        doc.toggle_select(c.clone());
+        assert!(doc.align_selected(AlignOp::Left));
+        let ax = doc.find_widget(&a).expect("a").x;
+        let bx = doc.find_widget(&b).expect("b").x;
+        let cx = doc.find_widget(&c).expect("c").x;
+        assert!((ax - bx).abs() < 0.01);
+        assert!((bx - cx).abs() < 0.01);
+
+        // Lock & visibility toggles
+        assert!(!doc.is_widget_locked(&a));
+        assert!(doc.toggle_lock(&a));
+        assert!(doc.is_widget_locked(&a));
+        assert!(doc.toggle_visibility(&b));
+        assert!(!doc.find_widget(&b).expect("b").style.visible);
+
+        // Z-order bring to front / send to back
+        doc.select(Some(a.clone()));
+        assert!(doc.bring_selected_to_front());
+        assert_eq!(
+            doc.design.root.children.last().map(|w| w.id.as_str()),
+            Some(a.as_str())
+        );
+        assert!(doc.send_selected_to_back());
+        assert_eq!(
+            doc.design.root.children.first().map(|w| w.id.as_str()),
+            Some(a.as_str())
+        );
+
+        // Auto assign tab order skips hidden widget `b` (2 assigned), then includes all 3 once shown
+        assert_eq!(doc.auto_assign_tab_order(), 2);
+        assert!(doc.toggle_visibility(&b));
+        assert_eq!(doc.auto_assign_tab_order(), 3);
+        assert!(doc.find_widget(&a).expect("a").tab_index.is_some());
     }
 }
