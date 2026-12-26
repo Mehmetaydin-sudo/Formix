@@ -1,6 +1,6 @@
 pkgbase = formix-bin
 	pkgdesc = Universal, modular Rust IDE with a drag-and-drop visual form designer, LSP/DAP, built-in Git, and JSON UI IR (prebuilt binary)
-	pkgver = 1.2.0
+	pkgver = 1.5.0
 	pkgrel = 1
 	url = https://github.com/Mehmetaydin-sudo/Formix
 	arch = x86_64
@@ -21,7 +21,7 @@ pkgbase = formix-bin
 	optdepends = rust-analyzer: Rust language server for LSP diagnostics and completion in Rust egui projects
 	provides = formix
 	conflicts = formix
-	source = formix-bin-1.2.0-x86_64.tar.gz::https://github.com/Mehmetaydin-sudo/Formix/releases/download/v1.2.0/formix-linux-x86_64.tar.gz
-	sha256sums = 3dbab642ab627cd9dd5e4cef24a363018926932b77fe7525dbe9d52ec708aa52
+	source = formix-bin-1.5.0-x86_64.tar.gz::https://github.com/Mehmetaydin-sudo/Formix/releases/download/v1.5.0/formix-linux-x86_64.tar.gz
+	sha256sums = 013b7900a53f08cec36b62000a7ca45f95adca1bf03d5c5454ca75fdaab8394a
 
 pkgname = formix-bin

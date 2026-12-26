@@ -77,3 +77,49 @@ pub async fn read_dap_message<R: AsyncBufRead + Unpin>(
     let value: Value = serde_json::from_str(&text)?;
     Ok(Some(value))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+    use tokio::io::BufReader;
+
+    #[tokio::test]
+    async fn reads_clean_eof_as_none_and_multiple_back_to_back_messages() {
+        let mut empty = BufReader::new(&b""[..]);
+        assert!(read_dap_message(&mut empty).await.expect("eof").is_none());
+
+        let mut wire = encode_dap_message(&json!({ "seq": 1, "type": "event" })).expect("m1");
+        wire.extend(encode_dap_message(&json!({ "seq": 2, "type": "response" })).expect("m2"));
+
+        let mut reader = BufReader::new(wire.as_slice());
+        let first = read_dap_message(&mut reader)
+            .await
+            .expect("read 1")
+            .expect("some 1");
+        let second = read_dap_message(&mut reader)
+            .await
+            .expect("read 2")
+            .expect("some 2");
+        let third = read_dap_message(&mut reader).await.expect("read eof");
+
+        assert_eq!(first["seq"], 1);
+        assert_eq!(second["seq"], 2);
+        assert!(third.is_none());
+    }
+
+    #[tokio::test]
+    async fn rejects_missing_or_malformed_content_length_headers() {
+        let missing = b"X-Custom: 1\r\n\r\n{}";
+        let mut r1 = BufReader::new(missing.as_slice());
+        assert!(read_dap_message(&mut r1).await.is_err());
+
+        let invalid = b"Content-Length: abc\r\n\r\n{}";
+        let mut r2 = BufReader::new(invalid.as_slice());
+        assert!(read_dap_message(&mut r2).await.is_err());
+
+        let truncated_hdr = b"Content-Length: 10\r\n";
+        let mut r3 = BufReader::new(truncated_hdr.as_slice());
+        assert!(read_dap_message(&mut r3).await.is_err());
+    }
+}

@@ -7,10 +7,10 @@ set -euo pipefail
 #
 # Usage:
 #   curl -fsSL https://raw.githubusercontent.com/Mehmetaydin-sudo/Formix/main/scripts/install-linux.sh | bash
-#   FORMIX_VERSION=v1.4.0 curl -fsSL https://raw.githubusercontent.com/Mehmetaydin-sudo/Formix/main/scripts/install-linux.sh | bash
+#   FORMIX_VERSION=v1.5.0 curl -fsSL https://raw.githubusercontent.com/Mehmetaydin-sudo/Formix/main/scripts/install-linux.sh | bash
 
 REPO="Mehmetaydin-sudo/Formix"
-VERSION="${FORMIX_VERSION:-v1.4.0}"
+VERSION="${FORMIX_VERSION:-v1.5.0}"
 ARCH="$(uname -m)"
 
 if [[ "${ARCH}" != "x86_64" ]]; then
@@ -56,8 +56,12 @@ mkdir -p "${INSTALL_DIR}" "${BIN_DIR}" "${APPS_DIR}"
 rm -rf "${INSTALL_DIR}/profiles"
 tar -xzf "${TMP_DIR}/${TARBALL}" -C "${INSTALL_DIR}"
 chmod +x "${INSTALL_DIR}/formix"
-
 ln -sf "${INSTALL_DIR}/formix" "${BIN_DIR}/formix"
+
+if [[ -f "${INSTALL_DIR}/formix-cli" ]]; then
+    chmod +x "${INSTALL_DIR}/formix-cli"
+    ln -sf "${INSTALL_DIR}/formix-cli" "${BIN_DIR}/formix-cli"
+fi
 
 if [[ -f "${INSTALL_DIR}/formix-icon.png" ]]; then
     ICONS_DIR="${DATA_HOME}/icons/hicolor/256x256/apps"
@@ -75,6 +79,9 @@ fi
 echo ""
 echo "Formix ${VERSION} installed successfully!"
 echo "  Binary:   ${BIN_DIR}/formix -> ${INSTALL_DIR}/formix"
+if [[ -f "${INSTALL_DIR}/formix-cli" ]]; then
+    echo "  CLI:      ${BIN_DIR}/formix-cli -> ${INSTALL_DIR}/formix-cli"
+fi
 echo "  Profiles: ${INSTALL_DIR}/profiles"
 echo "  Desktop:  ${APPS_DIR}/formix.desktop"
 

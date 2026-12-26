@@ -4,12 +4,12 @@
 #
 # Usage:
 #   irm https://raw.githubusercontent.com/Mehmetaydin-sudo/Formix/main/scripts/install-windows.ps1 | iex
-#   $env:FORMIX_VERSION = "v1.4.0"; irm https://raw.githubusercontent.com/Mehmetaydin-sudo/Formix/main/scripts/install-windows.ps1 | iex
+#   $env:FORMIX_VERSION = "v1.5.0"; irm https://raw.githubusercontent.com/Mehmetaydin-sudo/Formix/main/scripts/install-windows.ps1 | iex
 
 $ErrorActionPreference = "Stop"
 
 $Repo = "Mehmetaydin-sudo/Formix"
-$Version = if ($env:FORMIX_VERSION) { $env:FORMIX_VERSION } else { "v1.4.0" }
+$Version = if ($env:FORMIX_VERSION) { $env:FORMIX_VERSION } else { "v1.5.0" }
 $ZipName = "formix-windows-x86_64.zip"
 $BaseUrl = "https://github.com/$Repo/releases/download/$Version"
 $ZipUrl = "$BaseUrl/$ZipName"
@@ -83,9 +83,13 @@ try {
         $Shortcut.Save()
     }
 
+    $CliPath = Join-Path $InstallDir "formix-cli.exe"
     Write-Host ""
     Write-Host "Formix $Version installed successfully!" -ForegroundColor Green
     Write-Host "  Binary:   $ExePath"
+    if (Test-Path $CliPath) {
+        Write-Host "  CLI:      $CliPath"
+    }
     Write-Host "  Profiles: $ProfilesDir"
     Write-Host "  Run 'formix' from a new terminal or launch 'Formix IDE' from Start Menu."
 } finally {

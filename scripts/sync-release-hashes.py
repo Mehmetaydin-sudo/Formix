@@ -1,11 +1,12 @@
 #!/usr/bin/env python3
-"""Syncs SHA-256 checksums from a published Formix GitHub Release into:
+"""Syncs SHA-256 checksums and release versions from a published Formix GitHub Release into:
 - packaging/winget/Mehmetaydin.Formix*.yaml
 - packaging/homebrew/formix.rb
 - packaging/arch/PKGBUILD, PKGBUILD-bin, .SRCINFO, .SRCINFO-bin
+- scripts/install-linux.sh, install-macos.sh, install-windows.ps1
 
 Usage:
-    python scripts/sync-release-hashes.py v1.2.0
+    python scripts/sync-release-hashes.py v1.5.0
 """
 
 from __future__ import annotations
@@ -80,10 +81,28 @@ def main() -> int:
             ),
         ],
     )
+    pkgver = ver.replace("-", "")
+    patch_file(
+        ROOT / "packaging/arch/PKGBUILD",
+        [
+            (r"^pkgver=.*", f"pkgver={pkgver}"),
+            (r"^_tag=.*", f"_tag={tag}"),
+        ],
+    )
+    patch_file(
+        ROOT / "packaging/arch/.SRCINFO",
+        [
+            (r"^\tpkgver = .*", f"\tpkgver = {pkgver}"),
+            (
+                r"^\tsource = .*",
+                f"\tsource = formix-{pkgver}.tar.gz::https://github.com/{REPO}/archive/refs/tags/{tag}.tar.gz",
+            ),
+        ],
+    )
     patch_file(
         ROOT / "packaging/arch/PKGBUILD-bin",
         [
-            (r"^pkgver=.*", f"pkgver={ver.replace('-', '')}"),
+            (r"^pkgver=.*", f"pkgver={pkgver}"),
             (r"^_tag=.*", f"_tag={tag}"),
             (r"^sha256sums=\(.*\)", f"sha256sums=('{lin_sha}')"),
         ],
@@ -91,16 +110,36 @@ def main() -> int:
     patch_file(
         ROOT / "packaging/arch/.SRCINFO-bin",
         [
-            (r"^\tpkgver = .*", f"\tpkgver = {ver.replace('-', '')}"),
+            (r"^\tpkgver = .*", f"\tpkgver = {pkgver}"),
             (
                 r"^\tsource = .*",
-                f"\tsource = formix-bin-{ver.replace('-', '')}-x86_64.tar.gz::https://github.com/{REPO}/releases/download/{tag}/formix-linux-x86_64.tar.gz",
+                f"\tsource = formix-bin-{pkgver}-x86_64.tar.gz::https://github.com/{REPO}/releases/download/{tag}/formix-linux-x86_64.tar.gz",
             ),
             (r"^\tsha256sums = .*", f"\tsha256sums = {lin_sha}"),
         ],
     )
+    patch_file(
+        ROOT / "scripts/install-linux.sh",
+        [
+            (r'VERSION="\$\{FORMIX_VERSION:-v[^}]+\}"', f'VERSION="${{FORMIX_VERSION:-{tag}}}"'),
+            (r"FORMIX_VERSION=v[^\s]+", f"FORMIX_VERSION={tag}"),
+        ],
+    )
+    patch_file(
+        ROOT / "scripts/install-macos.sh",
+        [
+            (r'VERSION="\$\{FORMIX_VERSION:-v[^}]+\}"', f'VERSION="${{FORMIX_VERSION:-{tag}}}"'),
+        ],
+    )
+    patch_file(
+        ROOT / "scripts/install-windows.ps1",
+        [
+            (r'else \{ "v[^"]+" \}', f'else {{ "{tag}" }}'),
+            (r'\$env:FORMIX_VERSION = "v[^"]+"', f'$env:FORMIX_VERSION = "{tag}"'),
+        ],
+    )
 
-    print(f"Synced {tag} checksums across Winget, Homebrew, and Arch AUR:")
+    print(f"Synced {tag} checksums across Winget, Homebrew, Arch AUR, and install scripts:")
     print(f"  Windows: {win_sha}")
     print(f"  Linux:   {lin_sha}")
     print(f"  macOS:   {mac_sha}")

@@ -850,7 +850,7 @@ void g_object_unref(void*);
         let _ = fs::remove_file(created.project_dir.join("src/main_form.rs"));
         let reg = CodegenRegistry::with_builtin_generators();
 
-        // Verify all 7 targets generate cleanly for all 28 toolbox widgets.
+        // Verify all 8 targets generate cleanly for all 32 toolbox widgets.
         for target in [
             "csharp_avalonia",
             "cpp_gtk4",
@@ -859,6 +859,7 @@ void g_object_unref(void*);
             "react_tailwind",
             "rust_slint",
             "rust_egui",
+            "flutter_dart",
         ] {
             let gen_files = reg
                 .generate(target, &form, "MainForm")

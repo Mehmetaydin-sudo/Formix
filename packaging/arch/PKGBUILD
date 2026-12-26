@@ -1,7 +1,7 @@
 # Maintainer: MehmetAydın <161177418+Mehmetaydin-sudo@users.noreply.github.com>
 pkgname=formix
-pkgver=1.2.0
-_tag=v1.2.0
+pkgver=1.5.0
+_tag=v1.5.0
 pkgrel=1
 pkgdesc="Universal, modular Rust IDE with a drag-and-drop visual form designer, LSP/DAP, built-in Git, and JSON UI IR"
 arch=('x86_64')
@@ -34,13 +34,14 @@ build() {
     cd "Formix-${_tag#v}"
     export RUSTUP_TOOLCHAIN=stable
     export CARGO_TARGET_DIR=target
-    cargo build --release --locked --frozen
+    cargo build --release --locked --frozen --workspace --bin formix --bin formix-cli
 }
 
 package() {
     cd "Formix-${_tag#v}"
 
     install -Dm755 "target/release/formix" "${pkgdir}/usr/bin/formix"
+    install -Dm755 "target/release/formix-cli" "${pkgdir}/usr/bin/formix-cli"
 
     install -dm755 "${pkgdir}/usr/share/formix/profiles"
     install -Dm644 profiles/*.toml "${pkgdir}/usr/share/formix/profiles/"

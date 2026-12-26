@@ -394,11 +394,12 @@ pub fn parse_clickable_output_link(line: &str, workspace_root: &Path) -> Option<
 
 fn split_path_and_line(tok: &str) -> Option<(&str, u32)> {
     // Handle Windows drive letter prefix like `C:\...` by searching colons after index 2.
-    let search_start = if tok.len() >= 2 && tok.as_bytes()[1] == b':' {
-        2
-    } else {
-        0
-    };
+    let search_start =
+        if tok.len() >= 2 && tok.as_bytes()[0].is_ascii_alphabetic() && tok.as_bytes()[1] == b':' {
+            2
+        } else {
+            0
+        };
     let rel_colon = tok[search_start..].find(':')?;
     let colon_idx = search_start + rel_colon;
     let file_part = &tok[..colon_idx];
@@ -451,5 +452,70 @@ mod tests {
             .expect("py link");
         assert_eq!(py.1, 19);
         assert!(py.0.ends_with("src/main.py"));
+
+        let win =
+            parse_clickable_output_link(r"error: C:\src\main.rs:55:12 something broke", &root)
+                .expect("win link");
+        assert_eq!(win.1, 55);
+        assert!(win.0.to_string_lossy().ends_with(r"C:\src\main.rs"));
+
+        assert!(parse_clickable_output_link("Compiling ide-ui v1.5.0", &root).is_none());
+    }
+
+    #[test]
+    fn generates_offline_commit_messages_by_change_category() {
+        use ide_git::{GitFileEntry, GitFileStatus};
+
+        assert_eq!(
+            generate_offline_commit_message(&GitStatus::default()),
+            "chore: update workspace"
+        );
+
+        let docs_only = GitStatus {
+            staged: vec![GitFileEntry {
+                path: "README.md".into(),
+                status: GitFileStatus::Modified,
+                staged: true,
+            }],
+            ..Default::default()
+        };
+        assert_eq!(
+            generate_offline_commit_message(&docs_only),
+            "docs: update README.md"
+        );
+
+        let ui_change = GitStatus {
+            unstaged: vec![
+                GitFileEntry {
+                    path: "forms/Login.uidesign.json".into(),
+                    status: GitFileStatus::Modified,
+                    staged: false,
+                },
+                GitFileEntry {
+                    path: "src/login.rs".into(),
+                    status: GitFileStatus::Modified,
+                    staged: false,
+                },
+            ],
+            ..Default::default()
+        };
+        assert_eq!(
+            generate_offline_commit_message(&ui_change),
+            "feat(ui): update Login.uidesign.json, login.rs"
+        );
+
+        let many_tests = GitStatus {
+            staged: (1..=5)
+                .map(|i| GitFileEntry {
+                    path: format!("tests/case_{i}_test.rs"),
+                    status: GitFileStatus::Added,
+                    staged: true,
+                })
+                .collect(),
+            ..Default::default()
+        };
+        let msg = generate_offline_commit_message(&many_tests);
+        assert!(msg.starts_with("test: update "));
+        assert!(msg.ends_with("(+2 more)"));
     }
 }

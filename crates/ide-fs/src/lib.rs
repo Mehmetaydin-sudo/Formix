@@ -52,4 +52,117 @@ mod tests {
 
         let _ = fs::remove_dir_all(&root);
     }
+
+    #[test]
+    fn io_normalizes_crlf_and_create_file_preserves_existing_content() {
+        let root = unique_temp_dir("io");
+        let file = root.join("nested/dir/hello.txt");
+        write_string_to_file(&file, "a\r\nb\r\nc").expect("write crlf");
+        assert_eq!(read_file_to_string(&file).expect("read"), "a\nb\nc");
+
+        // create_file must not overwrite existing file
+        create_file(&file).expect("create_file idempotent");
+        assert_eq!(read_file_to_string(&file).expect("read after"), "a\nb\nc");
+
+        let fresh = root.join("another/empty.txt");
+        create_file(&fresh).expect("create fresh");
+        assert_eq!(read_file_to_string(&fresh).expect("read fresh"), "");
+
+        let dir = root.join("deep/sub/folder");
+        create_directory(&dir).expect("create_directory");
+        assert!(dir.is_dir());
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn scan_directory_handles_errors_hidden_and_max_depth() {
+        let root = unique_temp_dir("opts");
+        let missing = root.join("does_not_exist");
+        assert!(matches!(
+            scan_directory(&missing, &TreeOptions::default()),
+            Err(FsError::NotFound(_))
+        ));
+
+        let single_file = root.join("plain.txt");
+        write_string_to_file(&single_file, "hi").expect("write");
+        assert!(matches!(
+            scan_directory(&single_file, &TreeOptions::default()),
+            Err(FsError::NotADirectory(_))
+        ));
+
+        write_string_to_file(&root.join(".env"), "SECRET=1").expect("write hidden");
+        write_string_to_file(&root.join("a/b/c/deep.rs"), "fn f() {}").expect("write deep");
+
+        let with_hidden = scan_directory(
+            &root,
+            &TreeOptions {
+                show_hidden: true,
+                max_depth: 1,
+                ..TreeOptions::default()
+            },
+        )
+        .expect("scan hidden");
+        assert!(with_hidden.children.iter().any(|n| n.name == ".env"));
+        let dir_a = with_hidden
+            .children
+            .iter()
+            .find(|n| n.name == "a")
+            .expect("dir a");
+        // max_depth=1 scans root (depth 0) and stops before descending into `a` (depth 1)
+        assert!(dir_a.children.is_empty());
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn search_skips_binary_enforces_max_results_and_ranks_fuzzy_matches() {
+        let root = unique_temp_dir("search_edge");
+        fs::write(root.join("blob.bin"), b"\x00\x01needle\x02").expect("write bin");
+        write_string_to_file(&root.join("one.txt"), "needle 1\nneedle 2\nneedle 3\n")
+            .expect("write text");
+
+        // Empty query returns empty vec immediately
+        let empty = search_workspace(
+            &root,
+            "",
+            &SearchOptions::default(),
+            &TreeOptions::default(),
+        )
+        .expect("empty query");
+        assert!(empty.is_empty());
+
+        // Invalid regex returns error
+        assert!(search_workspace(
+            &root,
+            "[unclosed",
+            &SearchOptions {
+                use_regex: true,
+                ..SearchOptions::default()
+            },
+            &TreeOptions::default(),
+        )
+        .is_err());
+
+        // Binary skipped + max_results respected
+        let capped = search_workspace(
+            &root,
+            "needle",
+            &SearchOptions {
+                max_results: 2,
+                ..SearchOptions::default()
+            },
+            &TreeOptions::default(),
+        )
+        .expect("capped search");
+        assert_eq!(capped.len(), 2);
+        assert!(capped.iter().all(|m| m.relative_path == "one.txt"));
+
+        // Consecutive/boundary fuzzy match outranks scattered match
+        let tight = fuzzy_score("main", "src/main.rs").expect("tight");
+        let scattered = fuzzy_score("main", "src/my_app_info_node.rs").expect("scattered");
+        assert!(tight > scattered);
+
+        let _ = fs::remove_dir_all(&root);
+    }
 }

@@ -2,15 +2,17 @@
 # Replace InstallerSha256 with the SHA-256 digest from the published GitHub Release SHA256SUMS.txt
 # before submitting to microsoft/winget-pkgs.
 PackageIdentifier: Mehmetaydin.Formix
-PackageVersion: 1.2.0
+PackageVersion: 1.5.0
 InstallerType: zip
 NestedInstallerType: portable
 NestedInstallerFiles:
   - RelativeFilePath: formix.exe
     PortableCommandAlias: formix
+  - RelativeFilePath: formix-cli.exe
+    PortableCommandAlias: formix-cli
 Installers:
   - Architecture: x64
-    InstallerUrl: https://github.com/Mehmetaydin-sudo/Formix/releases/download/v1.2.0/formix-windows-x86_64.zip
-    InstallerSha256: 83CB9A3C63396D93D2FB55FA5E1C2E4084D0EAA25555F57959D5F90F3C7B3F81
+    InstallerUrl: https://github.com/Mehmetaydin-sudo/Formix/releases/download/v1.5.0/formix-windows-x86_64.zip
+    InstallerSha256: 8D9950F78CC3A9D533F4DB4832D60B1660D9D9A2ED65B5CC3ED3776D0E9B5B9C
 ManifestType: installer
 ManifestVersion: 1.6.0

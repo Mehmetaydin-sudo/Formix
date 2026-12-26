@@ -5,7 +5,7 @@
 //! - `validate <form.uidesign.json> [--json]`
 //! - `export <form.uidesign.json> --format svg|md [--out <file>]`
 //! - `import <file.html|file.ui|file.axaml> [--name <FormName>] [--out <file.uidesign.json>]`
-//! - `targets [--plugins <dir>]`
+//! - `targets [--plugins <dir>] [--json]`
 //! - `doctor [--json]`
 
 use anyhow::{bail, Context, Result};
@@ -60,7 +60,7 @@ USAGE:\n\
   formix-cli validate <form.uidesign.json> [--json]\n\
   formix-cli export <form.uidesign.json> --format <svg|md> [--out <file>]\n\
   formix-cli import <input.html|.ui|.axaml> [--name <FormName>] [--out <form.uidesign.json>]\n\
-  formix-cli targets [--plugins <dir>]\n\
+  formix-cli targets [--plugins <dir>] [--json]\n\
   formix-cli doctor [--json]\n"
     )
 }
@@ -83,6 +83,24 @@ fn has_flag(args: &[String], flag: &str) -> bool {
     args.iter().any(|a| a == flag)
 }
 
+/// Returns the first positional argument, skipping known flags (and values of `value_flags`).
+fn find_positional_arg(args: &[String], value_flags: &[&str]) -> Option<String> {
+    let mut i = 0;
+    while i < args.len() {
+        let arg = args[i].as_str();
+        if value_flags.contains(&arg) {
+            i += 2;
+            continue;
+        }
+        if arg.starts_with("--") {
+            i += 1;
+            continue;
+        }
+        return Some(args[i].clone());
+    }
+    None
+}
+
 fn load_registry(plugins_dir: Option<&Path>) -> CodegenRegistry {
     let mut reg = CodegenRegistry::with_builtin_generators();
     if let Some(dir) = plugins_dir {
@@ -103,8 +121,16 @@ fn load_form(path: &Path) -> Result<FormDesign> {
 fn cmd_targets(args: &[String]) -> Result<String> {
     let plugins = find_flag_value(args, "--plugins").map(PathBuf::from);
     let reg = load_registry(plugins.as_deref());
+    let targets = reg.available_targets();
+    if has_flag(args, "--json") {
+        let items: Vec<serde_json::Value> = targets
+            .into_iter()
+            .map(|(id, name)| serde_json::json!({ "id": id, "name": name }))
+            .collect();
+        return Ok(serde_json::to_string_pretty(&items)?);
+    }
     let mut lines = Vec::new();
-    for (id, name) in reg.available_targets() {
+    for (id, name) in targets {
         lines.push(format!("{id}\t{name}"));
     }
     Ok(lines.join("\n"))
@@ -130,10 +156,10 @@ fn cmd_doctor(args: &[String]) -> Result<String> {
 }
 
 fn cmd_validate(args: &[String]) -> Result<String> {
-    let Some(file) = args.first() else {
+    let Some(file) = find_positional_arg(args, &[]) else {
         bail!("missing <form.uidesign.json> argument");
     };
-    let form = load_form(Path::new(file))?;
+    let form = load_form(Path::new(&file))?;
     let issues = form.audit_design();
     let error_count = issues
         .iter()
@@ -173,7 +199,7 @@ fn cmd_validate(args: &[String]) -> Result<String> {
 }
 
 fn cmd_generate(args: &[String]) -> Result<String> {
-    let Some(file) = args.first() else {
+    let Some(file) = find_positional_arg(args, &["--target", "--out", "--plugins"]) else {
         bail!("missing <form.uidesign.json> argument");
     };
     let target = find_flag_value(args, "--target")
@@ -188,7 +214,7 @@ fn cmd_generate(args: &[String]) -> Result<String> {
             local.is_dir().then_some(local)
         });
 
-    let form_path = Path::new(file);
+    let form_path = Path::new(&file);
     let form = load_form(form_path)?;
     let form_name = if form.name.trim().is_empty() {
         form_path
@@ -219,11 +245,11 @@ fn cmd_generate(args: &[String]) -> Result<String> {
 }
 
 fn cmd_export(args: &[String]) -> Result<String> {
-    let Some(file) = args.first() else {
+    let Some(file) = find_positional_arg(args, &["--format", "--out"]) else {
         bail!("missing <form.uidesign.json> argument");
     };
     let format = find_flag_value(args, "--format").unwrap_or_else(|| "svg".to_string());
-    let form = load_form(Path::new(file))?;
+    let form = load_form(Path::new(&file))?;
     let content = match format.to_ascii_lowercase().as_str() {
         "svg" => export_design_to_svg(&form),
         "md" | "markdown" => export_design_to_markdown(&form),
@@ -244,13 +270,13 @@ fn cmd_export(args: &[String]) -> Result<String> {
 }
 
 fn cmd_import(args: &[String]) -> Result<String> {
-    let Some(file) = args.first() else {
+    let Some(file) = find_positional_arg(args, &["--name", "--out"]) else {
         bail!("missing <input_file> argument");
     };
     let raw =
-        fs::read_to_string(file).with_context(|| format!("failed to read input file '{file}'"))?;
+        fs::read_to_string(&file).with_context(|| format!("failed to read input file '{file}'"))?;
     let name = find_flag_value(args, "--name").unwrap_or_else(|| {
-        Path::new(file)
+        Path::new(&file)
             .file_stem()
             .and_then(|s| s.to_str())
             .unwrap_or("ImportedForm")
@@ -357,5 +383,185 @@ mod tests {
         assert!(doc_out.contains("Rust / Cargo"));
 
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn cli_help_version_and_unknown_command_handling() {
+        let empty = run_cli(&[]).expect("empty args shows usage");
+        assert!(empty.contains("USAGE:"));
+        let help = run_cli(&["--help".into()]).expect("--help");
+        assert!(help.contains("formix-cli"));
+        let ver = run_cli(&["--version".into()]).expect("--version");
+        assert!(ver.contains(CURRENT_VERSION));
+        let err = run_cli(&["nonexistent-cmd".into()]).expect_err("unknown cmd must fail");
+        assert!(err.to_string().contains("unknown command"));
+    }
+
+    #[test]
+    fn cli_supports_flags_before_positional_and_json_targets() {
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0);
+        let dir = std::env::temp_dir().join(format!("formix_cli_flags_{nanos}"));
+        fs::create_dir_all(&dir).expect("mkdir");
+
+        // targets --json returns all 8 built-in targets as JSON array
+        let targets_json = run_cli(&["targets".into(), "--json".into()]).expect("targets --json");
+        let parsed: serde_json::Value = serde_json::from_str(&targets_json).expect("valid json");
+        let arr = parsed.as_array().expect("json array");
+        assert!(arr.len() >= 8);
+
+        let form = build_form_template(FormTemplateKind::LoginForm, "FlagOrderForm");
+        let form_path = dir.join("FlagOrderForm.uidesign.json");
+        fs::write(&form_path, form.to_json_pretty().expect("json")).expect("write");
+
+        // validate --json <file> (flag before positional)
+        let val_json = run_cli(&[
+            "validate".into(),
+            "--json".into(),
+            form_path.display().to_string(),
+        ])
+        .expect("validate --json");
+        let issues: serde_json::Value = serde_json::from_str(&val_json).expect("valid json");
+        assert!(issues.as_array().expect("array").is_empty());
+
+        // export --format md <file> (stdout, flag before positional)
+        let md_out = run_cli(&[
+            "export".into(),
+            "--format".into(),
+            "md".into(),
+            form_path.display().to_string(),
+        ])
+        .expect("export md stdout");
+        assert!(md_out.contains("FlagOrderForm"));
+
+        // Unsupported export format returns error
+        assert!(run_cli(&[
+            "export".into(),
+            "--format".into(),
+            "pdf".into(),
+            form_path.display().to_string(),
+        ])
+        .is_err());
+
+        // generate --target rust_egui --out <dir> <file>
+        let out_dir = dir.join("gen");
+        let gen_out = run_cli(&[
+            "generate".into(),
+            "--target".into(),
+            "rust_egui".into(),
+            "--out".into(),
+            out_dir.display().to_string(),
+            form_path.display().to_string(),
+        ])
+        .expect("generate flag-first");
+        assert!(gen_out.contains("rust_egui"));
+        assert!(out_dir.join("src").join("flag_order_form_ui.rs").is_file());
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn cli_validate_fails_on_duplicate_ids_and_imports_qt_and_xaml() {
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0);
+        let dir = std::env::temp_dir().join(format!("formix_cli_val_imp_{nanos}"));
+        fs::create_dir_all(&dir).expect("mkdir");
+
+        // Duplicate widget ID must fail validate in both text and --json modes
+        let mut bad = FormDesign::new_empty("BrokenForm");
+        bad.root.children.push(ide_designer::WidgetNode::new(
+            "dup_btn",
+            ide_designer::WidgetKind::Button,
+            10.0,
+            10.0,
+        ));
+        bad.root.children.push(ide_designer::WidgetNode::new(
+            "dup_btn",
+            ide_designer::WidgetKind::Button,
+            10.0,
+            50.0,
+        ));
+        let bad_path = dir.join("BrokenForm.uidesign.json");
+        fs::write(&bad_path, bad.to_json_pretty().expect("json")).expect("write bad");
+        assert!(run_cli(&["validate".into(), bad_path.display().to_string()]).is_err());
+        assert!(run_cli(&[
+            "validate".into(),
+            "--json".into(),
+            bad_path.display().to_string()
+        ])
+        .is_err());
+
+        // Import Qt Designer .ui XML to stdout
+        let qt_path = dir.join("dialog.ui");
+        fs::write(
+            &qt_path,
+            r#"<?xml version="1.0" encoding="UTF-8"?>
+<ui version="4.0">
+  <class>QtDialog</class>
+  <widget class="QDialog" name="QtDialog">
+    <widget class="QPushButton" name="btn_ok"><property name="text"><string>OK</string></property></widget>
+  </widget>
+</ui>"#,
+        )
+        .expect("write qt ui");
+        let qt_json = run_cli(&[
+            "import".into(),
+            "--name".into(),
+            "QtDialog".into(),
+            qt_path.display().to_string(),
+        ])
+        .expect("import qt");
+        assert!(qt_json.contains("QtDialog"));
+        assert!(qt_json.contains("btn_ok"));
+
+        // Import Avalonia XAML to file
+        let xaml_path = dir.join("MainWindow.axaml");
+        fs::write(
+            &xaml_path,
+            r#"<Window xmlns="https://github.com/avaloniaui" Title="HelloXAML">
+  <StackPanel>
+    <TextBox Name="txt_name" Watermark="Your name" />
+    <Button Name="btn_save" Content="Save" />
+  </StackPanel>
+</Window>"#,
+        )
+        .expect("write xaml");
+        let xaml_out = dir.join("XamlOut.uidesign.json");
+        let xaml_msg = run_cli(&[
+            "import".into(),
+            xaml_path.display().to_string(),
+            "--out".into(),
+            xaml_out.display().to_string(),
+        ])
+        .expect("import xaml");
+        assert!(xaml_msg.contains("XAML"));
+        assert!(xaml_out.is_file());
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn workspace_examples_pass_cli_validation_with_zero_issues() {
+        let workspace_root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("..")
+            .join("..");
+        let examples = [
+            "examples/calculator/MainForm.uidesign.json",
+            "examples/system-monitor/MainForm.uidesign.json",
+            "examples/todo-manager/MainForm.uidesign.json",
+        ];
+        for rel in examples {
+            let full = workspace_root.join(rel);
+            let out = run_cli(&["validate".into(), full.display().to_string()])
+                .unwrap_or_else(|e| panic!("example '{rel}' failed validation: {e}"));
+            assert!(
+                out.contains("0 issues"),
+                "expected 0 issues for '{rel}', got: {out}"
+            );
+        }
     }
 }

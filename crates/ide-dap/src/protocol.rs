@@ -322,3 +322,128 @@ pub fn missing_adapter_install_hint(command: &str) -> String {
         format!("Debug adaptörü '{command}' PATH içinde bulunamadı. Kurup PATH'e ekleyin.")
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn builds_conditional_breakpoints_and_evaluate_requests() {
+        let req = build_set_conditional_breakpoints_request(
+            10,
+            Path::new("src/main.rs"),
+            &[
+                (12, Some("x > 5".to_string())),
+                (20, Some("   ".to_string())),
+                (30, None),
+            ],
+        );
+        assert_eq!(req["seq"], 10);
+        assert_eq!(req["command"], "setBreakpoints");
+        let bps = req["arguments"]["breakpoints"].as_array().expect("array");
+        assert_eq!(bps.len(), 3);
+        assert_eq!(bps[0]["condition"], "x > 5");
+        assert!(bps[1].get("condition").is_none());
+        assert!(bps[2].get("condition").is_none());
+
+        let eval_with_frame = build_evaluate_request(11, "items.len()", Some(42));
+        assert_eq!(eval_with_frame["arguments"]["frameId"], 42);
+        assert_eq!(eval_with_frame["arguments"]["context"], "watch");
+
+        let eval_no_frame = build_evaluate_request(12, "x + 1", None);
+        assert!(eval_no_frame["arguments"].get("frameId").is_none());
+    }
+
+    #[test]
+    fn builds_stepping_and_lifecycle_requests() {
+        assert_eq!(build_initialize_request(1, "lldb")["command"], "initialize");
+        assert_eq!(
+            build_launch_request(2, Path::new("app"), Path::new("."))["command"],
+            "launch"
+        );
+        assert_eq!(
+            build_configuration_done_request(3)["command"],
+            "configurationDone"
+        );
+        assert_eq!(build_continue_request(4, 7)["arguments"]["threadId"], 7);
+        assert_eq!(build_next_request(5, 7)["command"], "next");
+        assert_eq!(build_step_in_request(6, 7)["command"], "stepIn");
+        assert_eq!(build_step_out_request(7, 7)["command"], "stepOut");
+        assert_eq!(build_stack_trace_request(8, 7)["command"], "stackTrace");
+        assert_eq!(build_scopes_request(9, 100)["arguments"]["frameId"], 100);
+        assert_eq!(
+            build_variables_request(10, 500)["arguments"]["variablesReference"],
+            500
+        );
+        assert_eq!(
+            build_disconnect_request(11)["arguments"]["terminateDebuggee"],
+            true
+        );
+    }
+
+    #[test]
+    fn parses_stack_trace_scopes_and_variables_including_edge_cases() {
+        assert!(parse_stack_trace_response(&json!({})).is_empty());
+        assert!(parse_variables_response(&json!({})).is_empty());
+        assert_eq!(parse_first_locals_scope_ref(&json!({})), None);
+
+        // Prefers "Locals" scope over earlier scopes and ignores zero references
+        let scopes = json!({
+            "body": {
+                "scopes": [
+                    { "name": "Registers", "variablesReference": 10 },
+                    { "name": "Local Variables", "variablesReference": 42 }
+                ]
+            }
+        });
+        assert_eq!(parse_first_locals_scope_ref(&scopes), Some(42));
+
+        let fallback_scopes = json!({
+            "body": {
+                "scopes": [{ "name": "Globals", "variablesReference": 7 }]
+            }
+        });
+        assert_eq!(parse_first_locals_scope_ref(&fallback_scopes), Some(7));
+
+        let zero_scopes = json!({
+            "body": {
+                "scopes": [{ "name": "Locals", "variablesReference": 0 }]
+            }
+        });
+        assert_eq!(parse_first_locals_scope_ref(&zero_scopes), None);
+
+        let frames = parse_stack_trace_response(&json!({
+            "body": {
+                "stackFrames": [
+                    { "id": 1, "name": "compute", "source": { "path": "a.rs" }, "line": 44, "column": 3 },
+                    { "id": 2 }
+                ]
+            }
+        }));
+        assert_eq!(frames.len(), 2);
+        assert_eq!(frames[0].name, "compute");
+        assert_eq!(frames[0].file, Some(PathBuf::from("a.rs")));
+        assert_eq!(frames[1].name, "<frame>");
+        assert_eq!(frames[1].line, 1);
+
+        let vars = parse_variables_response(&json!({
+            "body": {
+                "variables": [
+                    { "name": "count", "value": "99", "type": "usize" },
+                    { "name": "flag", "value": "true" }
+                ]
+            }
+        }));
+        assert_eq!(vars.len(), 2);
+        assert_eq!(vars[0].var_type.as_deref(), Some("usize"));
+        assert_eq!(vars[1].var_type, None);
+    }
+
+    #[test]
+    fn missing_adapter_hints_cover_lldb_netcoredbg_and_generic() {
+        assert!(missing_adapter_install_hint("lldb-dap").contains("LLVM"));
+        assert!(missing_adapter_install_hint("netcoredbg").contains("netcoredbg"));
+        assert!(missing_adapter_install_hint("custom-dbg").contains("custom-dbg"));
+    }
+}

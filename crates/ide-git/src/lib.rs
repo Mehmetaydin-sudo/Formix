@@ -690,4 +690,44 @@ mod tests {
         assert_eq!(markers.get(&7), Some(&GutterDiffKind::Modified));
         assert_eq!(markers.get(&12), Some(&GutterDiffKind::Deleted));
     }
+
+    #[test]
+    fn parses_porcelain_v2_renames_conflicts_deletes_and_detached_head() {
+        let sample = "\
+# branch.head (detached)
+1 A. N... 000000 100644 100644 000 aaa src/new.rs
+1 .D N... 100644 100644 000000 aaa bbb src/old.rs
+2 R. N... 100644 100644 100644 aaa bbb R100 src/renamed.rs\tsrc/orig.rs
+u UU N... 100644 100644 100644 100644 aaa bbb ccc src/conflict.rs
+";
+        let st = parse_porcelain_v2_status(sample);
+        assert_eq!(st.branch, "(detached)");
+        assert_eq!(st.staged.len(), 2);
+        assert_eq!(st.staged[0].status, GitFileStatus::Added);
+        assert_eq!(st.staged[1].status, GitFileStatus::Renamed);
+        assert_eq!(st.staged[1].path, "src/renamed.rs");
+        assert_eq!(st.unstaged.len(), 2);
+        assert_eq!(st.unstaged[0].status, GitFileStatus::Deleted);
+        assert_eq!(st.unstaged[1].status, GitFileStatus::Conflicted);
+        assert_eq!(st.total_changes(), 4);
+        assert_eq!(GitFileStatus::Conflicted.short_code(), "!");
+    }
+
+    #[test]
+    fn rejects_invalid_branch_names_and_traversal_paths() {
+        let rt = tokio::runtime::Runtime::new().expect("rt");
+        let root = Path::new(".");
+        assert!(rt.block_on(create_branch(root, "")).is_err());
+        assert!(rt.block_on(create_branch(root, "bad branch")).is_err());
+        assert!(rt.block_on(create_branch(root, "--orphan")).is_err());
+
+        assert!(resolve_repo_relative_path(root, "../secret.txt").is_err());
+        assert!(resolve_repo_relative_path(root, "/etc/passwd").is_err());
+        assert!(resolve_repo_relative_path(root, "src/main.rs").is_ok());
+
+        // Single-line hunk without comma count and empty diff
+        assert!(parse_unified_diff_gutter("").is_empty());
+        let single = parse_unified_diff_gutter("@@ -0,0 +5 @@\n+added\n");
+        assert_eq!(single.get(&5), Some(&GutterDiffKind::Added));
+    }
 }

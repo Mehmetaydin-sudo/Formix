@@ -9,7 +9,7 @@ set -euo pipefail
 #   curl -fsSL https://raw.githubusercontent.com/Mehmetaydin-sudo/Formix/main/scripts/install-macos.sh | bash
 
 REPO="Mehmetaydin-sudo/Formix"
-VERSION="${FORMIX_VERSION:-v1.4.0}"
+VERSION="${FORMIX_VERSION:-v1.5.0}"
 TARBALL="formix-macos-arm64.tar.gz"
 BASE_URL="https://github.com/${REPO}/releases/download/${VERSION}"
 TAR_URL="${BASE_URL}/${TARBALL}"
@@ -42,8 +42,15 @@ rm -rf "${INSTALL_DIR}/profiles"
 tar -xzf "${TMP_DIR}/${TARBALL}" -C "${INSTALL_DIR}"
 chmod +x "${INSTALL_DIR}/formix"
 ln -sf "${INSTALL_DIR}/formix" "${BIN_DIR}/formix"
+if [[ -f "${INSTALL_DIR}/formix-cli" ]]; then
+    chmod +x "${INSTALL_DIR}/formix-cli"
+    ln -sf "${INSTALL_DIR}/formix-cli" "${BIN_DIR}/formix-cli"
+fi
 
 echo ""
 echo "Formix ${VERSION} installed successfully!"
 echo "  Binary: ${BIN_DIR}/formix"
+if [[ -f "${INSTALL_DIR}/formix-cli" ]]; then
+    echo "  CLI:    ${BIN_DIR}/formix-cli"
+fi
 echo "  Ensure ~/.local/bin is in your PATH, then run: formix"
