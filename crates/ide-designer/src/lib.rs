@@ -1,3 +1,4 @@
+pub mod code_sync;
 pub mod components;
 pub mod document;
 pub mod error;
@@ -8,6 +9,7 @@ pub mod schema;
 pub mod templates;
 pub mod tokens_import;
 
+pub use code_sync::{sync_code_to_design, CodeSyncReport};
 pub use components::{ComponentLibrary, CustomComponent, COMPONENTS_FILE_NAME};
 pub use document::{
     compute_layout_rects, resolve_grid_tracks, AlignOp, CanvasRect, DesignerDocument, ResizeHandle,

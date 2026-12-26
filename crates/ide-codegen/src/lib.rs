@@ -6,6 +6,7 @@ pub mod plugin;
 pub mod python_pyside6;
 pub mod react_tailwind;
 pub mod rust_egui;
+pub mod rust_iced;
 pub mod rust_slint;
 pub mod svelte_tailwind;
 pub mod templates;
@@ -21,6 +22,7 @@ pub use plugin::{discover_cli_plugins, CliPluginGenerator, CodegenPluginManifest
 pub use python_pyside6::PythonPySide6Generator;
 pub use react_tailwind::ReactTailwindGenerator;
 pub use rust_egui::RustEguiGenerator;
+pub use rust_iced::RustIcedGenerator;
 pub use rust_slint::RustSlintGenerator;
 pub use svelte_tailwind::SvelteTailwindGenerator;
 pub use templates::{
@@ -81,6 +83,7 @@ impl CodegenRegistry {
         reg.register(Box::new(CppGtk4Generator));
         reg.register(Box::new(PythonPySide6Generator));
         reg.register(Box::new(RustEguiGenerator));
+        reg.register(Box::new(RustIcedGenerator));
         reg.register(Box::new(RustSlintGenerator));
         reg.register(Box::new(WebHtmlGenerator));
         reg.register(Box::new(ReactTailwindGenerator));
@@ -853,7 +856,7 @@ void g_object_unref(void*);
         let _ = fs::remove_file(created.project_dir.join("src/main_form.rs"));
         let reg = CodegenRegistry::with_builtin_generators();
 
-        // Verify all 9 targets generate cleanly for all 32 toolbox widgets.
+        // Verify all 10 targets generate cleanly for all 32 toolbox widgets.
         for target in [
             "csharp_avalonia",
             "cpp_gtk4",
@@ -863,6 +866,7 @@ void g_object_unref(void*);
             "svelte_tailwind",
             "rust_slint",
             "rust_egui",
+            "rust_iced",
             "flutter_dart",
         ] {
             let gen_files = reg
@@ -924,7 +928,7 @@ void g_object_unref(void*);
         }
 
         let reg = CodegenRegistry::with_builtin_generators();
-        assert_eq!(reg.available_targets().len(), 9);
+        assert_eq!(reg.available_targets().len(), 10);
 
         let cs = reg
             .generate("csharp_avalonia", &form, "LoginForm")
@@ -1037,6 +1041,12 @@ void g_object_unref(void*);
             .join("plugins");
         let plugins = discover_cli_plugins(&workspace_plugins);
         assert!(plugins.iter().any(|p| p.manifest().target_id == "vue3_sfc"));
+        assert!(plugins
+            .iter()
+            .any(|p| p.manifest().target_id == "swiftui_swift"));
+        assert!(plugins
+            .iter()
+            .any(|p| p.manifest().target_id == "kotlin_compose"));
 
         // Verify v1.5.0 rich widgets (Card, DataGrid, Chart, Icon) generate cleanly across all 8 targets.
         let mut rich = FormDesign::new_empty("AnalyticsForm");
@@ -1055,11 +1065,32 @@ void g_object_unref(void*);
             .children
             .push(WidgetNode::new("cht_rev", WidgetKind::Chart, 390.0, 200.0));
 
+        let iced = reg
+            .generate("rust_iced", &form, "LoginForm")
+            .expect("rust_iced");
+        assert!(iced
+            .designer_file
+            .content
+            .contains("pub enum LoginFormMessage"));
+        assert!(iced
+            .designer_file
+            .content
+            .contains("pub struct LoginFormTokens"));
+        assert!(iced
+            .designer_file
+            .content
+            .contains("pub fn validate(&self)"));
+        assert!(iced
+            .user_stub_file
+            .content
+            .contains("pub fn update(&mut self"));
+
         for target in [
             "csharp_avalonia",
             "cpp_gtk4",
             "python_pyside6",
             "rust_egui",
+            "rust_iced",
             "rust_slint",
             "web_html",
             "react_tailwind",
@@ -1100,6 +1131,21 @@ void g_object_unref(void*);
             .join("src/MainFormHandlers.ts")
             .is_file());
         let _ = fs::remove_dir_all(&svelte_root);
+
+        // Verify Rust Iced 0.13 project template scaffolding
+        let iced_root = std::env::temp_dir().join(format!("formix_iced_tpl_{nanos}"));
+        let _ = fs::create_dir_all(&iced_root);
+        let iced_created =
+            create_project_from_template(&iced_root, "IcedDesk", ProjectTemplateKind::RustIced)
+                .expect("scaffold iced project");
+        assert!(iced_created.project_dir.join("Cargo.toml").is_file());
+        assert!(iced_created.project_dir.join("src/main.rs").is_file());
+        assert!(iced_created
+            .project_dir
+            .join("src/main_form_ui.rs")
+            .is_file());
+        assert!(iced_created.project_dir.join("src/main_form.rs").is_file());
+        let _ = fs::remove_dir_all(&iced_root);
     }
 
     #[test]

@@ -21,8 +21,9 @@ pub(super) fn paint_widget_recursive(
         to_screen(crect.right(), crect.bottom()),
     );
 
-    let alpha_scale = if !node.style.visible {
-        0.35
+    let compact_hidden = doc.design.root.width <= 600.0 && node.responsive.hide_on_compact;
+    let alpha_scale = if !node.style.visible || compact_hidden {
+        0.30
     } else if !node.style.enabled {
         0.55
     } else {
@@ -1144,7 +1145,7 @@ pub(super) fn paint_widget_recursive(
                 node.style
                     .background
                     .map(color32)
-                    .unwrap_or_else(|| Color32::from_rgba_unmultiplied(59, 130, 246, 40)),
+                    .unwrap_or_else(|| Color32::from_rgba_unmultiplied(59, 130, 246, 36)),
                 alpha_scale,
             );
             painter.rect_filled(rect, CornerRadius::same(6), bg);
@@ -1159,14 +1160,7 @@ pub(super) fn paint_widget_recursive(
             } else {
                 node.icon_name.as_str()
             };
-            let badge: String = icon_lbl.chars().take(4).collect();
-            painter.text(
-                rect.center(),
-                Align2::CENTER_CENTER,
-                badge.to_ascii_uppercase(),
-                FontId::monospace((9.5 * zoom).clamp(7.0, 15.0)),
-                fg,
-            );
+            paint_vector_icon(painter, rect, icon_lbl, fg, accent, zoom);
         }
         WidgetKind::DataGrid => {
             let bg = apply_alpha(
@@ -1335,6 +1329,318 @@ pub(super) fn paint_widget_recursive(
             theme_mode,
             palette,
         );
+    }
+}
+
+/// Renders a crisp geometric vector icon on the canvas for Formix's curated built-in icons.
+fn paint_vector_icon(
+    painter: &egui::Painter,
+    rect: Rect,
+    icon_name: &str,
+    fg: Color32,
+    accent: Color32,
+    zoom: f32,
+) {
+    let c = rect.center();
+    let r = (rect.width().min(rect.height()) * 0.30).clamp(4.0, 22.0 * zoom);
+    let sw = (1.6 * zoom).clamp(1.0, 2.8);
+    let st = Stroke::new(sw, fg);
+    let st_acc = Stroke::new(sw, accent);
+    let name = icon_name.trim().to_ascii_lowercase();
+
+    match name.as_str() {
+        "search" => {
+            let lens = Pos2::new(c.x - r * 0.18, c.y - r * 0.18);
+            painter.circle_stroke(lens, r * 0.56, st);
+            painter.line_segment(
+                [
+                    Pos2::new(lens.x + r * 0.4, lens.y + r * 0.4),
+                    Pos2::new(c.x + r * 0.85, c.y + r * 0.85),
+                ],
+                st,
+            );
+        }
+        "home" => {
+            painter.line_segment(
+                [Pos2::new(c.x - r, c.y - r * 0.1), Pos2::new(c.x, c.y - r)],
+                st,
+            );
+            painter.line_segment(
+                [Pos2::new(c.x, c.y - r), Pos2::new(c.x + r, c.y - r * 0.1)],
+                st,
+            );
+            let body = Rect::from_min_max(
+                Pos2::new(c.x - r * 0.65, c.y - r * 0.1),
+                Pos2::new(c.x + r * 0.65, c.y + r * 0.85),
+            );
+            painter.rect_stroke(body, CornerRadius::same(1), st, StrokeKind::Middle);
+        }
+        "user" | "users" => {
+            painter.circle_stroke(Pos2::new(c.x, c.y - r * 0.38), r * 0.36, st);
+            painter.line_segment(
+                [
+                    Pos2::new(c.x - r * 0.72, c.y + r * 0.8),
+                    Pos2::new(c.x - r * 0.42, c.y + r * 0.25),
+                ],
+                st,
+            );
+            painter.line_segment(
+                [
+                    Pos2::new(c.x - r * 0.42, c.y + r * 0.25),
+                    Pos2::new(c.x + r * 0.42, c.y + r * 0.25),
+                ],
+                st,
+            );
+            painter.line_segment(
+                [
+                    Pos2::new(c.x + r * 0.42, c.y + r * 0.25),
+                    Pos2::new(c.x + r * 0.72, c.y + r * 0.8),
+                ],
+                st,
+            );
+        }
+        "settings" | "gear" => {
+            painter.circle_stroke(c, r * 0.45, st);
+            for k in 0..6 {
+                let ang = (k as f32) * std::f32::consts::FRAC_PI_3;
+                let (s, cs) = ang.sin_cos();
+                painter.line_segment(
+                    [
+                        Pos2::new(c.x + cs * r * 0.55, c.y + s * r * 0.55),
+                        Pos2::new(c.x + cs * r * 0.92, c.y + s * r * 0.92),
+                    ],
+                    st,
+                );
+            }
+        }
+        "check" | "ok" => {
+            painter.line_segment(
+                [
+                    Pos2::new(c.x - r * 0.75, c.y + r * 0.05),
+                    Pos2::new(c.x - r * 0.15, c.y + r * 0.65),
+                ],
+                st_acc,
+            );
+            painter.line_segment(
+                [
+                    Pos2::new(c.x - r * 0.15, c.y + r * 0.65),
+                    Pos2::new(c.x + r * 0.82, c.y - r * 0.62),
+                ],
+                st_acc,
+            );
+        }
+        "plus" | "add" => {
+            painter.line_segment(
+                [
+                    Pos2::new(c.x - r * 0.75, c.y),
+                    Pos2::new(c.x + r * 0.75, c.y),
+                ],
+                st,
+            );
+            painter.line_segment(
+                [
+                    Pos2::new(c.x, c.y - r * 0.75),
+                    Pos2::new(c.x, c.y + r * 0.75),
+                ],
+                st,
+            );
+        }
+        "close" | "x" => {
+            painter.line_segment(
+                [
+                    Pos2::new(c.x - r * 0.65, c.y - r * 0.65),
+                    Pos2::new(c.x + r * 0.65, c.y + r * 0.65),
+                ],
+                st,
+            );
+            painter.line_segment(
+                [
+                    Pos2::new(c.x + r * 0.65, c.y - r * 0.65),
+                    Pos2::new(c.x - r * 0.65, c.y + r * 0.65),
+                ],
+                st,
+            );
+        }
+        "trending-up" | "chart" => {
+            painter.line_segment(
+                [
+                    Pos2::new(c.x - r * 0.85, c.y + r * 0.55),
+                    Pos2::new(c.x - r * 0.2, c.y - r * 0.05),
+                ],
+                st_acc,
+            );
+            painter.line_segment(
+                [
+                    Pos2::new(c.x - r * 0.2, c.y - r * 0.05),
+                    Pos2::new(c.x + r * 0.2, c.y + r * 0.25),
+                ],
+                st_acc,
+            );
+            painter.line_segment(
+                [
+                    Pos2::new(c.x + r * 0.2, c.y + r * 0.25),
+                    Pos2::new(c.x + r * 0.85, c.y - r * 0.55),
+                ],
+                st_acc,
+            );
+        }
+        "mail" => {
+            let env = Rect::from_center_size(c, Vec2::new(r * 1.7, r * 1.2));
+            painter.rect_stroke(env, CornerRadius::same(2), st, StrokeKind::Middle);
+            painter.line_segment([env.left_top(), c], st);
+            painter.line_segment([env.right_top(), c], st);
+        }
+        "bell" => {
+            painter.circle_stroke(Pos2::new(c.x, c.y - r * 0.1), r * 0.55, st);
+            painter.line_segment(
+                [
+                    Pos2::new(c.x - r * 0.75, c.y + r * 0.55),
+                    Pos2::new(c.x + r * 0.75, c.y + r * 0.55),
+                ],
+                st,
+            );
+            painter.circle_filled(Pos2::new(c.x, c.y + r * 0.82), (r * 0.16).max(1.5), fg);
+        }
+        "lock" => {
+            let body = Rect::from_min_max(
+                Pos2::new(c.x - r * 0.62, c.y - r * 0.05),
+                Pos2::new(c.x + r * 0.62, c.y + r * 0.82),
+            );
+            painter.rect_stroke(body, CornerRadius::same(2), st, StrokeKind::Middle);
+            painter.circle_stroke(Pos2::new(c.x, c.y - r * 0.35), r * 0.38, st);
+        }
+        "play" => {
+            let pts = vec![
+                Pos2::new(c.x - r * 0.55, c.y - r * 0.72),
+                Pos2::new(c.x + r * 0.78, c.y),
+                Pos2::new(c.x - r * 0.55, c.y + r * 0.72),
+            ];
+            painter.add(egui::Shape::convex_polygon(pts, fg, Stroke::NONE));
+        }
+        "pause" => {
+            painter.line_segment(
+                [
+                    Pos2::new(c.x - r * 0.35, c.y - r * 0.68),
+                    Pos2::new(c.x - r * 0.35, c.y + r * 0.68),
+                ],
+                Stroke::new(sw * 1.4, fg),
+            );
+            painter.line_segment(
+                [
+                    Pos2::new(c.x + r * 0.35, c.y - r * 0.68),
+                    Pos2::new(c.x + r * 0.35, c.y + r * 0.68),
+                ],
+                Stroke::new(sw * 1.4, fg),
+            );
+        }
+        "download" | "upload" => {
+            painter.line_segment(
+                [
+                    Pos2::new(c.x, c.y - r * 0.7),
+                    Pos2::new(c.x, c.y + r * 0.45),
+                ],
+                st,
+            );
+            let tip_y = if name == "download" {
+                c.y + r * 0.45
+            } else {
+                c.y - r * 0.7
+            };
+            let wing_y = if name == "download" {
+                c.y + r * 0.05
+            } else {
+                c.y - r * 0.3
+            };
+            painter.line_segment(
+                [Pos2::new(c.x, tip_y), Pos2::new(c.x - r * 0.45, wing_y)],
+                st,
+            );
+            painter.line_segment(
+                [Pos2::new(c.x, tip_y), Pos2::new(c.x + r * 0.45, wing_y)],
+                st,
+            );
+            painter.line_segment(
+                [
+                    Pos2::new(c.x - r * 0.75, c.y + r * 0.8),
+                    Pos2::new(c.x + r * 0.75, c.y + r * 0.8),
+                ],
+                st,
+            );
+        }
+        "folder" | "file" => {
+            let box_r = Rect::from_center_size(c, Vec2::new(r * 1.55, r * 1.25));
+            painter.rect_stroke(box_r, CornerRadius::same(2), st, StrokeKind::Middle);
+            if name == "folder" {
+                painter.line_segment(
+                    [
+                        Pos2::new(box_r.min.x, box_r.min.y + r * 0.32),
+                        Pos2::new(box_r.max.x, box_r.min.y + r * 0.32),
+                    ],
+                    st,
+                );
+            } else {
+                painter.line_segment(
+                    [
+                        Pos2::new(c.x - r * 0.4, c.y - r * 0.1),
+                        Pos2::new(c.x + r * 0.4, c.y - r * 0.1),
+                    ],
+                    st,
+                );
+                painter.line_segment(
+                    [
+                        Pos2::new(c.x - r * 0.4, c.y + r * 0.25),
+                        Pos2::new(c.x + r * 0.25, c.y + r * 0.25),
+                    ],
+                    st,
+                );
+            }
+        }
+        "calendar" => {
+            let cal = Rect::from_center_size(c, Vec2::new(r * 1.5, r * 1.45));
+            painter.rect_stroke(cal, CornerRadius::same(2), st, StrokeKind::Middle);
+            painter.line_segment(
+                [
+                    Pos2::new(cal.min.x, cal.min.y + r * 0.45),
+                    Pos2::new(cal.max.x, cal.min.y + r * 0.45),
+                ],
+                st,
+            );
+        }
+        "clock" => {
+            painter.circle_stroke(c, r * 0.82, st);
+            painter.line_segment([c, Pos2::new(c.x, c.y - r * 0.48)], st);
+            painter.line_segment([c, Pos2::new(c.x + r * 0.42, c.y + r * 0.1)], st);
+        }
+        "star" | "heart" | "info" | "trash" | "edit" => {
+            let glyph = match name.as_str() {
+                "star" => "★",
+                "heart" => "♥",
+                "info" => "i",
+                "trash" => "🗑",
+                _ => "✎",
+            };
+            painter.text(
+                c,
+                Align2::CENTER_CENTER,
+                glyph,
+                FontId::proportional((r * 1.65).clamp(10.0, 26.0)),
+                if name == "star" || name == "info" {
+                    accent
+                } else {
+                    fg
+                },
+            );
+        }
+        _ => {
+            let badge: String = icon_name.chars().take(3).collect();
+            painter.text(
+                c,
+                Align2::CENTER_CENTER,
+                badge.to_ascii_uppercase(),
+                FontId::monospace((9.5 * zoom).clamp(7.0, 15.0)),
+                fg,
+            );
+        }
     }
 }
 

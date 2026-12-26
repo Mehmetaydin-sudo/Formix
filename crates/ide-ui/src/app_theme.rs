@@ -91,6 +91,13 @@ pub fn template_display_and_desc(
                 "F5 Cargo Derle ve Çalıştır için hazır saf Rust eframe/egui masaüstü uygulaması",
             ),
         ),
+        ProjectTemplateKind::RustIced => (
+            lang.t("Rust Iced Desktop App (0.13)", "Rust Iced Masaüstü Uygulaması (0.13)"),
+            lang.t(
+                "Pure-Rust Elm-architecture Iced app (Message / update / view) from .uidesign.json",
+                ".uidesign.json üzerinden saf Rust Elm mimarili Iced (Message / update / view) uygulaması",
+            ),
+        ),
         ProjectTemplateKind::RustSlint => (
             lang.t("Rust Slint Desktop App", "Rust Slint Masaüstü Uygulaması"),
             lang.t(

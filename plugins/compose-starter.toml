@@ -1,0 +1,4 @@
+target_id = "kotlin_compose"
+display_name = "Jetpack Compose (Kotlin Plugin)"
+command = "python3"
+args = ["plugins/compose-starter/generate.py"]

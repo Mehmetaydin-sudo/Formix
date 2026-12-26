@@ -1,46 +1,38 @@
-# Formix v1.2.0 — Launch & Showcase Kit
+# Formix v1.7.0 — Launch & Showcase Kit
 
-Ready-to-use community announcement drafts for **Reddit**, **Hacker News**, **LinkedIn**, and **X (Twitter)**. Attach `docs/assets/demo.mp4` (or `docs/assets/demo.gif`) and `docs/assets/split-view.png` where media uploads are supported.
+Ready-to-use community announcement drafts for **Reddit**, **Hacker News**, **LinkedIn**, and **X (Twitter)**. Attach `docs/assets/demo.mp4` (or `docs/assets/demo.gif`) and `docs/assets/split-view.png`, and link the zero-install **[Online Playground](https://mehmetaydin-sudo.github.io/Formix/playground.html)**.
 
 ---
 
 ## 1. Reddit — `r/rust`
 
-**Title:** `Formix v1.2.0 — Modular Rust IDE & Visual Form Designer (28 controls, 5 targets: Rust egui, C# Avalonia, C++ GTK4, Python PySide6, Web HTML5 + Live Preview & AI Prompt-to-Form)`
+**Title:** `Formix v1.7.0 — Modular Rust IDE, Headless CLI & Visual Form Designer (32 controls, 10 built-in targets incl. Rust egui, Iced 0.13 & Slint + SwiftUI/Compose/Vue 3 plugins + Online Playground)`
 
 **Body:**
 Hi `r/rust`,
 
-I just released **Formix v1.2.0**, a lightweight, modular IDE and visual drag-and-drop form designer built from scratch in Rust (`eframe`/`egui`, `ropey`, `tree-sitter`, `tokio`, `portable-pty`) for **Windows, Linux (Wayland/X11), and macOS (Apple Silicon)**.
+I just shipped **Formix v1.7.0**, an open-source, lightweight IDE, headless CLI (`formix-cli`), and drag-and-drop Visual Form Designer built from scratch in Rust (`eframe`/`egui`, `ropey`, `tree-sitter`, `tokio`, `portable-pty`) for **Windows, Linux (Wayland/X11), and macOS (Apple Silicon)**.
+
+**Try it right in your browser (no install):** https://mehmetaydin-sudo.github.io/Formix/playground.html
 
 **Why I built it:**
-I missed the instant productivity of Visual Studio's drag-and-drop form designer (drop a button, double-click it, write the handler), but wanted something fast, cross-platform (Windows 11 + Wayland/X11 Linux), and not locked to a single UI framework.
+I wanted Visual Studio's instant visual form designer workflow without framework lock-in — and **without ever overwriting handwritten business logic**.
 
 **How it works:**
-- Visual layouts are stored as a language-agnostic JSON UI IR (`.uidesign.json`).
-- Pluggable `CodeGenerator` targets translate that IR into native code while strictly separating auto-generated designer files from handwritten user logic (your business logic file is never overwritten):
-  - **Rust (`egui` / `eframe`)** → `src/main_form_ui.rs` + protected `src/main_form.rs`
-  - **C# (Avalonia UI)** → `MainForm.designer.cs` + protected `MainForm.cs`
-  - **C++ (GTK4)** → `main_form_ui.hpp` + protected `main_form.cpp`
-  - **Python (PySide6 / Qt6)** → `main_form_ui.py` + protected `main_form.py`
-  - **Web (`HTML5 / CSS3 / JS`)** → `main_form.html` + protected `main_form.js`
+- Visual layouts live in a language-agnostic JSON UI IR (`.uidesign.json`) with **Design Tokens**, **Data Binding**, **Validation Rules**, **Multi-Form Routing (`navigate_to`)**, **Responsive Breakpoints**, and **i18n String Tables**.
+- **10 built-in `CodeGenerator` targets** strictly separate auto-generated views from protected user logic files:
+  - **Rust (`egui` / `eframe`)** · **Rust (`Iced 0.13` Elm Architecture)** · **Rust (`Slint`)**
+  - **C# (Avalonia UI)** · **C++ (GTK4)** · **Python (PySide6 / Qt6)**
+  - **Flutter (Dart / Material 3)** · **React + Tailwind (TSX)** · **Svelte 5 + Tailwind** · **Web (HTML5/CSS3/JS)**
+- **External CLI Plugin API (`plugins/*.toml`)** ships with starter plugins for **Vue 3**, **SwiftUI**, and **Jetpack Compose (Kotlin)**.
 
-**New in v1.1–v1.2:**
-- **▶ Zero-compile Live Interactive Preview** with real inputs, toggles, sliders, and a real-time Event Trace log.
-- **✨ AI Prompt-to-Form** (works instantaneously offline in EN/TR, or connects to local **Ollama**, **Gemini**, or **OpenAI** APIs).
-- **Reusable Custom Components** (`.formix-components.json`), Form Templates, Multi-Form switcher, and `MenuBar`/`ToolBar` (28 controls total).
-- **LSP Go to Definition (`F12`), Rename (`F2`), Format (`Shift+Alt+F`)**, editor line ergonomics, and Git branch creation + Stash/Pop.
-
-**Architecture (10-crate Cargo workspace):**
-- `ide-designer` — 26 categorized controls, `StackPanel` / `Grid`, snap-to-grid, alignment guides, multi-select/marquee, drag-into-container reparenting, Undo/Redo.
-- `ide-codegen` — `CodeGenerator` trait + runnable project templates for all 4 targets.
-- `ide-editor` — `ropey` multi-tab buffer, incremental `tree-sitter` highlighting (C, C++, C#, Python, Rust), Find & Replace (`Ctrl+F` / `Ctrl+H`), Split View (`Ctrl+\`).
-- `ide-lsp` / `ide-dap` — async JSON-RPC 2.0 LSP (`rust-analyzer`, `clangd`, `csharp-ls`, `pyright`) & DAP (`lldb-dap`, `netcoredbg`) clients.
-- `ide-git` / `ide-runner` — async Git client + diff viewer, one-click `F5` Build & Run, embedded PTY terminal.
+**Highlights in v1.5–v1.7:**
+- **Headless `formix-cli`:** `generate`, **`watch`** (auto-regenerate while using VS Code / Neovim / Zed), **`sync`** (non-destructive Code → Canvas sync), `validate`, `tokens` (import CSS Variables / W3C & Figma Design Tokens JSON), `export` (`svg`/`md`), `import` (HTML / Qt `.ui` / Avalonia XAML), `targets --json`, and `doctor`.
+- **▶ Multi-Form Live Preview** with `navigate_to` Back-stack routing, `Ready`/`Loading`/`Empty`/`Error` state simulation, Mobile/Tablet/Desktop breakpoints, and live i18n locale switching.
+- **32 categorized controls** (including `Card`, `DataGrid`, `Chart`, and 25+ geometric vector `Icon` shapes) + **✨ AI Prompt & Vision-to-Form** (offline EN/TR or Ollama/Gemini/OpenAI).
+- **LSP/DAP/Git/Terminal:** Async JSON-RPC LSP (`rust-analyzer`, `clangd`, `csharp-ls`, `pyright`), DAP debugger (`lldb-dap`, `netcoredbg`), built-in Git + AI commit generator, Split View (`Ctrl+\`), and 110+ automated tests.
 
 **Repo & Releases (MIT):** https://github.com/Mehmetaydin-sudo/Formix
-
-Feedback, bug reports, and ideas for new `CodeGenerator` targets (`iced`, `slint`, HTML/CSS, etc.) are very welcome!
 
 ---
 

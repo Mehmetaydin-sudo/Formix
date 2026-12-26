@@ -1,0 +1,242 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Formix Online Playground — Interactive Visual Form Designer</title>
+  <style>
+    :root {
+      --bg: #0b0f17; --surface: #111827; --panel: #161f30; --border: #25324a;
+      --text: #e6edf7; --muted: #94a3b8; --accent: #3b82f6; --ok: #10b981; --radius: 10px;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body { font-family: system-ui, -apple-system, 'Segoe UI', sans-serif; background: var(--bg); color: var(--text); height: 100vh; display: flex; flex-direction: column; overflow: hidden; }
+    header { display: flex; align-items: center; justify-content: space-between; padding: 10px 18px; border-bottom: 1px solid var(--border); background: var(--surface); gap: 12px; flex-wrap: wrap; }
+    .brand { font-weight: 800; display: flex; align-items: center; gap: 8px; text-decoration: none; color: var(--text); }
+    .dot { width: 10px; height: 10px; border-radius: 3px; background: linear-gradient(135deg, #3b82f6, #10b981); }
+    .toolbar { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+    button, select, input, textarea { font: inherit; color: var(--text); background: var(--panel); border: 1px solid var(--border); border-radius: 7px; padding: 6px 10px; }
+    button { cursor: pointer; font-size: 0.84rem; font-weight: 600; }
+    button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+    button:hover { border-color: var(--accent); }
+    .workspace { flex: 1; display: grid; grid-template-columns: 210px 1fr 390px; min-height: 0; }
+    aside, .code-pane { background: var(--surface); border-right: 1px solid var(--border); padding: 12px; overflow-y: auto; display: flex; flex-direction: column; gap: 10px; }
+    .code-pane { border-right: none; border-left: 1px solid var(--border); }
+    h3 { font-size: 0.78rem; text-transform: uppercase; letter-spacing: 0.06em; color: var(--muted); }
+    .toolbox { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+    .toolbox button { text-align: left; font-weight: 500; font-size: 0.8rem; padding: 7px 8px; }
+    .canvas-wrap { background: radial-gradient(circle, #1e293b 1px, transparent 1px); background-size: 16px 16px; display: flex; align-items: flex-start; justify-content: center; padding: 24px; overflow: auto; }
+    .form-canvas { width: 520px; min-height: 420px; background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); padding: 18px; display: flex; flex-direction: column; gap: 10px; box-shadow: 0 20px 50px rgba(0,0,0,0.45); transition: width 0.2s; }
+    .form-canvas.mobile { width: 360px; }
+    .widget-item { padding: 8px 10px; border: 1px dashed transparent; border-radius: 8px; cursor: pointer; position: relative; }
+    .widget-item:hover { border-color: rgba(59,130,246,0.5); }
+    .widget-item.selected { border: 1px solid var(--accent); background: rgba(59,130,246,0.08); }
+    .w-btn { display: inline-block; background: var(--accent); color: #fff; padding: 8px 14px; border-radius: 6px; font-weight: 600; font-size: 0.88rem; }
+    .w-input { width: 100%; padding: 8px 10px; background: #0b101b; border: 1px solid var(--border); border-radius: 6px; color: var(--muted); font-size: 0.86rem; }
+    .w-card { background: rgba(255,255,255,0.03); border: 1px solid var(--border); border-radius: 8px; padding: 12px; }
+    .w-table { width: 100%; border-collapse: collapse; font-size: 0.78rem; }
+    .w-table th, .w-table td { border: 1px solid var(--border); padding: 5px 8px; text-align: left; }
+    .w-chart { display: flex; flex-direction: column; gap: 5px; font-size: 0.78rem; }
+    .bar-row { display: flex; align-items: center; gap: 8px; }
+    .bar-track { flex: 1; height: 8px; background: #1e293b; border-radius: 99px; overflow: hidden; }
+    .bar-fill { height: 100%; background: var(--accent); }
+    .prop-grid { display: flex; flex-direction: column; gap: 8px; }
+    .prop-grid label { font-size: 0.76rem; color: var(--muted); display: flex; flex-direction: column; gap: 3px; }
+    pre { flex: 1; background: #0a0e16; border: 1px solid var(--border); border-radius: 8px; padding: 12px; font-family: ui-monospace, 'Cascadia Code', monospace; font-size: 0.78rem; line-height: 1.5; overflow: auto; white-space: pre; color: #dbeafe; }
+    @media (max-width: 960px) { .workspace { grid-template-columns: 1fr; overflow: auto; } body { overflow: auto; height: auto; } }
+  </style>
+</head>
+<body>
+  <header>
+    <a class="brand" href="index.html"><span class="dot"></span> Formix Playground <span style="color:var(--ok);font-size:0.78rem;">v1.7.0</span></a>
+    <div class="toolbar">
+      <button onclick="setViewport('desktop')">🖥 Desktop</button>
+      <button onclick="setViewport('mobile')">📱 Mobile 360px</button>
+      <select id="targetSelect" onchange="renderCode()">
+        <option value="rust_iced">Rust (Iced 0.13)</option>
+        <option value="rust_egui">Rust (egui / eframe)</option>
+        <option value="svelte_tailwind">Svelte 5 + Tailwind</option>
+        <option value="react_tailwind">React + Tailwind (TSX)</option>
+        <option value="flutter_dart">Flutter (Dart / Material 3)</option>
+        <option value="json">.uidesign.json IR</option>
+      </select>
+      <button class="primary" onclick="downloadJson()">⬇ Export .uidesign.json</button>
+      <a href="index.html" style="color:var(--muted);text-decoration:none;font-size:0.85rem;">← Back</a>
+    </div>
+  </header>
+
+  <div class="workspace">
+    <aside>
+      <h3>Add Controls</h3>
+      <div class="toolbox">
+        <button onclick="addWidget('Label')">+ Label</button>
+        <button onclick="addWidget('Button')">+ Button</button>
+        <button onclick="addWidget('TextBox')">+ TextBox</button>
+        <button onclick="addWidget('CheckBox')">+ CheckBox</button>
+        <button onclick="addWidget('Card')">+ Card</button>
+        <button onclick="addWidget('Chart')">+ Chart</button>
+        <button onclick="addWidget('DataGrid')">+ DataGrid</button>
+        <button onclick="addWidget('ProgressBar')">+ Progress</button>
+      </div>
+      <h3 style="margin-top:8px;">Selected Widget</h3>
+      <div id="inspector" class="prop-grid"></div>
+      <h3 style="margin-top:8px;">Design Token</h3>
+      <label style="font-size:0.76rem;color:var(--muted);">Primary Color
+        <input id="primaryPicker" type="color" value="#3b82f6" oninput="setPrimary(this.value)" style="width:100%;height:32px;padding:2px;" />
+      </label>
+    </aside>
+
+    <main class="canvas-wrap">
+      <div id="canvas" class="form-canvas"></div>
+    </main>
+
+    <section class="code-pane">
+      <div style="display:flex;justify-content:space-between;align-items:center;">
+        <h3>Live Generated Code</h3>
+        <button onclick="copyCode()" id="copyBtn">Copy</button>
+      </div>
+      <pre id="codeOut"></pre>
+    </section>
+  </div>
+
+  <script>
+    const state = {
+      name: "PlaygroundForm",
+      primary: "#3b82f6",
+      selectedId: "btn_submit",
+      widgets: [
+        { id: "lbl_title", type: "Label", text: "Formix Cloud Workspace", placeholder: "" },
+        { id: "txt_email", type: "TextBox", text: "", placeholder: "you@company.com" },
+        { id: "cht_kpi", type: "Chart", text: "Monthly Growth", items: ["Q1:64", "Q2:82", "Q3:95"] },
+        { id: "btn_submit", type: "Button", text: "Deploy Workspace", placeholder: "" }
+      ]
+    };
+
+    function setPrimary(hex) {
+      state.primary = hex;
+      document.documentElement.style.setProperty("--accent", hex);
+      render();
+    }
+    function setViewport(mode) {
+      document.getElementById("canvas").classList.toggle("mobile", mode === "mobile");
+    }
+    function addWidget(type) {
+      const id = type.toLowerCase() + "_" + (state.widgets.length + 1);
+      const defaults = {
+        Label: { text: "Section Heading" },
+        Button: { text: "Click Me" },
+        TextBox: { text: "", placeholder: "Enter value..." },
+        CheckBox: { text: "Enable notifications" },
+        Card: { text: "KPI Summary Card" },
+        Chart: { text: "Telemetry Series", items: ["A:40", "B:75", "C:92"] },
+        DataGrid: { text: "Records", columns: ["Name", "Status", "Score"] },
+        ProgressBar: { text: "72%", progress: 0.72 }
+      };
+      state.widgets.push({ id, type, placeholder: "", ...(defaults[type] || { text: type }) });
+      state.selectedId = id;
+      render();
+    }
+    function removeSelected() {
+      state.widgets = state.widgets.filter(w => w.id !== state.selectedId);
+      state.selectedId = state.widgets[0]?.id || null;
+      render();
+    }
+    function renderCanvas() {
+      const el = document.getElementById("canvas");
+      el.innerHTML = "";
+      state.widgets.forEach(w => {
+        const wrap = document.createElement("div");
+        wrap.className = "widget-item" + (w.id === state.selectedId ? " selected" : "");
+        wrap.onclick = () => { state.selectedId = w.id; render(); };
+        if (w.type === "Label") wrap.innerHTML = `<div style="font-weight:700;font-size:1.05rem;">${esc(w.text)}</div>`;
+        else if (w.type === "Button") wrap.innerHTML = `<span class="w-btn">${esc(w.text)}</span>`;
+        else if (w.type === "TextBox") wrap.innerHTML = `<div class="w-input">${esc(w.placeholder || "TextBox")}</div>`;
+        else if (w.type === "CheckBox") wrap.innerHTML = `<label style="display:flex;gap:8px;align-items:center;"><input type="checkbox" checked disabled /> ${esc(w.text)}</label>`;
+        else if (w.type === "Card") wrap.innerHTML = `<div class="w-card"><strong>${esc(w.text)}</strong><div style="color:var(--muted);font-size:0.8rem;margin-top:4px;">Elevated container widget</div></div>`;
+        else if (w.type === "DataGrid") wrap.innerHTML = `<table class="w-table"><tr><th>Name</th><th>Status</th></tr><tr><td>Acme</td><td>Healthy</td></tr></table>`;
+        else if (w.type === "ProgressBar") wrap.innerHTML = `<div class="bar-track"><div class="bar-fill" style="width:72%"></div></div>`;
+        else if (w.type === "Chart") wrap.innerHTML = `<div class="w-chart"><strong>${esc(w.text)}</strong><div class="bar-row"><span>Q1</span><div class="bar-track"><div class="bar-fill" style="width:65%"></div></div></div><div class="bar-row"><span>Q2</span><div class="bar-track"><div class="bar-fill" style="width:88%"></div></div></div></div>`;
+        el.appendChild(wrap);
+      });
+    }
+    function renderInspector() {
+      const box = document.getElementById("inspector");
+      const w = state.widgets.find(x => x.id === state.selectedId);
+      if (!w) { box.innerHTML = '<span style="color:var(--muted);font-size:0.8rem;">Select a widget</span>'; return; }
+      box.innerHTML = `
+        <label>ID <input value="${esc(w.id)}" oninput="updateProp('id', this.value)" /></label>
+        <label>Text <input value="${esc(w.text || '')}" oninput="updateProp('text', this.value)" /></label>
+        <label>Placeholder <input value="${esc(w.placeholder || '')}" oninput="updateProp('placeholder', this.value)" /></label>
+        <button onclick="removeSelected()" style="color:#f87171;">Delete Widget</button>
+      `;
+    }
+    function updateProp(k, v) {
+      const w = state.widgets.find(x => x.id === state.selectedId);
+      if (!w) return;
+      w[k] = v;
+      if (k === "id") state.selectedId = v;
+      renderCanvas();
+      renderCode();
+    }
+    function renderCode() {
+      const t = document.getElementById("targetSelect").value;
+      const out = document.getElementById("codeOut");
+      if (t === "json") {
+        out.textContent = JSON.stringify({ schema_version: 2, name: state.name, root: { id: "main_window", type: "Window", width: 520, height: 420, children: state.widgets } }, null, 2);
+        return;
+      }
+      if (t === "rust_iced") {
+        const body = state.widgets.map(w => {
+          if (w.type === "Button") return `            button(text("${w.text}")).on_press(Message::${w.id}),`;
+          if (w.type === "TextBox") return `            text_input("${w.placeholder}", &self.${w.id}).on_input(Message::${w.id}Changed),`;
+          if (w.type === "CheckBox") return `            checkbox("${w.text}", self.${w.id}).on_toggle(Message::${w.id}Toggled),`;
+          return `            text("${w.text}"),`;
+        }).join("\n");
+        out.textContent = `// Generated by Formix v1.7.0 (Rust Iced 0.13)\nuse iced::widget::{button, checkbox, column, text, text_input};\n\npub fn view(&self) -> iced::Element<'_, Message> {\n    column![\n${body}\n    ].spacing(10).padding(16).into()\n}`;
+      } else if (t === "rust_egui") {
+        const body = state.widgets.map(w => {
+          if (w.type === "Button") return `    if ui.button("${w.text}").clicked() { form.on_${w.id}(); }`;
+          if (w.type === "TextBox") return `    ui.add(egui::TextEdit::singleline(&mut form.state().${w.id}).hint_text("${w.placeholder}"));`;
+          return `    ui.label("${w.text}");`;
+        }).join("\n");
+        out.textContent = `// Generated by Formix v1.7.0 (Rust egui)\npub fn render_form<H: Handlers>(ui: &mut egui::Ui, form: &mut H) {\n${body}\n}`;
+      } else if (t === "svelte_tailwind") {
+        const body = state.widgets.map(w => {
+          if (w.type === "Button") return `  <button id="${w.id}" class="rounded bg-blue-600 px-4 py-2 text-white">${esc(w.text)}</button>`;
+          if (w.type === "TextBox") return `  <input id="${w.id}" placeholder="${esc(w.placeholder)}" class="w-full rounded border p-2" />`;
+          return `  <div id="${w.id}">${esc(w.text)}</div>`;
+        }).join("\n");
+        out.textContent = `<!-- Generated by Formix v1.7.0 (Svelte 5 Runes) -->\n<script module lang="ts">\n  export const Tokens = { primary: "${state.primary}" } as const;\n</script>\n<main class="flex flex-col gap-3 p-5">\n${body}\n</main>`;
+      } else if (t === "react_tailwind") {
+        const body = state.widgets.map(w => {
+          if (w.type === "Button") return `    <button id="${w.id}" className="rounded bg-blue-600 px-4 py-2 text-white">${esc(w.text)}</button>`;
+          if (w.type === "TextBox") return `    <input id="${w.id}" placeholder="${esc(w.placeholder)}" className="w-full rounded border p-2" />`;
+          return `    <div id="${w.id}">${esc(w.text)}</div>`;
+        }).join("\n");
+        out.textContent = `// Generated by Formix v1.7.0 (React + Tailwind)\nexport const PlaygroundFormView = () => (\n  <main className="flex flex-col gap-3 p-5">\n${body}\n  </main>\n);`;
+      } else {
+        const body = state.widgets.map(w => {
+          if (w.type === "Button") return `      FilledButton(onPressed: on_${w.id}, child: const Text('${w.text}')),`;
+          if (w.type === "TextBox") return `      TextFormField(decoration: const InputDecoration(hintText: '${w.placeholder}')),`;
+          return `      Text('${w.text}'),`;
+        }).join("\n");
+        out.textContent = `// Generated by Formix v1.7.0 (Flutter Material 3)\nColumn(\n  crossAxisAlignment: CrossAxisAlignment.stretch,\n  children: [\n${body}\n  ],\n)`;
+      }
+    }
+    function esc(s) { return String(s || "").replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;").replace(/"/g,"&quot;"); }
+    function copyCode() {
+      navigator.clipboard?.writeText(document.getElementById("codeOut").textContent);
+      const b = document.getElementById("copyBtn"); b.textContent = "Copied!"; setTimeout(() => b.textContent = "Copy", 1200);
+    }
+    function downloadJson() {
+      const json = JSON.stringify({ schema_version: 2, name: state.name, root: { id: "main_window", type: "Window", width: 520, height: 420, text: state.name, children: state.widgets } }, null, 2);
+      const a = document.createElement("a");
+      a.href = URL.createObjectURL(new Blob([json], { type: "application/json" }));
+      a.download = "PlaygroundForm.uidesign.json";
+      a.click();
+    }
+    function render() { renderCanvas(); renderInspector(); renderCode(); }
+    render();
+  </script>
+</body>
+</html>

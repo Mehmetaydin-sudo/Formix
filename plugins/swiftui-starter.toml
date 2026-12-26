@@ -1,0 +1,4 @@
+target_id = "swiftui_swift"
+display_name = "SwiftUI (macOS / iOS Plugin)"
+command = "python3"
+args = ["plugins/swiftui-starter/generate.py"]

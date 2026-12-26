@@ -20,6 +20,11 @@ pub struct InspectorPanelState {
     new_model_field_name: String,
     new_model_field_type: ide_designer::ModelFieldType,
     new_model_field_default: String,
+    token_import_input: String,
+    token_import_feedback: Option<(bool, String)>,
+    new_i18n_locale: String,
+    new_i18n_key: String,
+    new_i18n_value: String,
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -274,6 +279,53 @@ fn render_designer_properties(
                         doc.mark_dirty();
                     }
                 });
+
+            ui.separator();
+            ui.label(
+                RichText::new(lang.t(
+                    "Import CSS Variables / Figma Tokens JSON:",
+                    "CSS Değişkeni / Figma Tokens JSON İçe Aktar:",
+                ))
+                .small()
+                .color(muted),
+            );
+            ui.add(
+                egui::TextEdit::multiline(&mut state.token_import_input)
+                    .desired_rows(3)
+                    .desired_width(f32::INFINITY)
+                    .code_editor()
+                    .hint_text(":root { --primary: #3B82F6; --radius: 8px; }"),
+            );
+            ui.horizontal(|ui| {
+                if ui
+                    .small_button(lang.t("Apply Tokens", "Token Uygula"))
+                    .clicked()
+                {
+                    match ide_designer::import_tokens_auto(
+                        &state.token_import_input,
+                        &doc.design.tokens,
+                    ) {
+                        Ok((tokens, fmt, count)) => {
+                            doc.push_undo_snapshot();
+                            doc.design.tokens = tokens;
+                            doc.mark_dirty();
+                            state.token_import_feedback =
+                                Some((true, format!("✓ {count} token(s) ({fmt})")));
+                        }
+                        Err(err) => {
+                            state.token_import_feedback = Some((false, err.to_string()));
+                        }
+                    }
+                }
+                if let Some((ok, msg)) = &state.token_import_feedback {
+                    let col = if *ok {
+                        Color32::from_rgb(52, 211, 153)
+                    } else {
+                        err_col
+                    };
+                    ui.label(RichText::new(msg).small().color(col));
+                }
+            });
         });
 
         // --- 2c. Data Model (`model_fields`) ---
@@ -351,6 +403,82 @@ fn render_designer_properties(
                         });
                         state.new_model_field_name.clear();
                         state.new_model_field_default.clear();
+                        doc.mark_dirty();
+                    }
+                }
+            });
+        });
+
+        // --- 2d. Form i18n String Tables (`i18n_strings`) ---
+        ui.add_space(4.0);
+        let i18n_total: usize = doc.design.i18n_strings.values().map(|m| m.len()).sum();
+        egui::CollapsingHeader::new(
+            RichText::new(format!(
+                "🌐 {} ({})",
+                lang.t("i18n Strings", "Çoklu Dil Metinleri"),
+                i18n_total
+            ))
+            .strong(),
+        )
+        .default_open(false)
+        .show(ui, |ui| {
+            let mut remove_pair: Option<(String, String)> = None;
+            for (locale, entries) in &doc.design.i18n_strings {
+                ui.label(
+                    RichText::new(format!("[{locale}]"))
+                        .small()
+                        .strong()
+                        .color(accent),
+                );
+                for (k, v) in entries {
+                    ui.horizontal(|ui| {
+                        ui.label(RichText::new(format!("{k} = {v}")).monospace().small());
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            if ui.small_button("×").clicked() {
+                                remove_pair = Some((locale.clone(), k.clone()));
+                            }
+                        });
+                    });
+                }
+            }
+            if let Some((loc, key)) = remove_pair {
+                if let Some(tbl) = doc.design.i18n_strings.get_mut(&loc) {
+                    tbl.remove(&key);
+                    if tbl.is_empty() {
+                        doc.design.i18n_strings.remove(&loc);
+                    }
+                    doc.mark_dirty();
+                }
+            }
+            ui.separator();
+            ui.horizontal(|ui| {
+                ui.add(
+                    egui::TextEdit::singleline(&mut state.new_i18n_locale)
+                        .desired_width(36.0)
+                        .hint_text("en"),
+                );
+                ui.add(
+                    egui::TextEdit::singleline(&mut state.new_i18n_key)
+                        .desired_width(68.0)
+                        .hint_text("key"),
+                );
+                ui.add(
+                    egui::TextEdit::singleline(&mut state.new_i18n_value)
+                        .desired_width(86.0)
+                        .hint_text("text"),
+                );
+                if ui.small_button("+").clicked() {
+                    let loc = state.new_i18n_locale.trim().to_ascii_lowercase();
+                    let key = state.new_i18n_key.trim().to_string();
+                    let val = state.new_i18n_value.trim().to_string();
+                    if !loc.is_empty() && !key.is_empty() && !val.is_empty() {
+                        doc.design
+                            .i18n_strings
+                            .entry(loc)
+                            .or_default()
+                            .insert(key, val);
+                        state.new_i18n_key.clear();
+                        state.new_i18n_value.clear();
                         doc.mark_dirty();
                     }
                 }

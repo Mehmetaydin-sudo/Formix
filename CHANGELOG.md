@@ -5,6 +5,27 @@ All notable changes to **Formix** are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.7.0] - 2026-12-26
+
+### Added
+- **10th Built-in Codegen Target — Rust `Iced 0.13` (`rust_iced`, `ide-codegen`):**
+  - Added `RustIcedGenerator` generating Elm Architecture code (`Message` enum, `State`, `Tokens`, `Model`, `validate()`, `view()` across all 32 controls) in `src/<form>_ui.rs` with protected `update()` user logic in `src/<form>.rs`, plus `ProjectTemplateKind::RustIced` in the New Project Wizard.
+- **`formix-cli watch` & Bidirectional Code → Canvas Sync (`ide-designer`, `ide-cli`):**
+  - Added `formix-cli watch <path> --target <id> [--out <dir>] [--interval-ms <ms>] [--once]` for external editors (VS Code / Neovim / Zed) to auto-regenerate UI code on `.uidesign.json` saves.
+  - Added `sync_code_to_design` (`ide-designer/src/code_sync.rs`) and `formix-cli sync <view> --form <form.uidesign.json>` to non-destructively sync edited labels, placeholders, aria-labels, and window titles from HTML/TSX/Svelte/Slint back into `.uidesign.json`.
+- **IDE UI Bridges — Design Tokens Import, i18n Editor, Responsive Breakpoints & Preview States (`ide-ui`):**
+  - Added inline **Import CSS Variables / Figma Tokens JSON** box inside the Inspector's *Design Tokens* section.
+  - Added **Form `i18n_strings` Editor** inside the Inspector and a live **Locale Switcher** inside Live Preview.
+  - Added **Responsive Breakpoint Simulation** (`Auto` / `Mobile 390` / `Tablet 768` / `Desktop`) and **UI State Switcher** (`Ready` / `Loading` / `Empty` / `Error`) in Live Preview, plus compact-hidden dimming on the visual canvas.
+- **Geometric Vector Icon Renderer (`ide-ui`):**
+  - Upgraded `WidgetKind::Icon` canvas painting from text badges to crisp geometric vector shapes for 25+ curated built-in icons (`search`, `home`, `user`, `settings`, `check`, `plus`, `trending-up`, `mail`, `bell`, `lock`, `play`, `pause`, `download`, `upload`, `folder`, `file`, `calendar`, `clock`, etc.).
+- **SwiftUI & Jetpack Compose CLI Plugins, Online Playground & PR Audit Action:**
+  - Added starter CLI plugins `plugins/swiftui-starter` (`swiftui_swift`) and `plugins/compose-starter` (`kotlin_compose`) alongside `vue3-starter`.
+  - Added zero-install **Formix Online Playground** (`docs/site/playground.html`) linked from `docs/site/index.html`, reusable PR audit workflow (`docs/formix-design-audit-action.yml`), and refreshed `docs/LAUNCH_POSTS.md` for `v1.7.0`.
+
+### Fixed
+- Fixed `plugins/vue3-starter/generate.py` nested widget line flattening (`render_widget` list join).
+
 ## [1.6.0] - 2026-12-26
 
 ### Added

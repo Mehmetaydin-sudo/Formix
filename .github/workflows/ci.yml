@@ -64,7 +64,7 @@ jobs:
       - name: Run Tests
         run: cargo test --workspace --locked
 
-      - name: Run 9-Target Codegen E2E Verification
+      - name: Run 10-Target Codegen E2E Verification
         run: cargo test -p ide-codegen --locked e2e_generated_rust_egui_all_26_widgets_compiles_cleanly -- --ignored
 
   test-windows:
@@ -88,5 +88,5 @@ jobs:
       - name: Run Tests
         run: cargo test --workspace --locked
 
-      - name: Run 9-Target Codegen E2E Verification
+      - name: Run 10-Target Codegen E2E Verification
         run: cargo test -p ide-codegen --locked e2e_generated_rust_egui_all_26_widgets_compiles_cleanly -- --ignored

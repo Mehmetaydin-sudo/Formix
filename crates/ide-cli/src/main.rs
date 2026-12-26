@@ -2,6 +2,8 @@
 //!
 //! Subcommands:
 //! - `generate <form.uidesign.json> --target <id> [--out <dir>] [--plugins <dir>]`
+//! - `watch <dir-or-form> --target <id> [--out <dir>] [--plugins <dir>] [--interval-ms <ms>] [--once]`
+//! - `sync <view.html|view.tsx|view.svelte|form.slint> --form <form.uidesign.json> [--out <out.uidesign.json>]`
 //! - `validate <form.uidesign.json> [--json]`
 //! - `export <form.uidesign.json> --format svg|md [--out <file>]`
 //! - `import <file.html|file.ui|file.axaml> [--name <FormName>] [--out <file.uidesign.json>]`
@@ -14,11 +16,13 @@ use ide_codegen::{discover_cli_plugins, write_generated_files, CodegenRegistry};
 use ide_core::{run_toolchain_doctor, CURRENT_VERSION};
 use ide_designer::{
     export_design_to_markdown, export_design_to_svg, import_tokens_auto, import_ui_auto,
-    DesignAuditSeverity, FormDesign,
+    sync_code_to_design, DesignAuditSeverity, FormDesign,
 };
+use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
+use std::time::{Duration, SystemTime};
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -47,6 +51,8 @@ pub fn run_cli(args: &[String]) -> Result<String> {
         "doctor" => cmd_doctor(&args[1..]),
         "validate" => cmd_validate(&args[1..]),
         "generate" => cmd_generate(&args[1..]),
+        "watch" => cmd_watch(&args[1..]),
+        "sync" => cmd_sync(&args[1..]),
         "export" => cmd_export(&args[1..]),
         "import" => cmd_import(&args[1..]),
         "tokens" => cmd_tokens(&args[1..]),
@@ -59,6 +65,8 @@ fn usage_text() -> String {
         "formix-cli {CURRENT_VERSION} — Headless Formix Codegen, Validation & Doctor CLI\n\n\
 USAGE:\n\
   formix-cli generate <form.uidesign.json> --target <target_id> [--out <dir>] [--plugins <dir>]\n\
+  formix-cli watch <dir-or-form> --target <target_id> [--out <dir>] [--plugins <dir>] [--interval-ms <ms>] [--once]\n\
+  formix-cli sync <view.html|.tsx|.svelte|.slint> --form <form.uidesign.json> [--out <out.uidesign.json>]\n\
   formix-cli validate <form.uidesign.json> [--json]\n\
   formix-cli export <form.uidesign.json> --format <svg|md> [--out <file>]\n\
   formix-cli import <input.html|.ui|.axaml> [--name <FormName>] [--out <form.uidesign.json>]\n\
@@ -331,6 +339,167 @@ fn cmd_tokens(args: &[String]) -> Result<String> {
     ))
 }
 
+fn cmd_sync(args: &[String]) -> Result<String> {
+    let Some(code_file) = find_positional_arg(args, &["--form", "--out"]) else {
+        bail!("missing <view.html|.tsx|.svelte|.slint> argument");
+    };
+    let form_file = find_flag_value(args, "--form")
+        .ok_or_else(|| anyhow::anyhow!("missing required `--form <form.uidesign.json>` option"))?;
+    let code = fs::read_to_string(&code_file)
+        .with_context(|| format!("failed to read source file '{code_file}'"))?;
+    let mut form = load_form(Path::new(&form_file))?;
+    let report = sync_code_to_design(&code, &mut form);
+    let out_path = find_flag_value(args, "--out")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from(&form_file));
+    if let Some(parent) = out_path.parent() {
+        if !parent.as_os_str().is_empty() {
+            fs::create_dir_all(parent)?;
+        }
+    }
+    fs::write(&out_path, form.to_json_pretty()?)?;
+    Ok(format!(
+        "Synced {} field(s) across {} widget(s) -> {}",
+        report.updated_fields,
+        report.updated_widgets.len(),
+        out_path.display()
+    ))
+}
+
+fn cmd_watch(args: &[String]) -> Result<String> {
+    let watch_root =
+        find_positional_arg(args, &["--target", "--out", "--plugins", "--interval-ms"])
+            .map(PathBuf::from)
+            .unwrap_or_else(|| PathBuf::from("."));
+    let target = find_flag_value(args, "--target")
+        .ok_or_else(|| anyhow::anyhow!("missing required `--target <target_id>` option"))?;
+    let out_dir = find_flag_value(args, "--out")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| {
+            if watch_root.is_dir() {
+                watch_root.clone()
+            } else {
+                watch_root
+                    .parent()
+                    .map(Path::to_path_buf)
+                    .unwrap_or_else(|| PathBuf::from("."))
+            }
+        });
+    let plugins_dir = find_flag_value(args, "--plugins")
+        .map(PathBuf::from)
+        .or_else(|| {
+            let local = PathBuf::from("plugins");
+            local.is_dir().then_some(local)
+        });
+    let interval_ms: u64 = find_flag_value(args, "--interval-ms")
+        .and_then(|v| v.parse::<u64>().ok())
+        .unwrap_or(500)
+        .clamp(100, 10_000);
+    let once = has_flag(args, "--once");
+
+    let reg = load_registry(plugins_dir.as_deref());
+    let mut stamps: HashMap<PathBuf, (SystemTime, u64)> = HashMap::new();
+
+    if once {
+        let count = run_watch_cycle(&watch_root, &target, &out_dir, &reg, &mut stamps)?;
+        return Ok(format!(
+            "Watch (--once): generated {count} form(s) for '{target}' -> {}",
+            out_dir.display()
+        ));
+    }
+
+    println!(
+        "Watching '{}' for .uidesign.json changes (target: {target}, interval: {interval_ms}ms). Press Ctrl+C to stop.",
+        watch_root.display()
+    );
+    loop {
+        if let Err(err) = run_watch_cycle(&watch_root, &target, &out_dir, &reg, &mut stamps) {
+            eprintln!("watch error: {err}");
+        }
+        std::thread::sleep(Duration::from_millis(interval_ms));
+    }
+}
+
+fn run_watch_cycle(
+    watch_root: &Path,
+    target: &str,
+    out_dir: &Path,
+    reg: &CodegenRegistry,
+    stamps: &mut HashMap<PathBuf, (SystemTime, u64)>,
+) -> Result<usize> {
+    let mut forms = Vec::new();
+    collect_uidesign_files(watch_root, &mut forms);
+    let mut generated_count = 0usize;
+
+    for form_path in forms {
+        let Ok(meta) = fs::metadata(&form_path) else {
+            continue;
+        };
+        let stamp = (
+            meta.modified().unwrap_or(SystemTime::UNIX_EPOCH),
+            meta.len(),
+        );
+        if stamps.get(&form_path) == Some(&stamp) {
+            continue;
+        }
+        let form = load_form(&form_path)?;
+        let form_name = if form.name.trim().is_empty() {
+            form_path
+                .file_stem()
+                .and_then(|s| s.to_str())
+                .unwrap_or("MainForm")
+                .trim_end_matches(".uidesign")
+                .to_string()
+        } else {
+            form.name.clone()
+        };
+        let generated = reg
+            .generate(target, &form, &form_name)
+            .with_context(|| format!("codegen failed for '{}' ({target})", form_path.display()))?;
+        let report = write_generated_files(out_dir, &generated)?;
+        println!(
+            "[watch] {} -> {}",
+            form_path.display(),
+            report.designer_path.display()
+        );
+        stamps.insert(form_path, stamp);
+        generated_count += 1;
+    }
+
+    Ok(generated_count)
+}
+
+fn collect_uidesign_files(root: &Path, out: &mut Vec<PathBuf>) {
+    if root.is_file() {
+        if root
+            .file_name()
+            .and_then(|s| s.to_str())
+            .is_some_and(|n| n.to_ascii_lowercase().ends_with(".uidesign.json"))
+        {
+            out.push(root.to_path_buf());
+        }
+        return;
+    }
+    let Ok(entries) = fs::read_dir(root) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        let name = entry.file_name().to_string_lossy().to_string();
+        if path.is_dir() {
+            if matches!(
+                name.as_str(),
+                ".git" | "target" | "node_modules" | "dist" | "build"
+            ) {
+                continue;
+            }
+            collect_uidesign_files(&path, out);
+        } else if name.to_ascii_lowercase().ends_with(".uidesign.json") {
+            out.push(path);
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -435,12 +604,50 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("formix_cli_flags_{nanos}"));
         fs::create_dir_all(&dir).expect("mkdir");
 
-        // targets --json returns all 9 built-in targets as JSON array
+        // targets --json returns all 10 built-in targets as JSON array
         let targets_json = run_cli(&["targets".into(), "--json".into()]).expect("targets --json");
         let parsed: serde_json::Value = serde_json::from_str(&targets_json).expect("valid json");
         let arr = parsed.as_array().expect("json array");
-        assert!(arr.len() >= 9);
+        assert!(arr.len() >= 10);
         assert!(targets_json.contains("svelte_tailwind"));
+        assert!(targets_json.contains("rust_iced"));
+
+        // watch --once generates code for discovered .uidesign.json files
+        let watch_out = dir.join("watch_out");
+        let watch_msg = run_cli(&[
+            "watch".into(),
+            "--once".into(),
+            "--target".into(),
+            "rust_iced".into(),
+            "--out".into(),
+            watch_out.display().to_string(),
+            dir.display().to_string(),
+        ])
+        .expect("watch --once");
+        assert!(watch_msg.contains("rust_iced"));
+
+        // sync pulls edited HTML labels back into .uidesign.json
+        let sync_form_path = dir.join("SyncTarget.uidesign.json");
+        let mut sync_form = FormDesign::new_empty("SyncTarget");
+        let mut b =
+            ide_designer::WidgetNode::new("btn_go", ide_designer::WidgetKind::Button, 12.0, 12.0);
+        b.text = "Old".to_string();
+        sync_form.root.children.push(b);
+        fs::write(&sync_form_path, sync_form.to_json_pretty().expect("json"))
+            .expect("write sync form");
+        let edited_html = dir.join("edited.html");
+        fs::write(&edited_html, "<button id=\"btn_go\">Launch Now</button>").expect("write html");
+        let sync_msg = run_cli(&[
+            "sync".into(),
+            "--form".into(),
+            sync_form_path.display().to_string(),
+            edited_html.display().to_string(),
+        ])
+        .expect("sync");
+        assert!(sync_msg.contains("1 field(s)"));
+        let reloaded = FormDesign::from_json(&fs::read_to_string(&sync_form_path).expect("read"))
+            .expect("parse");
+        assert_eq!(reloaded.root.children[0].text, "Launch Now");
 
         // tokens subcommand applies CSS custom properties onto a form
         let css_path = dir.join("brand.css");

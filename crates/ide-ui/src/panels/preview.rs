@@ -4,8 +4,44 @@ use ide_designer::{FormDesign, Orientation, WidgetKind, WidgetNode};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
+/// Simulated UI state inside Live Preview (Ready / Loading / Empty / Error).
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub enum PreviewUiState {
+    #[default]
+    Ready,
+    Loading,
+    Empty,
+    Error,
+}
+
+/// Simulated responsive viewport breakpoint inside Live Preview.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub enum PreviewViewport {
+    #[default]
+    Auto,
+    Mobile,
+    Tablet,
+    Desktop,
+}
+
+impl PreviewViewport {
+    pub fn width_px(self, form_width: f32) -> f32 {
+        match self {
+            Self::Auto => form_width,
+            Self::Mobile => 390.0,
+            Self::Tablet => 768.0,
+            Self::Desktop => 1280.0,
+        }
+    }
+
+    pub fn is_compact(self, form_width: f32) -> bool {
+        self.width_px(form_width) <= 600.0
+    }
+}
+
 /// Runtime state powering Formix's instant zero-compile Live Preview window
-/// (including interactive multi-form `navigate_to` routing & Back stack).
+/// (including interactive multi-form `navigate_to` routing, responsive breakpoints,
+/// i18n locale switching & UI state simulation).
 #[derive(Debug, Default)]
 pub struct LivePreviewState {
     pub open: bool,
@@ -19,6 +55,9 @@ pub struct LivePreviewState {
     nav_stack: Vec<FormDesign>,
     active_override: Option<FormDesign>,
     pending_navigate: Option<String>,
+    ui_state: PreviewUiState,
+    viewport: PreviewViewport,
+    active_locale: Option<String>,
 }
 
 impl LivePreviewState {
@@ -246,6 +285,52 @@ pub fn render_live_preview_window(
                 });
             });
 
+            ui.horizontal_wrapped(|ui| {
+                ui.label(RichText::new(lang.t("State:", "Durum:")).small().weak());
+                for (st, lbl) in [
+                    (PreviewUiState::Ready, lang.t("Ready", "Hazır")),
+                    (PreviewUiState::Loading, lang.t("Loading", "Yükleniyor")),
+                    (PreviewUiState::Empty, lang.t("Empty", "Boş")),
+                    (PreviewUiState::Error, lang.t("Error", "Hata")),
+                ] {
+                    ui.selectable_value(&mut state.ui_state, st, RichText::new(lbl).small());
+                }
+                ui.separator();
+                ui.label(RichText::new(lang.t("Viewport:", "Ekran:")).small().weak());
+                for (vp, lbl) in [
+                    (PreviewViewport::Auto, "Auto"),
+                    (PreviewViewport::Mobile, "Mobile 390"),
+                    (PreviewViewport::Tablet, "Tablet 768"),
+                    (PreviewViewport::Desktop, "Desktop"),
+                ] {
+                    ui.selectable_value(&mut state.viewport, vp, RichText::new(lbl).small());
+                }
+                if !design.i18n_strings.is_empty() {
+                    ui.separator();
+                    let cur_loc = state
+                        .active_locale
+                        .as_deref()
+                        .unwrap_or("Default");
+                    egui::ComboBox::from_id_salt("preview_locale_combo")
+                        .width(74.0)
+                        .selected_text(format!("🌐 {cur_loc}"))
+                        .show_ui(ui, |ui| {
+                            if ui
+                                .selectable_label(state.active_locale.is_none(), "Default")
+                                .clicked()
+                            {
+                                state.active_locale = None;
+                            }
+                            for loc in design.available_locales() {
+                                let sel = state.active_locale.as_deref() == Some(loc.as_str());
+                                if ui.selectable_label(sel, &loc).clicked() {
+                                    state.active_locale = Some(loc);
+                                }
+                            }
+                        });
+                }
+            });
+
             if state.validation_checked {
                 if state.validation_errors.is_empty() {
                     ui.colored_label(
@@ -264,16 +349,71 @@ pub fn render_live_preview_window(
             }
             ui.separator();
 
+            let is_compact = state.viewport.is_compact(design.root.width);
+            let target_w = state.viewport.width_px(design.root.width).clamp(320.0, 1280.0);
+
             ScrollArea::both()
                 .id_salt("live_preview_body_scroll")
-                .max_height((ui.available_height() - 90.0).max(160.0))
+                .max_height((ui.available_height() - 105.0).max(150.0))
                 .show(ui, |ui| {
-                    ui.vertical(|ui| {
-                        ui.spacing_mut().item_spacing = egui::vec2(8.0, 8.0);
-                        for child in &design.root.children {
-                            render_preview_widget(ui, child, state);
+                    ui.set_max_width(target_w);
+                    match state.ui_state {
+                        PreviewUiState::Loading => {
+                            ui.add_space(32.0);
+                            ui.vertical_centered(|ui| {
+                                ui.spinner();
+                                ui.add_space(6.0);
+                                ui.label(lang.t(
+                                    "Loading form data...",
+                                    "Form verileri yükleniyor...",
+                                ));
+                            });
+                            ui.add_space(32.0);
                         }
-                    });
+                        PreviewUiState::Empty => {
+                            ui.add_space(32.0);
+                            ui.vertical_centered(|ui| {
+                                ui.label(
+                                    RichText::new(lang.t("No records yet", "Henüz kayıt yok"))
+                                        .strong(),
+                                );
+                                ui.label(
+                                    RichText::new(lang.t(
+                                        "Simulated empty state — switch back to Ready to interact.",
+                                        "Simüle edilmiş boş durum — etkileşim için Hazır'a dönün.",
+                                    ))
+                                    .small()
+                                    .weak(),
+                                );
+                            });
+                            ui.add_space(32.0);
+                        }
+                        PreviewUiState::Error => {
+                            egui::Frame::group(ui.style())
+                                .fill(Color32::from_rgba_unmultiplied(220, 38, 38, 32))
+                                .show(ui, |ui| {
+                                    ui.colored_label(
+                                        Color32::from_rgb(248, 113, 113),
+                                        RichText::new(lang.t(
+                                            "⚠ Simulated Error State: Backend request timed out (503).",
+                                            "⚠ Simüle Edilmiş Hata Durumu: Sunucu isteği zaman aşımına uğradı (503).",
+                                        ))
+                                        .strong(),
+                                    );
+                                    if ui.small_button(lang.t("Retry", "Tekrar Dene")).clicked() {
+                                        state.ui_state = PreviewUiState::Ready;
+                                    }
+                                });
+                        }
+                        PreviewUiState::Ready => {
+                            ui.vertical(|ui| {
+                                ui.spacing_mut().item_spacing = egui::vec2(8.0, 8.0);
+                                for child in &design.root.children {
+                                    render_preview_widget(ui, child, &design, is_compact, state);
+                                }
+                            });
+                        }
+                    }
                 });
 
             ui.separator();
@@ -423,16 +563,27 @@ fn form_file_stem(path: &Path) -> Option<String> {
     )
 }
 
-fn render_preview_widget(ui: &mut Ui, node: &WidgetNode, state: &mut LivePreviewState) {
-    if !node.style.visible {
+fn render_preview_widget(
+    ui: &mut Ui,
+    node: &WidgetNode,
+    design: &FormDesign,
+    is_compact: bool,
+    state: &mut LivePreviewState,
+) {
+    if !node.style.visible || (is_compact && node.responsive.hide_on_compact) {
         return;
     }
+    let resolved_text: &str = state
+        .active_locale
+        .as_deref()
+        .map(|loc| design.resolve_text(node, loc))
+        .unwrap_or(node.text.as_str());
 
     ui.add_enabled_ui(node.style.enabled, |ui| match node.kind {
         WidgetKind::Window | WidgetKind::Panel => {
             egui::Frame::group(ui.style()).show(ui, |ui| {
                 for child in &node.children {
-                    render_preview_widget(ui, child, state);
+                    render_preview_widget(ui, child, design, is_compact, state);
                 }
             });
         }
@@ -440,14 +591,14 @@ fn render_preview_widget(ui: &mut Ui, node: &WidgetNode, state: &mut LivePreview
             Orientation::Horizontal => {
                 ui.horizontal(|ui| {
                     for child in &node.children {
-                        render_preview_widget(ui, child, state);
+                        render_preview_widget(ui, child, design, is_compact, state);
                     }
                 });
             }
             Orientation::Vertical => {
                 ui.vertical(|ui| {
                     for child in &node.children {
-                        render_preview_widget(ui, child, state);
+                        render_preview_widget(ui, child, design, is_compact, state);
                     }
                 });
             }
@@ -458,7 +609,7 @@ fn render_preview_widget(ui: &mut Ui, node: &WidgetNode, state: &mut LivePreview
                 .spacing([8.0, 8.0])
                 .show(ui, |ui| {
                     for (idx, child) in node.children.iter().enumerate() {
-                        render_preview_widget(ui, child, state);
+                        render_preview_widget(ui, child, design, is_compact, state);
                         if (idx + 1) % cols == 0 {
                             ui.end_row();
                         }
@@ -470,10 +621,10 @@ fn render_preview_widget(ui: &mut Ui, node: &WidgetNode, state: &mut LivePreview
         }
         WidgetKind::GroupBox => {
             egui::Frame::group(ui.style()).show(ui, |ui| {
-                ui.label(RichText::new(&node.text).strong());
+                ui.label(RichText::new(resolved_text).strong());
                 ui.separator();
                 for child in &node.children {
-                    render_preview_widget(ui, child, state);
+                    render_preview_widget(ui, child, design, is_compact, state);
                 }
             });
         }
@@ -483,7 +634,7 @@ fn render_preview_widget(ui: &mut Ui, node: &WidgetNode, state: &mut LivePreview
                 .max_height(node.height.max(100.0))
                 .show(ui, |ui| {
                     for child in &node.children {
-                        render_preview_widget(ui, child, state);
+                        render_preview_widget(ui, child, design, is_compact, state);
                     }
                 });
         }
@@ -511,7 +662,7 @@ fn render_preview_widget(ui: &mut Ui, node: &WidgetNode, state: &mut LivePreview
             }
             egui::Frame::group(ui.style()).show(ui, |ui| {
                 for child in &node.children {
-                    render_preview_widget(ui, child, state);
+                    render_preview_widget(ui, child, design, is_compact, state);
                 }
             });
         }
@@ -548,7 +699,7 @@ fn render_preview_widget(ui: &mut Ui, node: &WidgetNode, state: &mut LivePreview
                 .add_sized(
                     [node.width.max(60.0), node.height.max(26.0)],
                     egui::Button::new(
-                        RichText::new(&node.text).size(node.style.font_size.max(11.0)),
+                        RichText::new(resolved_text).size(node.style.font_size.max(11.0)),
                     ),
                 )
                 .clicked()
@@ -577,7 +728,7 @@ fn render_preview_widget(ui: &mut Ui, node: &WidgetNode, state: &mut LivePreview
             }
         }
         WidgetKind::LinkButton => {
-            if ui.link(&node.text).clicked() {
+            if ui.link(resolved_text).clicked() {
                 state.push_event(&node.id, "on_click", node.events.get("on_click"));
                 if !node.navigate_to.trim().is_empty() {
                     state.trigger_navigation(&node.id, &node.navigate_to);
@@ -861,12 +1012,12 @@ fn render_preview_widget(ui: &mut Ui, node: &WidgetNode, state: &mut LivePreview
             egui::Frame::group(ui.style())
                 .inner_margin(egui::Margin::same(10))
                 .show(ui, |ui| {
-                    if !node.text.is_empty() {
-                        ui.strong(&node.text);
+                    if !resolved_text.is_empty() {
+                        ui.strong(resolved_text);
                         ui.separator();
                     }
                     for child in &node.children {
-                        render_preview_widget(ui, child, state);
+                        render_preview_widget(ui, child, design, is_compact, state);
                     }
                 });
         }
@@ -975,5 +1126,12 @@ mod tests {
         );
         assert_eq!(resolve_preview_route("MissingForm", &forms), None);
         assert_eq!(resolve_preview_route("   ", &forms), None);
+
+        // Responsive viewport breakpoint logic
+        assert!(PreviewViewport::Mobile.is_compact(1024.0));
+        assert!(!PreviewViewport::Tablet.is_compact(1024.0));
+        assert!(!PreviewViewport::Desktop.is_compact(390.0));
+        assert!(PreviewViewport::Auto.is_compact(500.0));
+        assert!(!PreviewViewport::Auto.is_compact(900.0));
     }
 }

@@ -1,0 +1,39 @@
+# Reusable GitHub Actions Workflow: Formix PR Design Audit & SVG Spec Export
+# Copy into your repository at `.github/workflows/formix-design-audit.yml`.
+name: Formix Design Audit
+
+on:
+  pull_request:
+    paths:
+      - "**/*.uidesign.json"
+
+jobs:
+  audit-forms:
+    name: Validate & Export Formix Designs
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install formix-cli
+        run: |
+          curl -fsSL https://raw.githubusercontent.com/Mehmetaydin-sudo/Formix/main/scripts/install-linux.sh | bash
+          echo "${HOME}/.local/bin" >> "${GITHUB_PATH}"
+
+      - name: Validate all .uidesign.json forms
+        run: |
+          set -e
+          mkdir -p formix-previews
+          find . -name "*.uidesign.json" -not -path "./target/*" -not -path "./node_modules/*" | while read -r form; do
+            echo "Validating ${form}..."
+            formix-cli validate "${form}"
+            base="$(basename "${form}" .uidesign.json)"
+            formix-cli export "${form}" --format svg --out "formix-previews/${base}.svg"
+            formix-cli export "${form}" --format md --out "formix-previews/${base}.md"
+          done
+
+      - name: Upload SVG & Markdown design previews
+        uses: actions/upload-artifact@v4
+        with:
+          name: formix-design-previews
+          path: formix-previews/

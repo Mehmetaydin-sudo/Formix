@@ -12,6 +12,7 @@ pub enum ProjectTemplateKind {
     CppGtk4,
     PythonPySide6,
     RustEgui,
+    RustIced,
     RustSlint,
     WebHtml,
     ReactTailwind,
@@ -20,11 +21,12 @@ pub enum ProjectTemplateKind {
 }
 
 impl ProjectTemplateKind {
-    pub const ALL: [Self; 9] = [
+    pub const ALL: [Self; 10] = [
         Self::CSharpAvalonia,
         Self::CppGtk4,
         Self::PythonPySide6,
         Self::RustEgui,
+        Self::RustIced,
         Self::RustSlint,
         Self::WebHtml,
         Self::ReactTailwind,
@@ -38,6 +40,7 @@ impl ProjectTemplateKind {
             Self::CppGtk4 => "C++ GTK4 Desktop (CMake)",
             Self::PythonPySide6 => "Python PySide6 Desktop (Qt6)",
             Self::RustEgui => "Rust egui Desktop (eframe)",
+            Self::RustIced => "Rust Iced Desktop (Elm Architecture)",
             Self::RustSlint => "Rust Slint Desktop (Native)",
             Self::WebHtml => "Web App (HTML5 / CSS / JS)",
             Self::ReactTailwind => "React + Tailwind Web App (TSX)",
@@ -57,6 +60,9 @@ impl ProjectTemplateKind {
             }
             Self::RustEgui => {
                 "Native pure-Rust eframe/egui desktop app ready for F5 Cargo Build & Run."
+            }
+            Self::RustIced => {
+                "Pure-Rust Iced 0.13 desktop app with Elm Architecture (Message / update / view)."
             }
             Self::RustSlint => {
                 "Declarative Slint + Rust native GUI app with Cargo build.rs integration."
@@ -82,6 +88,7 @@ impl ProjectTemplateKind {
             Self::CppGtk4 => "cpp_gtk4",
             Self::PythonPySide6 => "python_pyside6",
             Self::RustEgui => "rust_egui",
+            Self::RustIced => "rust_iced",
             Self::RustSlint => "rust_slint",
             Self::WebHtml => "web_html",
             Self::ReactTailwind => "react_tailwind",
@@ -148,6 +155,9 @@ pub fn create_project_from_template(
         }
         ProjectTemplateKind::RustEgui => {
             write_rust_egui_project_files(&project_dir, &project_name)?;
+        }
+        ProjectTemplateKind::RustIced => {
+            write_rust_iced_project_files(&project_dir, &project_name)?;
         }
         ProjectTemplateKind::RustSlint => {
             write_rust_slint_project_files(&project_dir, &project_name)?;
@@ -387,6 +397,43 @@ fn main() -> eframe::Result<()> {
 }
 "#;
 
+    let src_dir = project_dir.join("src");
+    fs::create_dir_all(&src_dir).map_err(|source| CodegenError::CreateDir {
+        path: src_dir.clone(),
+        source,
+    })?;
+    write_file(&project_dir.join("Cargo.toml"), &cargo_toml)?;
+    write_file(&src_dir.join("main.rs"), main_rs)?;
+    Ok(())
+}
+
+fn write_rust_iced_project_files(
+    project_dir: &Path,
+    project_name: &str,
+) -> Result<(), CodegenError> {
+    let crate_name = to_snake_case(project_name, "formix_iced_app");
+    let cargo_toml = format!(
+        r#"[package]
+name = "{crate_name}"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+iced = "0.13"
+"#
+    );
+    let main_rs = r#"mod main_form;
+mod main_form_ui;
+
+fn main() -> iced::Result {
+    iced::application(
+        main_form::MainForm::title,
+        main_form::MainForm::update,
+        main_form::MainForm::view,
+    )
+    .run()
+}
+"#;
     let src_dir = project_dir.join("src");
     fs::create_dir_all(&src_dir).map_err(|source| CodegenError::CreateDir {
         path: src_dir.clone(),
