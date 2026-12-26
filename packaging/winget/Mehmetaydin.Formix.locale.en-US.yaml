@@ -1,6 +1,6 @@
 # yaml-language-server: $schema=https://aka.ms/winget-manifest.defaultLocale.1.6.0.schema.json
 PackageIdentifier: Mehmetaydin.Formix
-PackageVersion: 1.7.0
+PackageVersion: 1.8.0
 PackageLocale: en-US
 Publisher: MehmetAydin
 PublisherUrl: https://github.com/Mehmetaydin-sudo/Formix
