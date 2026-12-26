@@ -453,6 +453,146 @@ pub fn apply_multi_cursor_replace(
     (out, updated)
 }
 
+/// Returns the standard single-line comment prefix for a file extension.
+pub fn comment_prefix_for_extension(ext: &str) -> &'static str {
+    match ext.trim_start_matches('.').to_ascii_lowercase().as_str() {
+        "py" | "toml" | "yaml" | "yml" | "sh" | "bash" | "zsh" | "rb" => "#",
+        "sql" | "lua" | "hs" => "--",
+        _ => "//",
+    }
+}
+
+/// Toggles line comments (`Ctrl+/`) across every line touched by `[sel_start_char, sel_end_char]`.
+/// Returns `(updated_text, new_sel_start_char, new_sel_end_char)`.
+pub fn toggle_line_comments(
+    text: &str,
+    sel_start_char: usize,
+    sel_end_char: usize,
+    prefix: &str,
+) -> (String, usize, usize) {
+    let has_trailing_nl = text.ends_with('\n');
+    let mut lines: Vec<String> = text.lines().map(ToString::to_string).collect();
+    if lines.is_empty() {
+        return (format!("{prefix} "), 0, prefix.chars().count() + 1);
+    }
+
+    let (first, last) = selected_line_range(text, sel_start_char, sel_end_char);
+    let last = last.min(lines.len() - 1);
+    let first = first.min(last);
+
+    let all_commented = (first..=last)
+        .filter(|&i| !lines[i].trim().is_empty())
+        .all(|i| lines[i].trim_start().starts_with(prefix));
+
+    let prefix_space = format!("{prefix} ");
+    for line in lines.iter_mut().take(last + 1).skip(first) {
+        if line.trim().is_empty() {
+            continue;
+        }
+        let indent_len = line.len() - line.trim_start().len();
+        if all_commented {
+            let trimmed = &line[indent_len..];
+            if let Some(rest) = trimmed.strip_prefix(&prefix_space) {
+                *line = format!("{}{rest}", &line[..indent_len]);
+            } else if let Some(rest) = trimmed.strip_prefix(prefix) {
+                *line = format!("{}{rest}", &line[..indent_len]);
+            }
+        } else {
+            *line = format!(
+                "{}{prefix_space}{}",
+                &line[..indent_len],
+                &line[indent_len..]
+            );
+        }
+    }
+
+    let mut out = lines.join("\n");
+    if has_trailing_nl {
+        out.push('\n');
+    }
+    let start_char = line_col_to_char_index(&out, first + 1, 1);
+    let end_line_len = lines[last].chars().count();
+    let end_char = line_col_to_char_index(&out, last + 1, end_line_len + 1);
+    (out, start_char, end_char)
+}
+
+/// Converts a 1-based `(line, col)` coordinate to a 0-based char index in `text`.
+pub fn line_col_to_char_index(text: &str, line_1: usize, col_1: usize) -> usize {
+    let target_line = line_1.saturating_sub(1);
+    let target_col = col_1.saturating_sub(1);
+    let mut cur_line = 0usize;
+    let mut cur_col = 0usize;
+    for (idx, ch) in text.chars().enumerate() {
+        if cur_line == target_line && cur_col == target_col {
+            return idx;
+        }
+        if ch == '\n' {
+            if cur_line == target_line {
+                return idx;
+            }
+            cur_line += 1;
+            cur_col = 0;
+        } else {
+            cur_col += 1;
+        }
+    }
+    text.chars().count()
+}
+
+/// Lightweight outline symbol for `Ctrl+Shift+O` Go to Symbol across Rust, C/C++, C#, Python, TS/JS, Dart, Slint.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DocumentSymbol {
+    pub name: String,
+    pub kind: &'static str,
+    pub line_1: usize,
+}
+
+/// Extracts top-level and member declarations (`fn`, `struct`, `enum`, `trait`, `impl`, `class`, `def`, `interface`, `component`, `function`) with 1-based line numbers.
+pub fn extract_document_symbols(text: &str) -> Vec<DocumentSymbol> {
+    let mut out = Vec::new();
+    for (idx, raw) in text.lines().enumerate() {
+        let trimmed = raw.trim();
+        if trimmed.is_empty()
+            || trimmed.starts_with("//")
+            || trimmed.starts_with('#')
+            || trimmed.starts_with("/*")
+            || trimmed.starts_with('*')
+        {
+            continue;
+        }
+        let line_1 = idx + 1;
+        let tokens: Vec<&str> = trimmed.split_whitespace().collect();
+        for (ti, &tok) in tokens.iter().enumerate() {
+            let kind = match tok {
+                "fn" | "def" | "function" => Some("fn"),
+                "struct" => Some("struct"),
+                "enum" => Some("enum"),
+                "trait" | "interface" => Some("interface"),
+                "class" | "component" => Some("class"),
+                "impl" => Some("impl"),
+                _ => None,
+            };
+            if let Some(k) = kind {
+                if let Some(&next) = tokens.get(ti + 1) {
+                    let clean: String = next
+                        .chars()
+                        .take_while(|c| c.is_ascii_alphanumeric() || *c == '_' || *c == '-')
+                        .collect();
+                    if !clean.is_empty() && clean != "for" {
+                        out.push(DocumentSymbol {
+                            name: clean,
+                            kind: k,
+                            line_1,
+                        });
+                        break;
+                    }
+                }
+            }
+        }
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -534,5 +674,30 @@ mod tests {
 
         let (updated, _) = apply_multi_cursor_replace(src, &[first, second, third], "baz");
         assert_eq!(updated, "let baz = 1;\nlet bar = baz + baz;");
+    }
+
+    #[test]
+    fn toggles_line_comments_jumps_to_line_col_and_extracts_symbols() {
+        assert_eq!(comment_prefix_for_extension("rs"), "//");
+        assert_eq!(comment_prefix_for_extension("py"), "#");
+        assert_eq!(comment_prefix_for_extension("toml"), "#");
+        assert_eq!(comment_prefix_for_extension("html"), "//");
+
+        let src = "    let a = 1;\n    let b = 2;\n";
+        let (commented, s, e) = toggle_line_comments(src, 4, 24, "//");
+        assert_eq!(commented, "    // let a = 1;\n    // let b = 2;\n");
+        let (uncommented, _, _) = toggle_line_comments(&commented, s, e, "//");
+        assert_eq!(uncommented, src);
+
+        let pos = line_col_to_char_index("alpha\nbeta\ngamma", 2, 3);
+        assert_eq!(pos, 8); // 'b'(6), 'e'(7), 't'(8)
+
+        let code =
+            "pub struct App {\n}\npub fn run_main() {}\nclass Demo {}\ndef helper():\n    pass\n";
+        let syms = extract_document_symbols(code);
+        assert!(syms.iter().any(|s| s.name == "App" && s.line_1 == 1));
+        assert!(syms.iter().any(|s| s.name == "run_main" && s.line_1 == 3));
+        assert!(syms.iter().any(|s| s.name == "Demo" && s.line_1 == 4));
+        assert!(syms.iter().any(|s| s.name == "helper" && s.line_1 == 5));
     }
 }

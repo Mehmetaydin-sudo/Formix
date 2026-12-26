@@ -92,6 +92,9 @@ pub enum AlignOp {
     Bottom,
     DistributeH,
     DistributeV,
+    SameWidth,
+    SameHeight,
+    SameSize,
 }
 
 /// Alignment guide rendered while dragging or resizing a widget.

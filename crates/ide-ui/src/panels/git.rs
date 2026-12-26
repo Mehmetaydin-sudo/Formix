@@ -1,6 +1,6 @@
 use egui::{Align, Color32, FontId, Layout, RichText, ScrollArea, Ui};
 use ide_core::{ThemePalette, UiLanguage};
-use ide_git::{DiffLineKind, GitBranch, GitDiff, GitFileStatus, GitStatus};
+use ide_git::{DiffLineKind, GitBranch, GitCommitSummary, GitDiff, GitFileStatus, GitStatus};
 
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub enum GitAvailability {
@@ -17,6 +17,7 @@ pub struct GitPanelState {
     pub availability: GitAvailability,
     pub status: Option<GitStatus>,
     pub branches: Vec<GitBranch>,
+    pub commits: Vec<GitCommitSummary>,
     pub commit_message: String,
     pub new_branch_name: String,
     pub busy: bool,
@@ -51,6 +52,7 @@ pub struct GitPanelAction {
     pub stash_push: bool,
     pub stash_pop: bool,
     pub open_diff: Option<(String, bool, bool)>,
+    pub open_commit_diff: Option<String>,
 }
 
 pub fn render_git_panel(
@@ -392,6 +394,34 @@ pub fn render_git_panel(
                         &mut action,
                     );
                 }
+            }
+
+            // Commit History (`git log`)
+            if !state.commits.is_empty() {
+                ui.add_space(6.0);
+                ui.separator();
+                egui::CollapsingHeader::new(
+                    RichText::new(format!(
+                        "📜 {} ({})",
+                        lang.t("Commit History", "Commit Geçmişi"),
+                        state.commits.len()
+                    ))
+                    .small()
+                    .strong(),
+                )
+                .default_open(false)
+                .show(ui, |ui| {
+                    for c in &state.commits {
+                        let lbl = format!("{}  {}", c.short_hash, c.subject);
+                        if ui
+                            .selectable_label(false, RichText::new(lbl).small())
+                            .on_hover_text(format!("{} · {} ({})", c.author, c.date, c.full_hash))
+                            .clicked()
+                        {
+                            action.open_commit_diff = Some(c.full_hash.clone());
+                        }
+                    }
+                });
             }
         });
 

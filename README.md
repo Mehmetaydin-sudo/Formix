@@ -2,7 +2,7 @@
 
 [![CI](https://github.com/Mehmetaydin-sudo/Formix/actions/workflows/ci.yml/badge.svg)](https://github.com/Mehmetaydin-sudo/Formix/actions/workflows/ci.yml)
 [![Release](https://github.com/Mehmetaydin-sudo/Formix/actions/workflows/release.yml/badge.svg)](https://github.com/Mehmetaydin-sudo/Formix/actions/workflows/release.yml)
-[![Version](https://img.shields.io/badge/Version-v1.7.0-brightgreen.svg)](CHANGELOG.md)
+[![Version](https://img.shields.io/badge/Version-v1.8.0-brightgreen.svg)](CHANGELOG.md)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 [![Rust](https://img.shields.io/badge/Built%20with-Rust-orange.svg)](https://www.rust-lang.org/)
 
@@ -42,7 +42,7 @@ Built for **Windows 10/11**, **Linux (Wayland-first with X11 support)**, and **m
     * **Svelte 5 + Tailwind (`.svelte`):** `src/MainFormView.svelte` + protected `src/MainFormHandlers.ts`
     * **Flutter (`Dart / Material 3`):** `lib/main_form_view.dart` + protected `lib/main_form.dart`
     * **External CLI Plugins (`plugins/*.toml`):** Ships with ready-to-use **Vue 3**, **SwiftUI**, and **Jetpack Compose (Kotlin)** starter plugins; add any custom target in any language ([Plugin API](docs/PLUGIN_API.md)).
-  * **Headless `formix-cli` binary:** Run `formix-cli generate`, `watch`, `sync`, `validate`, `export`, `import`, `tokens`, `targets`, and `doctor` directly from CI/CD pipelines or external editors (VS Code / Neovim / Zed). Includes reusable [PR Design Audit GitHub Action](docs/formix-design-audit-action.yml) and [Online Playground](https://mehmetaydin-sudo.github.io/Formix/playground.html).
+  * **Headless `formix-cli` binary:** Run `formix-cli init`, `generate`, `watch`, `sync`, `diff`, `graph`, `validate`, `export`, `import`, `tokens`, `targets`, and `doctor` directly from CI/CD pipelines or external editors (VS Code / Neovim / Zed). Includes reusable [PR Design Audit GitHub Action](docs/formix-design-audit-action.yml) and [Online Playground](https://mehmetaydin-sudo.github.io/Formix/playground.html).
   * **AI Code Assistant, Toolchain Doctor & Test Runner (`Ctrl+Shift+T`):** Built-in **Toolchain Doctor** modal detects installed SDKs/LSPs/DAPs, **clickable `file:line` error links** in Build/Test output, **AI Fix Diagnostic / Handler Helper** in the editor, and **✨ AI Commit Message** generation in the Git panel.
   * Strictly separates auto-generated designer files from user logic — existing user files are **never overwritten**.
   * **Visual Studio Double-Click Shortcut:** double-clicking a control auto-binds its primary event, regenerates code, and opens your user code file in a tab.
@@ -111,6 +111,7 @@ Formix/
 - [x] **`v1.5.0`:** **Headless `formix-cli`** (`generate`, `validate`, `export`, `import`, `targets`, `doctor`), **32 Designer Controls** adding **`DataGrid`**, **`Chart`** (Bar/Line/Pie), **`Card`**, and **`Icon`** across all 8 targets, **Multi-Format Reverse Importer** (**HTML + Qt `.ui` XML + Avalonia/WPF XAML**), **Multi-Form Routing (`navigate_to`)**, **Form-Level i18n String Tables**, **Linked Master Component Sync**, **Static Form Design Audit**, **Toolchain Doctor Modal**, **Project Test Runner (`Ctrl+Shift+T`)**, **Clickable `file:line` Output Links**, **AI Code Assistant**, and **AI Git Commit Message Generator**.
 - [x] **`v1.6.0`:** **Svelte 5 + TypeScript + Tailwind CSS (`svelte_tailwind`)** 9th built-in target (Runes `$state`/`$props`, all 32 widgets, `ProjectTemplateKind::SvelteTailwind`, `profiles/svelte.toml`), **Interactive Multi-Form Live Preview Navigation** (`navigate_to` route resolution, breadcrumb trail & `← Back` stack), **Design Tokens Importer** (CSS Custom Properties + W3C DTCG / Figma Tokens Studio JSON + `formix-cli tokens`), **`examples/analytics-dashboard`** multi-form v1.5+ gallery, deep UI/designer modularization (`app/*`, `designer/*`, `document/*`, `editor/*`, `inspector/*`, `worker/*`), and **110+ automated tests**.
 - [x] **`v1.7.0`:** **Rust `Iced 0.13` (`rust_iced`)** 10th built-in target (Elm Architecture `Message`/`update`/`view` + project template), **`formix-cli watch` & Bidirectional Code → Canvas Sync (`formix-cli sync`)**, **Inspector Design Tokens CSS/JSON Import & `i18n_strings` Editor**, **Live Preview UI States (`Ready`/`Loading`/`Empty`/`Error`), Responsive Breakpoints (`Mobile`/`Tablet`/`Desktop`) & Locale Switcher**, **Geometric Vector Icon Renderer**, **SwiftUI & Jetpack Compose CLI Plugins**, **Online Browser Playground (`docs/site/playground.html`)**, and **PR Design Audit GitHub Action**.
+- [x] **`v1.8.0`:** **Go to Line (`Ctrl+G`)**, **Go to Symbol (`Ctrl+Shift+O`)**, **Toggle Comment (`Ctrl+/`)**, **Zen Mode (`F11`)**, **Workspace Search & Replace (`Ctrl+Shift+H`)**, **5 New Developer Themes** (**Tokyo Night**, **Catppuccin Mocha**, **Dracula**, **Nord**, **Gruvbox**), **`.formix.toml` Workspace Config**, **Explorer Right-Click CRUD**, **Git Commit History (`git log` + commit diff)**, **Designer Pixel Rulers**, **Group/Ungroup (`Ctrl+G`/`Ctrl+Shift+G`) & Match Width/Height**, **WCAG 2.1 Contrast Audit**, **Semantic Visual Form Diff (`formix-cli diff`)**, **Multi-Form Navigation Flow Graph (`formix-cli graph` + IDE modal)**, and **`formix-cli init`**.
 
 ---
 
@@ -179,7 +180,7 @@ curl -fsSL https://raw.githubusercontent.com/Mehmetaydin-sudo/Formix/main/script
 
 ## Documentation & Contributing
 
-* **Release History:** See [`CHANGELOG.md`](CHANGELOG.md) for detailed release notes across all versions (`v0.1.0-alpha` → `v1.7.0`).
+* **Release History:** See [`CHANGELOG.md`](CHANGELOG.md) for detailed release notes across all versions (`v0.1.0-alpha` → `v1.8.0`).
 * **Website & Docs:** https://mehmetaydin-sudo.github.io/Formix/ ([`docs/site/index.html`](docs/site/index.html))
 * **Examples Gallery:** [`examples/`](examples/README.md) (Calculator, Todo Manager, System Monitor)
 * **External CLI Plugins:** [`docs/PLUGIN_API.md`](docs/PLUGIN_API.md)

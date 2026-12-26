@@ -222,6 +222,77 @@ pub fn search_workspace(
     Ok(matches)
 }
 
+/// Summary of a workspace-wide Find & Replace operation (`Ctrl+Shift+H`).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct WorkspaceReplaceReport {
+    pub files_modified: usize,
+    pub total_replacements: usize,
+    pub modified_paths: Vec<PathBuf>,
+}
+
+/// Performs plain-text or regex Find & Replace across all non-ignored UTF-8 workspace files.
+pub fn replace_in_workspace(
+    root: &Path,
+    query: &str,
+    replacement: &str,
+    search_opts: &SearchOptions,
+    tree_opts: &TreeOptions,
+) -> Result<WorkspaceReplaceReport, FsError> {
+    if query.is_empty() {
+        return Ok(WorkspaceReplaceReport::default());
+    }
+    let pattern = if search_opts.use_regex {
+        query.to_string()
+    } else {
+        regex::escape(query)
+    };
+    let re = RegexBuilder::new(&pattern)
+        .case_insensitive(!search_opts.case_sensitive)
+        .build()?;
+
+    let files = index_workspace_files(root, tree_opts);
+    let mut report = WorkspaceReplaceReport::default();
+
+    for file in files {
+        let Ok(meta) = fs::metadata(&file.path) else {
+            continue;
+        };
+        if meta.len() > MAX_SEARCHABLE_FILE_BYTES {
+            continue;
+        }
+        let Ok(bytes) = fs::read(&file.path) else {
+            continue;
+        };
+        let sample_len = bytes.len().min(512);
+        if bytes[..sample_len].contains(&0) {
+            continue;
+        }
+        let Ok(text) = String::from_utf8(bytes) else {
+            continue;
+        };
+
+        let count = re.find_iter(&text).count();
+        if count == 0 {
+            continue;
+        }
+        let updated = if search_opts.use_regex {
+            re.replace_all(&text, replacement).into_owned()
+        } else {
+            re.replace_all(&text, regex::NoExpand(replacement))
+                .into_owned()
+        };
+        fs::write(&file.path, updated).map_err(|source| FsError::WriteFile {
+            path: file.path.clone(),
+            source,
+        })?;
+        report.files_modified += 1;
+        report.total_replacements += count;
+        report.modified_paths.push(file.path);
+    }
+
+    Ok(report)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

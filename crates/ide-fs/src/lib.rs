@@ -5,9 +5,13 @@ pub mod tree;
 pub mod watcher;
 
 pub use error::FsError;
-pub use io::{create_directory, create_file, read_file_to_string, write_string_to_file};
+pub use io::{
+    create_directory, create_file, delete_entry, duplicate_file, read_file_to_string, rename_entry,
+    write_string_to_file,
+};
 pub use search::{
-    fuzzy_score, index_workspace_files, search_workspace, IndexedFile, SearchMatch, SearchOptions,
+    fuzzy_score, index_workspace_files, replace_in_workspace, search_workspace, IndexedFile,
+    SearchMatch, SearchOptions, WorkspaceReplaceReport,
 };
 pub use tree::{scan_directory, FsNode, FsNodeKind, TreeOptions};
 pub use watcher::{FsWatchEvent, WorkspaceWatcher};
@@ -162,6 +166,29 @@ mod tests {
         let tight = fuzzy_score("main", "src/main.rs").expect("tight");
         let scattered = fuzzy_score("main", "src/my_app_info_node.rs").expect("scattered");
         assert!(tight > scattered);
+
+        // Workspace replace + rename/duplicate/delete CRUD
+        let rep = replace_in_workspace(
+            &root,
+            "needle",
+            "pin",
+            &SearchOptions::default(),
+            &TreeOptions::default(),
+        )
+        .expect("workspace replace");
+        assert_eq!(rep.files_modified, 1);
+        assert_eq!(rep.total_replacements, 3);
+        assert!(read_file_to_string(&root.join("one.txt"))
+            .expect("read")
+            .contains("pin 1"));
+
+        let copy_path = duplicate_file(&root.join("one.txt")).expect("duplicate");
+        assert!(copy_path.is_file());
+        let renamed = root.join("two.txt");
+        rename_entry(&copy_path, &renamed).expect("rename");
+        assert!(renamed.is_file());
+        delete_entry(&renamed).expect("delete");
+        assert!(!renamed.exists());
 
         let _ = fs::remove_dir_all(&root);
     }

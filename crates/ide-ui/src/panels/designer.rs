@@ -49,6 +49,7 @@ pub struct DesignerCanvasState {
     pub dragging_toolbox_kind: Option<WidgetKind>,
     pub show_json_preview: bool,
     pub show_tab_order: bool,
+    pub show_rulers: bool,
     pub selected_codegen_target: String,
     pub auto_generate_on_save: bool,
     pub preview_theme_override: Option<ThemeMode>,
@@ -63,6 +64,7 @@ impl Default for DesignerCanvasState {
             dragging_toolbox_kind: None,
             show_json_preview: false,
             show_tab_order: false,
+            show_rulers: true,
             selected_codegen_target: "csharp_avalonia".to_string(),
             auto_generate_on_save: true,
             preview_theme_override: None,
@@ -84,6 +86,7 @@ pub struct DesignerAction {
     pub save_selected_as_component: bool,
     pub export_svg: bool,
     pub export_markdown: bool,
+    pub open_flow_graph: bool,
     pub generate_code: bool,
     pub generate_and_open_stub: bool,
     pub notification_error: Option<String>,
@@ -434,10 +437,54 @@ pub fn render_designer_panel(
         {
             doc.align_selected(AlignOp::DistributeV);
         }
+        if ui
+            .add_enabled(sel_count >= 2, egui::Button::new("=W").small())
+            .on_hover_text(lang.t("Match Width (2+ selected)", "Genişliği Eşitle (2+ seçili)"))
+            .clicked()
+        {
+            doc.align_selected(AlignOp::SameWidth);
+        }
+        if ui
+            .add_enabled(sel_count >= 2, egui::Button::new("=H").small())
+            .on_hover_text(lang.t(
+                "Match Height (2+ selected)",
+                "Yüksekliği Eşitle (2+ seçili)",
+            ))
+            .clicked()
+        {
+            doc.align_selected(AlignOp::SameHeight);
+        }
+        if ui
+            .add_enabled(
+                sel_count >= 1,
+                egui::Button::new(lang.t("Group", "Grupla")).small(),
+            )
+            .on_hover_text(lang.t(
+                "Group selected widgets into Panel (Ctrl+G)",
+                "Seçili bileşenleri Panel içinde grupla (Ctrl+G)",
+            ))
+            .clicked()
+        {
+            doc.group_selected_into(WidgetKind::Panel);
+        }
+        if ui
+            .add_enabled(
+                sel_count == 1,
+                egui::Button::new(lang.t("Ungroup", "Çöz")).small(),
+            )
+            .on_hover_text(lang.t(
+                "Ungroup selected container (Ctrl+Shift+G)",
+                "Seçili kapsayıcı grubunu çöz (Ctrl+Shift+G)",
+            ))
+            .clicked()
+        {
+            doc.ungroup_selected();
+        }
 
         ui.separator();
 
         ui.checkbox(&mut doc.show_grid, lang.t("Grid", "Izgara"));
+        ui.checkbox(&mut state.show_rulers, lang.t("Rulers", "Cetvel"));
         ui.checkbox(&mut doc.design.snap_to_grid, lang.t("Snap", "Hizala"));
 
         egui::ComboBox::from_id_salt("designer_grid_size")
@@ -517,6 +564,16 @@ pub fn render_designer_panel(
             .clicked()
         {
             action.export_markdown = true;
+        }
+        if ui
+            .small_button(lang.t("🔀 Flow", "🔀 Akış"))
+            .on_hover_text(lang.t(
+                "Open Multi-Form Navigation Flow Graph",
+                "Çoklu Form Gezinme Akış Diyagramını Aç",
+            ))
+            .clicked()
+        {
+            action.open_flow_graph = true;
         }
 
         ui.separator();
@@ -691,8 +748,8 @@ pub fn render_designer_panel(
 
     // Main scrollable visual form studio canvas
     let studio_bg = match effective_canvas_theme {
-        ThemeMode::Dark | ThemeMode::HighContrast => Color32::from_rgb(18, 20, 25),
         ThemeMode::Light => Color32::from_rgb(220, 224, 232),
+        _ => Color32::from_rgb(18, 20, 25),
     };
 
     egui::Frame::NONE.fill(studio_bg).show(ui, |ui| {

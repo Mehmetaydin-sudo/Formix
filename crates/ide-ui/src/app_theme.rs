@@ -216,36 +216,33 @@ fn load_first_existing_font(paths: &[&str]) -> Option<Vec<u8>> {
 }
 
 pub fn apply_theme(ctx: &egui::Context, mode: ThemeMode) {
-    match mode {
-        ThemeMode::Dark => {
-            ctx.set_theme(egui::ThemePreference::Dark);
-            let mut visuals = egui::Visuals::dark();
-            visuals.override_text_color = Some(egui::Color32::from_rgb(232, 236, 244));
-            visuals.panel_fill = egui::Color32::from_rgb(26, 29, 36);
-            visuals.window_fill = egui::Color32::from_rgb(30, 34, 42);
-            visuals.extreme_bg_color = egui::Color32::from_rgb(17, 19, 25);
-            visuals.widgets.noninteractive.fg_stroke.color = egui::Color32::from_rgb(220, 226, 236);
-            visuals.widgets.inactive.fg_stroke.color = egui::Color32::from_rgb(228, 232, 240);
-            ctx.set_visuals(visuals);
-        }
-        ThemeMode::Light => {
-            ctx.set_theme(egui::ThemePreference::Light);
-            let mut visuals = egui::Visuals::light();
-            visuals.override_text_color = Some(egui::Color32::from_rgb(26, 30, 38));
-            visuals.widgets.noninteractive.fg_stroke.color = egui::Color32::from_rgb(36, 42, 52);
-            visuals.widgets.inactive.fg_stroke.color = egui::Color32::from_rgb(28, 32, 42);
-            ctx.set_visuals(visuals);
-        }
-        ThemeMode::HighContrast => {
-            ctx.set_theme(egui::ThemePreference::Dark);
-            let mut visuals = egui::Visuals::dark();
-            visuals.override_text_color = Some(egui::Color32::WHITE);
-            visuals.panel_fill = egui::Color32::from_rgb(10, 10, 14);
-            visuals.extreme_bg_color = egui::Color32::BLACK;
+    let pal = ide_core::ThemePalette::for_mode(mode);
+    let rgb = |c: [u8; 3]| egui::Color32::from_rgb(c[0], c[1], c[2]);
+
+    if mode.is_light() {
+        ctx.set_theme(egui::ThemePreference::Light);
+        let mut visuals = egui::Visuals::light();
+        visuals.override_text_color = Some(rgb(pal.text_primary));
+        visuals.panel_fill = rgb(pal.panel_background);
+        visuals.window_fill = rgb(pal.background);
+        visuals.extreme_bg_color = rgb(pal.editor_background);
+        visuals.widgets.noninteractive.fg_stroke.color = rgb(pal.text_primary);
+        visuals.widgets.inactive.fg_stroke.color = rgb(pal.text_primary);
+        ctx.set_visuals(visuals);
+    } else {
+        ctx.set_theme(egui::ThemePreference::Dark);
+        let mut visuals = egui::Visuals::dark();
+        visuals.override_text_color = Some(rgb(pal.text_primary));
+        visuals.panel_fill = rgb(pal.panel_background);
+        visuals.window_fill = rgb(pal.background);
+        visuals.extreme_bg_color = rgb(pal.editor_background);
+        visuals.widgets.noninteractive.fg_stroke.color = rgb(pal.text_primary);
+        visuals.widgets.inactive.fg_stroke.color = rgb(pal.text_primary);
+        if mode == ThemeMode::HighContrast {
             visuals.widgets.noninteractive.bg_stroke =
                 egui::Stroke::new(1.2_f32, egui::Color32::from_rgb(140, 160, 190));
-            ctx.set_visuals(visuals);
         }
+        ctx.set_visuals(visuals);
     }
 
     ctx.style_mut(|style| {

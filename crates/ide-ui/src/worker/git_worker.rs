@@ -60,6 +60,10 @@ pub enum GitCommand {
         repo_dir: PathBuf,
         file: String,
     },
+    ShowCommit {
+        repo_dir: PathBuf,
+        hash: String,
+    },
 }
 
 #[derive(Debug)]
@@ -67,6 +71,7 @@ pub enum GitEvent {
     StatusUpdated {
         status: GitStatus,
         branches: Vec<GitBranch>,
+        commits: Vec<ide_git::GitCommitSummary>,
     },
     NotARepository,
     GitNotInstalled,
@@ -250,6 +255,14 @@ impl GitWorker {
                         let _ = tx.send(GitEvent::GutterDiffLoaded { file, markers });
                     }
                 }
+                GitCommand::ShowCommit { repo_dir, hash } => {
+                    match ide_git::show_commit_diff(&repo_dir, &hash).await {
+                        Ok(diff) => {
+                            let _ = tx.send(GitEvent::DiffLoaded(diff));
+                        }
+                        Err(err) => send_git_err(err, &tx),
+                    }
+                }
             }
             ctx.request_repaint();
         });
@@ -260,7 +273,12 @@ async fn send_refresh(repo_dir: &std::path::Path, tx: &Sender<GitEvent>) {
     match ide_git::status(repo_dir).await {
         Ok(status) => {
             let branches = ide_git::list_branches(repo_dir).await.unwrap_or_default();
-            let _ = tx.send(GitEvent::StatusUpdated { status, branches });
+            let commits = ide_git::log(repo_dir, 25).await.unwrap_or_default();
+            let _ = tx.send(GitEvent::StatusUpdated {
+                status,
+                branches,
+                commits,
+            });
         }
         Err(err) => send_git_err(err, tx),
     }

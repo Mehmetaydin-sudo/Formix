@@ -1,9 +1,11 @@
 pub mod code_sync;
 pub mod components;
+pub mod diff;
 pub mod document;
 pub mod error;
 pub mod export;
 pub mod html_import;
+pub mod nav_graph;
 pub mod prompt_gen;
 pub mod schema;
 pub mod templates;
@@ -11,6 +13,7 @@ pub mod tokens_import;
 
 pub use code_sync::{sync_code_to_design, CodeSyncReport};
 pub use components::{ComponentLibrary, CustomComponent, COMPONENTS_FILE_NAME};
+pub use diff::{diff_form_designs, FormDiffEntry, FormDiffKind, FormDiffReport};
 pub use document::{
     compute_layout_rects, resolve_grid_tracks, AlignOp, CanvasRect, DesignerDocument, ResizeHandle,
     SnapGuide, WidgetOutlineEntry,
@@ -20,16 +23,17 @@ pub use export::{export_design_to_markdown, export_design_to_svg};
 pub use html_import::{
     import_html_to_form, import_qt_ui_to_form, import_ui_auto, import_xaml_to_form,
 };
+pub use nav_graph::{build_navigation_graph, FormGraphEdge, FormGraphNode, NavigationGraph};
 pub use prompt_gen::{
     build_refine_user_prompt, generate_form_from_prompt, parse_ai_form_json,
     refine_form_from_prompt, AI_FORM_REFINE_SYSTEM_PROMPT, AI_FORM_SYSTEM_PROMPT,
     AI_FORM_VISION_SYSTEM_PROMPT,
 };
 pub use schema::{
-    default_event_handler_name, is_valid_widget_id, snap_to_grid, AnchorFlags, ChartKind,
-    DesignAuditIssue, DesignAuditSeverity, DesignTokens, DockMode, FormDesign, GridProps,
-    LayoutProps, ModelField, ModelFieldType, Orientation, ResponsiveRules, StackPanelProps,
-    ToolboxCategory, UiNode, ValidationRule, WidgetKind, WidgetNode, WidgetStyle,
+    default_event_handler_name, is_valid_widget_id, snap_to_grid, wcag_contrast_ratio, AnchorFlags,
+    ChartKind, DesignAuditIssue, DesignAuditSeverity, DesignTokens, DockMode, FormDesign,
+    GridProps, LayoutProps, ModelField, ModelFieldType, Orientation, ResponsiveRules,
+    StackPanelProps, ToolboxCategory, UiNode, ValidationRule, WidgetKind, WidgetNode, WidgetStyle,
     BUILTIN_ICON_NAMES,
 };
 pub use templates::{build_form_template, FormTemplateKind};

@@ -10,6 +10,11 @@ use crate::app_v15::{
     generate_offline_commit_message, render_ai_code_modal, render_audit_modal, render_doctor_modal,
     AiCodeModalState, AuditModalState, DoctorModalAction, DoctorModalState,
 };
+use crate::app_v18::{
+    render_explorer_prompt_modal, render_flow_graph_modal, render_goto_line_modal,
+    render_goto_symbol_modal, ExplorerPromptModalState, ExplorerPromptResult, FlowGraphModalState,
+    GoToLineModalState, GoToSymbolModalState,
+};
 use crate::panels::designer::{
     render_designer_panel, render_empty_designer_panel, DesignerCanvasState,
 };
@@ -38,7 +43,7 @@ use crossbeam_channel::{unbounded, Receiver};
 use ide_codegen::{sanitize_project_name, ProjectTemplateKind};
 use ide_core::{
     AppSettings, AppState, Notification, NotificationLevel, ProfileRegistry, RecoveryManager,
-    RecoverySnapshot, ThemePalette, UiLanguage, CURRENT_VERSION,
+    RecoverySnapshot, ThemePalette, UiLanguage, WorkspaceConfig, CURRENT_VERSION,
 };
 use ide_dap::{
     DapClient, DapCommand, DapEvent, DapLaunchConfig, DapStatus, StackFrameInfo, VariableInfo,
@@ -139,6 +144,11 @@ pub struct FormixApp {
     doctor_modal: DoctorModalState,
     audit_modal: AuditModalState,
     ai_code_modal: AiCodeModalState,
+    goto_line_modal: GoToLineModalState,
+    goto_symbol_modal: GoToSymbolModalState,
+    flow_graph_modal: FlowGraphModalState,
+    explorer_prompt_modal: ExplorerPromptModalState,
+    zen_mode: bool,
     new_file_modal_open: bool,
     new_file_modal_input: String,
     new_file_modal_focus: bool,
@@ -167,6 +177,20 @@ impl FormixApp {
     ) -> Self {
         let mut settings = AppSettings::load_or_default();
         settings.profiles_dir = profiles_dir.clone();
+        if let Some(ws_cfg) = WorkspaceConfig::load_from_workspace(&workspace_root) {
+            if let Some(grid) = ws_cfg.grid_size {
+                settings.designer_grid_size = grid;
+            }
+            if let Some(snap) = ws_cfg.snap_to_grid {
+                settings.designer_snap_to_grid = snap;
+            }
+            if let Some(auto_gen) = ws_cfg.auto_codegen_on_save {
+                settings.designer_auto_codegen_on_save = auto_gen;
+            }
+            if let Some(tw) = ws_cfg.tab_width {
+                settings.tab_width = tw;
+            }
+        }
         settings.sanitize();
 
         let mut app_state = AppState::load_or_default();
@@ -364,6 +388,11 @@ impl FormixApp {
             doctor_modal: DoctorModalState::default(),
             audit_modal: AuditModalState::default(),
             ai_code_modal: AiCodeModalState::default(),
+            goto_line_modal: GoToLineModalState::default(),
+            goto_symbol_modal: GoToSymbolModalState::default(),
+            flow_graph_modal: FlowGraphModalState::default(),
+            explorer_prompt_modal: ExplorerPromptModalState::default(),
+            zen_mode: false,
             new_file_modal_open: false,
             new_file_modal_input: String::new(),
             new_file_modal_focus: false,
@@ -548,6 +577,9 @@ impl FormixApp {
                     }
                 }
             }
+        }
+        if designer_action.open_flow_graph {
+            self.open_flow_graph_modal();
         }
         if let Some(idx) = designer_action.insert_component_idx {
             if let Some(doc) = &mut self.designer_doc {
@@ -1126,7 +1158,7 @@ impl eframe::App for FormixApp {
             });
 
         // Bottom panel (Terminal / Output / Problems / References / Debug)
-        if self.settings.show_bottom_terminal {
+        if self.settings.show_bottom_terminal && !self.zen_mode {
             let all_diags = self.all_diagnostics_flat();
             let term_tab_count = 1 + self.extra_terminals.len();
             if self.active_terminal_idx >= term_tab_count {
@@ -1305,25 +1337,29 @@ impl eframe::App for FormixApp {
         // Left Explorer / Toolbox panel
         let active_path = self.tabs.active_tab().and_then(|t| t.path.clone());
         let max_side_w = (ctx.screen_rect().width() * 0.35).max(240.0);
-        let left_resp = egui::SidePanel::left("formix_left_panel")
-            .resizable(true)
-            .default_width(self.app_state.layout.left_panel_width.max(260.0))
-            .min_width(220.0)
-            .max_width(max_side_w)
-            .show(ctx, |ui| {
-                render_left_panel(
-                    ui,
-                    &mut self.explorer_state,
-                    &mut self.git_state,
-                    self.file_tree.as_ref(),
-                    active_path.as_deref(),
-                    self.designer_doc.as_ref(),
-                    lang,
-                    &palette,
-                )
-            });
-        self.app_state.layout.left_panel_width = left_resp.response.rect.width();
-        let explorer_action = left_resp.inner;
+        let explorer_action = if !self.zen_mode {
+            let left_resp = egui::SidePanel::left("formix_left_panel")
+                .resizable(true)
+                .default_width(self.app_state.layout.left_panel_width.max(260.0))
+                .min_width(220.0)
+                .max_width(max_side_w)
+                .show(ctx, |ui| {
+                    render_left_panel(
+                        ui,
+                        &mut self.explorer_state,
+                        &mut self.git_state,
+                        self.file_tree.as_ref(),
+                        active_path.as_deref(),
+                        self.designer_doc.as_ref(),
+                        lang,
+                        &palette,
+                    )
+                });
+            self.app_state.layout.left_panel_width = left_resp.response.rect.width();
+            left_resp.inner
+        } else {
+            Default::default()
+        };
 
         self.handle_git_action(explorer_action.git_action);
 
@@ -1387,6 +1423,67 @@ impl eframe::App for FormixApp {
                 options,
             });
         }
+        if let Some((query, replacement, options)) = explorer_action.replace_workspace {
+            match ide_fs::replace_in_workspace(
+                &self.workspace_root,
+                &query,
+                &replacement,
+                &options,
+                &ide_fs::TreeOptions::default(),
+            ) {
+                Ok(report) => {
+                    self.toasts.success(format!(
+                        "Replaced {} occurrence(s) across {} file(s).",
+                        report.total_replacements, report.files_modified
+                    ));
+                    self.worker.dispatch(WorkerCommand::ScanWorkspace {
+                        root: self.workspace_root.clone(),
+                    });
+                }
+                Err(err) => {
+                    self.toasts.error(format!("Replace failed: {err}"));
+                }
+            }
+        }
+        if let Some(path) = explorer_action.rename_entry {
+            self.explorer_prompt_modal.open_rename(path);
+        }
+        if let Some(parent) = explorer_action.create_folder_in {
+            self.explorer_prompt_modal.open_new_folder(parent);
+        }
+        if let Some(path) = explorer_action.duplicate_file {
+            match ide_fs::duplicate_file(&path) {
+                Ok(new_path) => {
+                    self.toasts.success(format!(
+                        "{} {}",
+                        lang.t("Duplicated:", "Çoğaltıldı:"),
+                        new_path
+                            .file_name()
+                            .and_then(|s| s.to_str())
+                            .unwrap_or("copy")
+                    ));
+                    self.worker.dispatch(WorkerCommand::ScanWorkspace {
+                        root: self.workspace_root.clone(),
+                    });
+                }
+                Err(err) => self.toasts.error(format!("Duplicate failed: {err}")),
+            }
+        }
+        if let Some(path) = explorer_action.delete_entry {
+            match ide_fs::delete_entry(&path) {
+                Ok(()) => {
+                    self.toasts.info(format!(
+                        "{} {}",
+                        lang.t("Deleted:", "Silindi:"),
+                        path.file_name().and_then(|s| s.to_str()).unwrap_or("entry")
+                    ));
+                    self.worker.dispatch(WorkerCommand::ScanWorkspace {
+                        root: self.workspace_root.clone(),
+                    });
+                }
+                Err(err) => self.toasts.error(format!("Delete failed: {err}")),
+            }
+        }
         if let Some((path, line_1, col)) = explorer_action.jump_to_search_match {
             let pos = LspPosition {
                 line: line_1.saturating_sub(1) as u32,
@@ -1418,7 +1515,7 @@ impl eframe::App for FormixApp {
         }
 
         // Right Properties Inspector panel
-        if self.settings.show_right_inspector {
+        if self.settings.show_right_inspector && !self.zen_mode {
             let right_resp = egui::SidePanel::right("formix_right_inspector")
                 .resizable(true)
                 .default_width(self.app_state.layout.right_panel_width.max(270.0))
@@ -1581,6 +1678,64 @@ impl eframe::App for FormixApp {
                     tab.edit_cache.push('\n');
                     let delta = tab.commit_cache_to_buffer();
                     self.on_tab_modified(tab_id, delta);
+                }
+            }
+        }
+        if let Some((line_1, col_1)) = render_goto_line_modal(ctx, &mut self.goto_line_modal, lang)
+        {
+            self.pending_jump_cursor = Some(LspPosition {
+                line: line_1.saturating_sub(1) as u32,
+                character: col_1.saturating_sub(1) as u32,
+            });
+        }
+        if let Some(line_1) =
+            render_goto_symbol_modal(ctx, &mut self.goto_symbol_modal, lang, &palette)
+        {
+            self.pending_jump_cursor = Some(LspPosition {
+                line: line_1.saturating_sub(1) as u32,
+                character: 0,
+            });
+        }
+        if let Some(form_path) =
+            render_flow_graph_modal(ctx, &mut self.flow_graph_modal, lang, &palette)
+        {
+            self.worker
+                .dispatch(WorkerCommand::OpenFile { path: form_path });
+        }
+        if let Some(prompt_res) =
+            render_explorer_prompt_modal(ctx, &mut self.explorer_prompt_modal, lang)
+        {
+            match prompt_res {
+                ExplorerPromptResult::Rename { from, new_name } => {
+                    let target = from
+                        .parent()
+                        .unwrap_or(&self.workspace_root)
+                        .join(&new_name);
+                    match ide_fs::rename_entry(&from, &target) {
+                        Ok(()) => {
+                            self.toasts.success(format!("Renamed -> {new_name}"));
+                            self.worker.dispatch(WorkerCommand::ScanWorkspace {
+                                root: self.workspace_root.clone(),
+                            });
+                        }
+                        Err(err) => self.toasts.error(format!("Rename failed: {err}")),
+                    }
+                }
+                ExplorerPromptResult::NewFolder {
+                    parent,
+                    folder_name,
+                } => {
+                    let target = parent.join(&folder_name);
+                    match ide_fs::create_directory(&target) {
+                        Ok(()) => {
+                            self.toasts
+                                .success(format!("Created folder: {folder_name}"));
+                            self.worker.dispatch(WorkerCommand::ScanWorkspace {
+                                root: self.workspace_root.clone(),
+                            });
+                        }
+                        Err(err) => self.toasts.error(format!("Create folder failed: {err}")),
+                    }
                 }
             }
         }

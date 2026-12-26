@@ -696,15 +696,21 @@ impl FormixApp {
         while let Ok(ev) = self.git_worker.receiver().try_recv() {
             self.git_state.busy = false;
             match ev {
-                GitEvent::StatusUpdated { status, branches } => {
+                GitEvent::StatusUpdated {
+                    status,
+                    branches,
+                    commits,
+                } => {
                     self.git_state.availability = GitAvailability::Ready;
                     self.git_state.status = Some(status);
                     self.git_state.branches = branches;
+                    self.git_state.commits = commits;
                 }
                 GitEvent::NotARepository => {
                     self.git_state.availability = GitAvailability::NotARepository;
                     self.git_state.status = None;
                     self.git_state.branches.clear();
+                    self.git_state.commits.clear();
                 }
                 GitEvent::GitNotInstalled => {
                     self.git_state.availability = GitAvailability::GitNotInstalled;

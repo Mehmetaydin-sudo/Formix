@@ -30,9 +30,9 @@ pub(super) fn paint_widget_recursive(
         1.0
     };
 
-    let default_fg = match theme_mode {
-        ThemeMode::Dark | ThemeMode::HighContrast => Color32::from_rgb(228, 232, 240),
-        ThemeMode::Light => Color32::from_rgb(30, 34, 42),
+    let default_fg = match theme_mode.is_light() {
+        false => Color32::from_rgb(228, 232, 240),
+        true => Color32::from_rgb(30, 34, 42),
     };
     let fg = apply_alpha(
         node.style.foreground.map(color32).unwrap_or(default_fg),
@@ -48,9 +48,9 @@ pub(super) fn paint_widget_recursive(
                 node.style
                     .background
                     .map(color32)
-                    .unwrap_or_else(|| match theme_mode {
-                        ThemeMode::Dark | ThemeMode::HighContrast => Color32::from_rgb(38, 43, 54),
-                        ThemeMode::Light => Color32::from_rgb(236, 240, 248),
+                    .unwrap_or_else(|| match theme_mode.is_light() {
+                        false => Color32::from_rgb(38, 43, 54),
+                        true => Color32::from_rgb(236, 240, 248),
                     }),
                 alpha_scale,
             );
@@ -76,9 +76,9 @@ pub(super) fn paint_widget_recursive(
                 node.style
                     .background
                     .map(color32)
-                    .unwrap_or_else(|| match theme_mode {
-                        ThemeMode::Dark | ThemeMode::HighContrast => Color32::from_rgb(34, 44, 52),
-                        ThemeMode::Light => Color32::from_rgb(232, 242, 248),
+                    .unwrap_or_else(|| match theme_mode.is_light() {
+                        false => Color32::from_rgb(34, 44, 52),
+                        true => Color32::from_rgb(232, 242, 248),
                     }),
                 alpha_scale,
             );
@@ -106,9 +106,9 @@ pub(super) fn paint_widget_recursive(
                 node.style
                     .background
                     .map(color32)
-                    .unwrap_or_else(|| match theme_mode {
-                        ThemeMode::Dark | ThemeMode::HighContrast => Color32::from_rgb(42, 38, 54),
-                        ThemeMode::Light => Color32::from_rgb(240, 236, 248),
+                    .unwrap_or_else(|| match theme_mode.is_light() {
+                        false => Color32::from_rgb(42, 38, 54),
+                        true => Color32::from_rgb(240, 236, 248),
                     }),
                 alpha_scale,
             );
@@ -144,9 +144,9 @@ pub(super) fn paint_widget_recursive(
                 node.style
                     .background
                     .map(color32)
-                    .unwrap_or_else(|| match theme_mode {
-                        ThemeMode::Dark | ThemeMode::HighContrast => Color32::from_rgb(35, 40, 50),
-                        ThemeMode::Light => Color32::from_rgb(240, 243, 250),
+                    .unwrap_or_else(|| match theme_mode.is_light() {
+                        false => Color32::from_rgb(35, 40, 50),
+                        true => Color32::from_rgb(240, 243, 250),
                     }),
                 alpha_scale,
             );
@@ -183,9 +183,9 @@ pub(super) fn paint_widget_recursive(
                 node.style
                     .background
                     .map(color32)
-                    .unwrap_or_else(|| match theme_mode {
-                        ThemeMode::Dark | ThemeMode::HighContrast => Color32::from_rgb(28, 32, 42),
-                        ThemeMode::Light => Color32::from_rgb(242, 245, 252),
+                    .unwrap_or_else(|| match theme_mode.is_light() {
+                        false => Color32::from_rgb(28, 32, 42),
+                        true => Color32::from_rgb(242, 245, 252),
                     }),
                 alpha_scale,
             );
@@ -231,9 +231,9 @@ pub(super) fn paint_widget_recursive(
                 node.style
                     .background
                     .map(color32)
-                    .unwrap_or_else(|| match theme_mode {
-                        ThemeMode::Dark | ThemeMode::HighContrast => Color32::from_rgb(32, 36, 46),
-                        ThemeMode::Light => Color32::from_rgb(242, 245, 250),
+                    .unwrap_or_else(|| match theme_mode.is_light() {
+                        false => Color32::from_rgb(32, 36, 46),
+                        true => Color32::from_rgb(242, 245, 250),
                     }),
                 alpha_scale,
             );
@@ -269,9 +269,9 @@ pub(super) fn paint_widget_recursive(
                 let t_bg = if is_active {
                     bg
                 } else {
-                    match theme_mode {
-                        ThemeMode::Dark | ThemeMode::HighContrast => Color32::from_rgb(24, 27, 35),
-                        ThemeMode::Light => Color32::from_rgb(222, 227, 236),
+                    match theme_mode.is_light() {
+                        false => Color32::from_rgb(24, 27, 35),
+                        true => Color32::from_rgb(222, 227, 236),
                     }
                 };
                 painter.rect_filled(
@@ -307,9 +307,9 @@ pub(super) fn paint_widget_recursive(
                 node.style
                     .background
                     .map(color32)
-                    .unwrap_or_else(|| match theme_mode {
-                        ThemeMode::Dark | ThemeMode::HighContrast => Color32::from_rgb(56, 68, 88),
-                        ThemeMode::Light => Color32::from_rgb(224, 230, 240),
+                    .unwrap_or_else(|| match theme_mode.is_light() {
+                        false => Color32::from_rgb(56, 68, 88),
+                        true => Color32::from_rgb(224, 230, 240),
                     }),
                 alpha_scale,
             );
@@ -328,11 +328,9 @@ pub(super) fn paint_widget_recursive(
                     if node.checked {
                         color32(palette.accent)
                     } else {
-                        match theme_mode {
-                            ThemeMode::Dark | ThemeMode::HighContrast => {
-                                Color32::from_rgb(46, 54, 68)
-                            }
-                            ThemeMode::Light => Color32::from_rgb(224, 230, 240),
+                        match theme_mode.is_light() {
+                            false => Color32::from_rgb(46, 54, 68),
+                            true => Color32::from_rgb(224, 230, 240),
                         }
                     }
                 }),
@@ -400,9 +398,9 @@ pub(super) fn paint_widget_recursive(
                 node.style
                     .background
                     .map(color32)
-                    .unwrap_or_else(|| match theme_mode {
-                        ThemeMode::Dark | ThemeMode::HighContrast => Color32::from_rgb(20, 23, 30),
-                        ThemeMode::Light => Color32::WHITE,
+                    .unwrap_or_else(|| match theme_mode.is_light() {
+                        false => Color32::from_rgb(20, 23, 30),
+                        true => Color32::WHITE,
                     }),
                 alpha_scale,
             );
@@ -431,9 +429,9 @@ pub(super) fn paint_widget_recursive(
                 node.style
                     .background
                     .map(color32)
-                    .unwrap_or_else(|| match theme_mode {
-                        ThemeMode::Dark | ThemeMode::HighContrast => Color32::from_rgb(20, 23, 30),
-                        ThemeMode::Light => Color32::WHITE,
+                    .unwrap_or_else(|| match theme_mode.is_light() {
+                        false => Color32::from_rgb(20, 23, 30),
+                        true => Color32::WHITE,
                     }),
                 alpha_scale,
             );
@@ -471,9 +469,9 @@ pub(super) fn paint_widget_recursive(
                 node.style
                     .background
                     .map(color32)
-                    .unwrap_or_else(|| match theme_mode {
-                        ThemeMode::Dark | ThemeMode::HighContrast => Color32::from_rgb(20, 23, 30),
-                        ThemeMode::Light => Color32::WHITE,
+                    .unwrap_or_else(|| match theme_mode.is_light() {
+                        false => Color32::from_rgb(20, 23, 30),
+                        true => Color32::WHITE,
                     }),
                 alpha_scale,
             );
@@ -511,9 +509,9 @@ pub(super) fn paint_widget_recursive(
                 node.style
                     .background
                     .map(color32)
-                    .unwrap_or_else(|| match theme_mode {
-                        ThemeMode::Dark | ThemeMode::HighContrast => Color32::from_rgb(20, 23, 30),
-                        ThemeMode::Light => Color32::WHITE,
+                    .unwrap_or_else(|| match theme_mode.is_light() {
+                        false => Color32::from_rgb(20, 23, 30),
+                        true => Color32::WHITE,
                     }),
                 alpha_scale,
             );
@@ -589,9 +587,9 @@ pub(super) fn paint_widget_recursive(
                 Pos2::new(rect.min.x + 2.0 * zoom, rect.center().y - box_sz * 0.5),
                 Vec2::splat(box_sz),
             );
-            let box_bg = match theme_mode {
-                ThemeMode::Dark | ThemeMode::HighContrast => Color32::from_rgb(22, 26, 34),
-                ThemeMode::Light => Color32::WHITE,
+            let box_bg = match theme_mode.is_light() {
+                false => Color32::from_rgb(22, 26, 34),
+                true => Color32::WHITE,
             };
             painter.rect_filled(
                 box_rect,
@@ -632,9 +630,9 @@ pub(super) fn paint_widget_recursive(
         WidgetKind::RadioButton => {
             let r = (8.0 * zoom).clamp(5.0, 12.0);
             let center = Pos2::new(rect.min.x + r + 2.0 * zoom, rect.center().y);
-            let bg = match theme_mode {
-                ThemeMode::Dark | ThemeMode::HighContrast => Color32::from_rgb(22, 26, 34),
-                ThemeMode::Light => Color32::WHITE,
+            let bg = match theme_mode.is_light() {
+                false => Color32::from_rgb(22, 26, 34),
+                true => Color32::WHITE,
             };
             painter.circle_filled(center, r, apply_alpha(bg, alpha_scale));
             painter.circle_stroke(center, r, Stroke::new(1.3_f32, accent));
@@ -683,9 +681,9 @@ pub(super) fn paint_widget_recursive(
                 node.style
                     .background
                     .map(color32)
-                    .unwrap_or_else(|| match theme_mode {
-                        ThemeMode::Dark | ThemeMode::HighContrast => Color32::from_rgb(20, 23, 30),
-                        ThemeMode::Light => Color32::WHITE,
+                    .unwrap_or_else(|| match theme_mode.is_light() {
+                        false => Color32::from_rgb(20, 23, 30),
+                        true => Color32::WHITE,
                     }),
                 alpha_scale,
             );
@@ -733,9 +731,9 @@ pub(super) fn paint_widget_recursive(
                 node.style
                     .background
                     .map(color32)
-                    .unwrap_or_else(|| match theme_mode {
-                        ThemeMode::Dark | ThemeMode::HighContrast => Color32::from_rgb(26, 30, 38),
-                        ThemeMode::Light => Color32::from_rgb(232, 236, 244),
+                    .unwrap_or_else(|| match theme_mode.is_light() {
+                        false => Color32::from_rgb(26, 30, 38),
+                        true => Color32::from_rgb(232, 236, 244),
                     }),
                 alpha_scale,
             );
@@ -818,9 +816,9 @@ pub(super) fn paint_widget_recursive(
                 node.style
                     .background
                     .map(color32)
-                    .unwrap_or_else(|| match theme_mode {
-                        ThemeMode::Dark | ThemeMode::HighContrast => Color32::from_rgb(24, 28, 36),
-                        ThemeMode::Light => Color32::WHITE,
+                    .unwrap_or_else(|| match theme_mode.is_light() {
+                        false => Color32::from_rgb(24, 28, 36),
+                        true => Color32::WHITE,
                     }),
                 alpha_scale,
             );
@@ -882,9 +880,9 @@ pub(super) fn paint_widget_recursive(
             );
         }
         WidgetKind::ProgressBar => {
-            let track_bg = match theme_mode {
-                ThemeMode::Dark | ThemeMode::HighContrast => Color32::from_rgb(24, 28, 36),
-                ThemeMode::Light => Color32::from_rgb(218, 224, 234),
+            let track_bg = match theme_mode.is_light() {
+                false => Color32::from_rgb(24, 28, 36),
+                true => Color32::from_rgb(218, 224, 234),
             };
             painter.rect_filled(
                 rect,
@@ -916,9 +914,9 @@ pub(super) fn paint_widget_recursive(
                 node.style
                     .background
                     .map(color32)
-                    .unwrap_or_else(|| match theme_mode {
-                        ThemeMode::Dark | ThemeMode::HighContrast => Color32::from_rgb(20, 23, 30),
-                        ThemeMode::Light => Color32::WHITE,
+                    .unwrap_or_else(|| match theme_mode.is_light() {
+                        false => Color32::from_rgb(20, 23, 30),
+                        true => Color32::WHITE,
                     }),
                 alpha_scale,
             );
@@ -960,9 +958,9 @@ pub(super) fn paint_widget_recursive(
                 node.style
                     .background
                     .map(color32)
-                    .unwrap_or_else(|| match theme_mode {
-                        ThemeMode::Dark | ThemeMode::HighContrast => Color32::from_rgb(20, 23, 30),
-                        ThemeMode::Light => Color32::WHITE,
+                    .unwrap_or_else(|| match theme_mode.is_light() {
+                        false => Color32::from_rgb(20, 23, 30),
+                        true => Color32::WHITE,
                     }),
                 alpha_scale,
             );
@@ -1007,9 +1005,9 @@ pub(super) fn paint_widget_recursive(
                 node.style
                     .background
                     .map(color32)
-                    .unwrap_or_else(|| match theme_mode {
-                        ThemeMode::Dark | ThemeMode::HighContrast => Color32::from_rgb(34, 39, 50),
-                        ThemeMode::Light => Color32::from_rgb(228, 232, 240),
+                    .unwrap_or_else(|| match theme_mode.is_light() {
+                        false => Color32::from_rgb(34, 39, 50),
+                        true => Color32::from_rgb(228, 232, 240),
                     }),
                 alpha_scale,
             );
@@ -1034,15 +1032,15 @@ pub(super) fn paint_widget_recursive(
                 node.style
                     .background
                     .map(color32)
-                    .unwrap_or_else(|| match theme_mode {
-                        ThemeMode::Dark | ThemeMode::HighContrast => {
+                    .unwrap_or_else(|| match theme_mode.is_light() {
+                        false => {
                             if is_menu {
                                 Color32::from_rgb(30, 35, 46)
                             } else {
                                 Color32::from_rgb(38, 44, 58)
                             }
                         }
-                        ThemeMode::Light => Color32::from_rgb(232, 236, 244),
+                        true => Color32::from_rgb(232, 236, 244),
                     }),
                 alpha_scale,
             );
@@ -1103,9 +1101,9 @@ pub(super) fn paint_widget_recursive(
                 node.style
                     .background
                     .map(color32)
-                    .unwrap_or_else(|| match theme_mode {
-                        ThemeMode::Dark | ThemeMode::HighContrast => Color32::from_rgb(36, 42, 54),
-                        ThemeMode::Light => Color32::from_rgb(252, 253, 255),
+                    .unwrap_or_else(|| match theme_mode.is_light() {
+                        false => Color32::from_rgb(36, 42, 54),
+                        true => Color32::from_rgb(252, 253, 255),
                     }),
                 alpha_scale,
             );
@@ -1167,9 +1165,9 @@ pub(super) fn paint_widget_recursive(
                 node.style
                     .background
                     .map(color32)
-                    .unwrap_or_else(|| match theme_mode {
-                        ThemeMode::Dark | ThemeMode::HighContrast => Color32::from_rgb(24, 28, 37),
-                        ThemeMode::Light => Color32::WHITE,
+                    .unwrap_or_else(|| match theme_mode.is_light() {
+                        false => Color32::from_rgb(24, 28, 37),
+                        true => Color32::WHITE,
                     }),
                 alpha_scale,
             );
@@ -1241,9 +1239,9 @@ pub(super) fn paint_widget_recursive(
                 node.style
                     .background
                     .map(color32)
-                    .unwrap_or_else(|| match theme_mode {
-                        ThemeMode::Dark | ThemeMode::HighContrast => Color32::from_rgb(24, 28, 37),
-                        ThemeMode::Light => Color32::WHITE,
+                    .unwrap_or_else(|| match theme_mode.is_light() {
+                        false => Color32::from_rgb(24, 28, 37),
+                        true => Color32::WHITE,
                     }),
                 alpha_scale,
             );

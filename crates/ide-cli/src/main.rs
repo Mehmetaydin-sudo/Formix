@@ -1,9 +1,12 @@
 //! `formix-cli` — Headless CLI for CI/CD pipelines and external editors.
 //!
 //! Subcommands:
+//! - `init <ProjectName> --template <target_id> [--out <parent_dir>]`
 //! - `generate <form.uidesign.json> --target <id> [--out <dir>] [--plugins <dir>]`
 //! - `watch <dir-or-form> --target <id> [--out <dir>] [--plugins <dir>] [--interval-ms <ms>] [--once]`
 //! - `sync <view.html|view.tsx|view.svelte|form.slint> --form <form.uidesign.json> [--out <out.uidesign.json>]`
+//! - `diff <old.uidesign.json> <new.uidesign.json> [--json]`
+//! - `graph <dir> [--json]`
 //! - `validate <form.uidesign.json> [--json]`
 //! - `export <form.uidesign.json> --format svg|md [--out <file>]`
 //! - `import <file.html|file.ui|file.axaml> [--name <FormName>] [--out <file.uidesign.json>]`
@@ -12,11 +15,14 @@
 //! - `doctor [--json]`
 
 use anyhow::{bail, Context, Result};
-use ide_codegen::{discover_cli_plugins, write_generated_files, CodegenRegistry};
+use ide_codegen::{
+    create_project_from_template, discover_cli_plugins, write_generated_files, CodegenRegistry,
+    ProjectTemplateKind,
+};
 use ide_core::{run_toolchain_doctor, CURRENT_VERSION};
 use ide_designer::{
-    export_design_to_markdown, export_design_to_svg, import_tokens_auto, import_ui_auto,
-    sync_code_to_design, DesignAuditSeverity, FormDesign,
+    build_navigation_graph, diff_form_designs, export_design_to_markdown, export_design_to_svg,
+    import_tokens_auto, import_ui_auto, sync_code_to_design, DesignAuditSeverity, FormDesign,
 };
 use std::collections::HashMap;
 use std::fs;
@@ -47,12 +53,15 @@ pub fn run_cli(args: &[String]) -> Result<String> {
     match cmd {
         "-h" | "--help" | "help" => Ok(usage_text()),
         "-V" | "--version" | "version" => Ok(format!("formix-cli {CURRENT_VERSION}")),
+        "init" => cmd_init(&args[1..]),
         "targets" => cmd_targets(&args[1..]),
         "doctor" => cmd_doctor(&args[1..]),
         "validate" => cmd_validate(&args[1..]),
         "generate" => cmd_generate(&args[1..]),
         "watch" => cmd_watch(&args[1..]),
         "sync" => cmd_sync(&args[1..]),
+        "diff" => cmd_diff(&args[1..]),
+        "graph" => cmd_graph(&args[1..]),
         "export" => cmd_export(&args[1..]),
         "import" => cmd_import(&args[1..]),
         "tokens" => cmd_tokens(&args[1..]),
@@ -64,9 +73,12 @@ fn usage_text() -> String {
     format!(
         "formix-cli {CURRENT_VERSION} — Headless Formix Codegen, Validation & Doctor CLI\n\n\
 USAGE:\n\
+  formix-cli init <ProjectName> --template <target_id> [--out <parent_dir>]\n\
   formix-cli generate <form.uidesign.json> --target <target_id> [--out <dir>] [--plugins <dir>]\n\
   formix-cli watch <dir-or-form> --target <target_id> [--out <dir>] [--plugins <dir>] [--interval-ms <ms>] [--once]\n\
   formix-cli sync <view.html|.tsx|.svelte|.slint> --form <form.uidesign.json> [--out <out.uidesign.json>]\n\
+  formix-cli diff <old.uidesign.json> <new.uidesign.json> [--json]\n\
+  formix-cli graph <dir> [--json]\n\
   formix-cli validate <form.uidesign.json> [--json]\n\
   formix-cli export <form.uidesign.json> --format <svg|md> [--out <file>]\n\
   formix-cli import <input.html|.ui|.axaml> [--name <FormName>] [--out <form.uidesign.json>]\n\
@@ -127,6 +139,90 @@ fn load_form(path: &Path) -> Result<FormDesign> {
         .with_context(|| format!("failed to read form file '{}'", path.display()))?;
     FormDesign::from_json(&raw)
         .with_context(|| format!("failed to parse .uidesign.json '{}'", path.display()))
+}
+
+fn find_positional_args(args: &[String], value_flags: &[&str]) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut i = 0;
+    while i < args.len() {
+        let arg = args[i].as_str();
+        if value_flags.contains(&arg) {
+            i += 2;
+            continue;
+        }
+        if arg.starts_with("--") {
+            i += 1;
+            continue;
+        }
+        out.push(args[i].clone());
+        i += 1;
+    }
+    out
+}
+
+fn cmd_init(args: &[String]) -> Result<String> {
+    let Some(name) = find_positional_arg(args, &["--template", "--out"]) else {
+        bail!("missing <ProjectName> argument");
+    };
+    let tpl_id = find_flag_value(args, "--template").unwrap_or_else(|| "rust_egui".to_string());
+    let tpl = ProjectTemplateKind::ALL
+        .into_iter()
+        .find(|k| k.codegen_target_id().eq_ignore_ascii_case(tpl_id.trim()))
+        .ok_or_else(|| {
+            let valid: Vec<&str> = ProjectTemplateKind::ALL
+                .iter()
+                .map(|k| k.codegen_target_id())
+                .collect();
+            anyhow::anyhow!(
+                "unknown template '{tpl_id}'. Available templates: {}",
+                valid.join(", ")
+            )
+        })?;
+    let parent = find_flag_value(args, "--out")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from("."));
+    let created = create_project_from_template(&parent, &name, tpl)?;
+    Ok(format!(
+        "Scaffolded '{}' ({}) -> {}\n  design: {}",
+        created.project_name,
+        created.codegen_target,
+        created.project_dir.display(),
+        created.design_file.display()
+    ))
+}
+
+fn cmd_diff(args: &[String]) -> Result<String> {
+    let pos = find_positional_args(args, &[]);
+    if pos.len() < 2 {
+        bail!("usage: formix-cli diff <old.uidesign.json> <new.uidesign.json> [--json]");
+    }
+    let old = load_form(Path::new(&pos[0]))?;
+    let new = load_form(Path::new(&pos[1]))?;
+    let report = diff_form_designs(&old, &new);
+    if has_flag(args, "--json") {
+        return Ok(serde_json::to_string_pretty(&report)?);
+    }
+    Ok(report.format_text())
+}
+
+fn cmd_graph(args: &[String]) -> Result<String> {
+    let root = find_positional_arg(args, &[])
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from("."));
+    let mut paths = Vec::new();
+    collect_uidesign_files(&root, &mut paths);
+    paths.sort();
+    let mut loaded = Vec::new();
+    for p in paths {
+        if let Ok(form) = load_form(&p) {
+            loaded.push((p, form));
+        }
+    }
+    let graph = build_navigation_graph(&loaded);
+    if has_flag(args, "--json") {
+        return Ok(serde_json::to_string_pretty(&graph)?);
+    }
+    Ok(graph.format_text())
 }
 
 fn cmd_targets(args: &[String]) -> Result<String> {
@@ -676,6 +772,44 @@ mod tests {
                 .expect("parse themed");
         assert_eq!(themed_loaded.tokens.primary_color, [37, 99, 235]);
         assert!((themed_loaded.tokens.border_radius - 12.0).abs() < 0.01);
+
+        // init scaffolds a project from CLI
+        let init_out = dir.join("init_projects");
+        let init_msg = run_cli(&[
+            "init".into(),
+            "CliDemoApp".into(),
+            "--template".into(),
+            "rust_iced".into(),
+            "--out".into(),
+            init_out.display().to_string(),
+        ])
+        .expect("init");
+        assert!(init_msg.contains("rust_iced"));
+        assert!(init_out.join("CliDemoApp/Cargo.toml").is_file());
+
+        // diff compares two .uidesign.json files semantically
+        let diff_out = run_cli(&[
+            "diff".into(),
+            form_path.display().to_string(),
+            themed_path.display().to_string(),
+        ])
+        .expect("diff");
+        assert!(diff_out.contains("DesignTokens updated"));
+
+        // graph builds navigation graph across examples/analytics-dashboard
+        let workspace_root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("..")
+            .join("..");
+        let graph_out = run_cli(&[
+            "graph".into(),
+            workspace_root
+                .join("examples/analytics-dashboard")
+                .display()
+                .to_string(),
+        ])
+        .expect("graph");
+        assert!(graph_out.contains("AnalyticsDashboardForm"));
+        assert!(graph_out.contains("DashboardSettingsForm [OK]"));
 
         // validate --json <file> (flag before positional)
         let val_json = run_cli(&[

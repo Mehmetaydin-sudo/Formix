@@ -53,21 +53,22 @@ pub(super) fn render_interactive_canvas(
         Color32::from_black_alpha(70),
     );
 
-    let (title_bg, surface_bg, border_col, grid_col, text_col) = match theme_mode {
-        ThemeMode::Dark | ThemeMode::HighContrast => (
-            Color32::from_rgb(42, 47, 58),
-            Color32::from_rgb(31, 35, 43),
-            Color32::from_rgb(68, 76, 92),
-            Color32::from_rgb(46, 52, 64),
-            Color32::from_rgb(226, 230, 238),
-        ),
-        ThemeMode::Light => (
+    let (title_bg, surface_bg, border_col, grid_col, text_col) = if theme_mode.is_light() {
+        (
             Color32::from_rgb(232, 236, 244),
             Color32::from_rgb(248, 249, 252),
             Color32::from_rgb(176, 184, 198),
             Color32::from_rgb(220, 224, 234),
             Color32::from_rgb(30, 34, 42),
-        ),
+        )
+    } else {
+        (
+            Color32::from_rgb(42, 47, 58),
+            Color32::from_rgb(31, 35, 43),
+            Color32::from_rgb(68, 76, 92),
+            Color32::from_rgb(46, 52, 64),
+            Color32::from_rgb(226, 230, 238),
+        )
     };
 
     painter.rect_filled(outer_window_rect, CornerRadius::same(4), surface_bg);
@@ -117,6 +118,48 @@ pub(super) fn render_interactive_canvas(
         Stroke::new(1.2_f32, border_col),
         StrokeKind::Outside,
     );
+
+    // 2b. Optional Figma/Visual Studio pixel rulers along top & left of the form surface.
+    if state.show_rulers {
+        let ruler_col = color32(palette.text_muted);
+        let tick_stroke = Stroke::new(1.0_f32, ruler_col);
+        let ruler_font = FontId::monospace((8.5 * zoom).clamp(7.0, 11.0));
+        let top_y = outer_window_rect.min.y - 6.0;
+        let left_x = outer_window_rect.min.x - 6.0;
+        let step_px = 50.0_f32;
+        let mut x = 0.0_f32;
+        while x <= doc.design.root.width + 0.5 {
+            let sx = form_surface_rect.min.x + x * zoom;
+            painter.line_segment(
+                [Pos2::new(sx, top_y - 5.0), Pos2::new(sx, top_y)],
+                tick_stroke,
+            );
+            painter.text(
+                Pos2::new(sx, top_y - 7.0),
+                Align2::CENTER_BOTTOM,
+                format!("{}", x as i32),
+                ruler_font.clone(),
+                ruler_col,
+            );
+            x += step_px;
+        }
+        let mut y = 0.0_f32;
+        while y <= doc.design.root.height + 0.5 {
+            let sy = form_surface_rect.min.y + y * zoom;
+            painter.line_segment(
+                [Pos2::new(left_x - 5.0, sy), Pos2::new(left_x, sy)],
+                tick_stroke,
+            );
+            painter.text(
+                Pos2::new(left_x - 7.0, sy),
+                Align2::RIGHT_CENTER,
+                format!("{}", y as i32),
+                ruler_font.clone(),
+                ruler_col,
+            );
+            y += step_px;
+        }
+    }
 
     // 3. Render widget hierarchy using the responsive layout rects.
     for child in &doc.design.root.children {

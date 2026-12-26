@@ -5,6 +5,24 @@ All notable changes to **Formix** are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.8.0] - 2026-12-26
+
+### Added
+- **Editor & IDE Classics (`ide-editor`, `ide-fs`, `ide-core`, `ide-ui`):**
+  - Added **Go to Line:Column (`Ctrl+G`)**, **Go to Symbol (`Ctrl+Shift+O`)**, **Toggle Line Comment (`Ctrl+/`)**, **Zen Mode (`F11`)**, and **Workspace Search & Replace (`Ctrl+Shift+H`)**.
+  - Added **5 Developer Themes** alongside Dark/Light/High Contrast: **Tokyo Night**, **Catppuccin Mocha**, **Dracula**, **Nord**, and **Gruvbox Dark** (`ThemeMode` + `ThemePalette` + `SyntaxPalette`).
+  - Added **Project-Level `.formix.toml` Workspace Configuration** (`WorkspaceConfig`) loaded automatically on workspace open.
+  - Added **Explorer Right-Click CRUD** (*Rename*, *Duplicate*, *New Folder Here*, *Copy Path*, *Delete*).
+- **Git Commit History (`ide-git`, `ide-ui`):**
+  - Added `ide_git::log` and `ide_git::show_commit_diff` plus collapsible **📜 Commit History** in the Git panel (click any commit to inspect its colored diff).
+- **Visual Designer Power Tools (`ide-designer`, `ide-ui`):**
+  - Added **Group Selected into Panel (`Ctrl+G`)**, **Ungroup Container (`Ctrl+Shift+G`)**, and **Match Width / Match Height / Same Size (`=W` / `=H`)** toolbar & keyboard actions.
+  - Added **Pixel Rulers** along the top and left edges of the visual form canvas (toggleable via *Rulers*).
+  - Added **WCAG 2.1 Accessibility Contrast Auditor** (`wcag_contrast_ratio`, `W005`/`W006`) inside `FormDesign::audit_design()`.
+  - Added **Semantic Visual Form Diff (`diff_form_designs`)** and **Multi-Form Navigation Flow Graph (`build_navigation_graph`)** with an interactive visual **🔀 Flow Graph** modal in the IDE.
+- **Headless `formix-cli` Superpowers (`ide-cli`):**
+  - Added `formix-cli init <ProjectName> --template <target_id>` (scaffolds any of all 10 targets from terminal), `formix-cli diff <old> <new> [--json]`, and `formix-cli graph <dir> [--json]`.
+
 ## [1.7.0] - 2026-12-26
 
 ### Added

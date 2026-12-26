@@ -26,7 +26,12 @@ pub struct ExplorerAction {
     pub toggle_lock_widget_id: Option<String>,
     pub toggle_visible_widget_id: Option<String>,
     pub run_search: Option<(String, SearchOptions)>,
+    pub replace_workspace: Option<(String, String, SearchOptions)>,
     pub jump_to_search_match: Option<(PathBuf, usize, usize)>,
+    pub rename_entry: Option<PathBuf>,
+    pub duplicate_file: Option<PathBuf>,
+    pub delete_entry: Option<PathBuf>,
+    pub create_folder_in: Option<PathBuf>,
     pub git_action: GitPanelAction,
 }
 
@@ -38,6 +43,7 @@ pub struct ExplorerPanelState {
     pub show_new_file_row: bool,
     pub toolbox_filter: String,
     pub search_query: String,
+    pub replace_query: String,
     pub search_case_sensitive: bool,
     pub search_use_regex: bool,
     pub search_focus: bool,
@@ -56,6 +62,7 @@ impl ExplorerPanelState {
             show_new_file_row: false,
             toolbox_filter: String::new(),
             search_query: String::new(),
+            replace_query: String::new(),
             search_case_sensitive: false,
             search_use_regex: false,
             search_focus: false,
@@ -150,6 +157,36 @@ pub fn render_left_panel(
                     state.search_error = None;
                     action.run_search = Some((
                         state.search_query.clone(),
+                        SearchOptions {
+                            case_sensitive: state.search_case_sensitive,
+                            use_regex: state.search_use_regex,
+                            max_results: 400,
+                        },
+                    ));
+                }
+            });
+
+            ui.horizontal(|ui| {
+                let w = (ui.available_width() - 84.0).max(60.0);
+                ui.add(
+                    egui::TextEdit::singleline(&mut state.replace_query)
+                        .desired_width(w)
+                        .hint_text(lang.t("Replace with...", "Bununla değiştir...")),
+                );
+                if ui
+                    .add_enabled(
+                        !state.search_query.is_empty(),
+                        egui::Button::new(lang.t("Replace All", "Tümünü Değiştir")).small(),
+                    )
+                    .on_hover_text(lang.t(
+                        "Replace all occurrences across workspace files (Ctrl+Shift+H)",
+                        "Çalışma alanındaki tüm dosyalarda eşleşmeleri değiştir (Ctrl+Shift+H)",
+                    ))
+                    .clicked()
+                {
+                    action.replace_workspace = Some((
+                        state.search_query.clone(),
+                        state.replace_query.clone(),
                         SearchOptions {
                             case_sensitive: state.search_case_sensitive,
                             use_regex: state.search_use_regex,
@@ -648,6 +685,45 @@ fn render_tree_node(
         if response.clicked() {
             action.open_file = Some(node.path.clone());
         }
+        response.context_menu(|ui| {
+            if ui
+                .button(lang.t("Rename...", "Yeniden Adlandır..."))
+                .clicked()
+            {
+                action.rename_entry = Some(node.path.clone());
+                ui.close_menu();
+            }
+            if ui.button(lang.t("Duplicate", "Çoğalt")).clicked() {
+                action.duplicate_file = Some(node.path.clone());
+                ui.close_menu();
+            }
+            if ui
+                .button(lang.t("New Folder Here...", "Burada Yeni Klasör..."))
+                .clicked()
+            {
+                let parent = node
+                    .path
+                    .parent()
+                    .map(Path::to_path_buf)
+                    .unwrap_or_else(|| node.path.clone());
+                action.create_folder_in = Some(parent);
+                ui.close_menu();
+            }
+            if ui.button(lang.t("Copy Path", "Yolu Kopyala")).clicked() {
+                ui.ctx().copy_text(node.path.display().to_string());
+                ui.close_menu();
+            }
+            ui.separator();
+            if ui
+                .button(
+                    RichText::new(lang.t("Delete", "Sil")).color(Color32::from_rgb(248, 113, 113)),
+                )
+                .clicked()
+            {
+                action.delete_entry = Some(node.path.clone());
+                ui.close_menu();
+            }
+        });
     }
 }
 

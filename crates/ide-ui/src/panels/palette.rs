@@ -33,6 +33,13 @@ pub enum CommandId {
     ShowGit,
     CheckUpdates,
     RefreshWorkspace,
+    GoToLine,
+    GoToSymbol,
+    ToggleComment,
+    ToggleZenMode,
+    OpenFlowGraph,
+    GroupWidgets,
+    UngroupWidgets,
 }
 
 pub struct PaletteCommand {
@@ -183,8 +190,9 @@ pub const ALL_COMMANDS: &[PaletteCommand] = &[
     },
     PaletteCommand {
         id: CommandId::ToggleTheme,
-        label_en: "Switch Theme (Dark / Light / High Contrast)",
-        label_tr: "Temayı Değiştir (Koyu / Açık / Yüksek Kontrast)",
+        label_en:
+            "Switch Theme (Dark / Light / Tokyo Night / Catppuccin / Dracula / Nord / Gruvbox)",
+        label_tr: "Temayı Değiştir (8 Geliştirici Teması)",
         shortcut: "",
     },
     PaletteCommand {
@@ -216,6 +224,48 @@ pub const ALL_COMMANDS: &[PaletteCommand] = &[
         label_en: "Refresh Workspace",
         label_tr: "Çalışma Alanını Yenile",
         shortcut: "",
+    },
+    PaletteCommand {
+        id: CommandId::GoToLine,
+        label_en: "Go to Line:Column",
+        label_tr: "Satıra Git (Satır:Sütun)",
+        shortcut: "Ctrl+G",
+    },
+    PaletteCommand {
+        id: CommandId::GoToSymbol,
+        label_en: "Go to Symbol in File",
+        label_tr: "Dosya İçi Sembole Git",
+        shortcut: "Ctrl+Shift+O",
+    },
+    PaletteCommand {
+        id: CommandId::ToggleComment,
+        label_en: "Toggle Line Comment",
+        label_tr: "Satır Yorumunu Aç / Kapat",
+        shortcut: "Ctrl+/",
+    },
+    PaletteCommand {
+        id: CommandId::ToggleZenMode,
+        label_en: "Toggle Zen Mode (Distraction-Free)",
+        label_tr: "Zen Modunu Aç / Kapat (Odak Modu)",
+        shortcut: "F11",
+    },
+    PaletteCommand {
+        id: CommandId::OpenFlowGraph,
+        label_en: "Multi-Form Navigation Flow Graph",
+        label_tr: "Çoklu Form Gezinme Akış Diyagramı",
+        shortcut: "",
+    },
+    PaletteCommand {
+        id: CommandId::GroupWidgets,
+        label_en: "Designer: Group Selected into Panel",
+        label_tr: "Tasarımcı: Seçilileri Panelde Grupla",
+        shortcut: "Ctrl+G",
+    },
+    PaletteCommand {
+        id: CommandId::UngroupWidgets,
+        label_en: "Designer: Ungroup Selected Container",
+        label_tr: "Tasarımcı: Seçili Grubu Çöz",
+        shortcut: "Ctrl+Shift+G",
     },
 ];
 

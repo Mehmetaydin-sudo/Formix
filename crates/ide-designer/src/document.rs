@@ -742,7 +742,11 @@ impl DesignerDocument {
                     AlignOp::Top => w.y = 0.0,
                     AlignOp::MiddleV => w.y = snap_v(((parent.height - w.height) * 0.5).max(0.0)),
                     AlignOp::Bottom => w.y = (parent.height - w.height).max(0.0),
-                    AlignOp::DistributeH | AlignOp::DistributeV => return false,
+                    AlignOp::DistributeH
+                    | AlignOp::DistributeV
+                    | AlignOp::SameWidth
+                    | AlignOp::SameHeight
+                    | AlignOp::SameSize => return false,
                 }
                 return true;
             }
@@ -854,8 +858,131 @@ impl DesignerDocument {
                     cursor += height + gap;
                 }
             }
+            AlignOp::SameWidth => {
+                let target_w = items[0].3;
+                for (id, _, _, _, _) in &items[1..] {
+                    if let Some(w) = self.find_widget_mut(id) {
+                        w.width = target_w.max(w.kind.min_size().0);
+                    }
+                }
+            }
+            AlignOp::SameHeight => {
+                let target_h = items[0].4;
+                for (id, _, _, _, _) in &items[1..] {
+                    if let Some(w) = self.find_widget_mut(id) {
+                        w.height = target_h.max(w.kind.min_size().1);
+                    }
+                }
+            }
+            AlignOp::SameSize => {
+                let target_w = items[0].3;
+                let target_h = items[0].4;
+                for (id, _, _, _, _) in &items[1..] {
+                    if let Some(w) = self.find_widget_mut(id) {
+                        let (mw, mh) = w.kind.min_size();
+                        w.width = target_w.max(mw);
+                        w.height = target_h.max(mh);
+                    }
+                }
+            }
         }
 
+        true
+    }
+
+    /// Groups all selected non-root widgets into a new container (`Panel` or `StackPanel`)
+    /// positioned around their combined bounding box (`Ctrl+G`). Returns the new container ID.
+    pub fn group_selected_into(&mut self, container_kind: WidgetKind) -> Option<String> {
+        if !container_kind.is_container() || container_kind == WidgetKind::Window {
+            return None;
+        }
+        let targets = self.selected_non_root_ids();
+        if targets.is_empty() {
+            return None;
+        }
+        let parent_id = self.find_parent_id(&targets[0])?;
+        // Only group siblings sharing the same parent cleanly
+        if !targets
+            .iter()
+            .all(|id| self.find_parent_id(id).as_deref() == Some(parent_id.as_str()))
+        {
+            return None;
+        }
+
+        let mut min_x = f32::INFINITY;
+        let mut min_y = f32::INFINITY;
+        let mut max_r = f32::NEG_INFINITY;
+        let mut max_b = f32::NEG_INFINITY;
+        for id in &targets {
+            let w = self.find_widget(id)?;
+            min_x = min_x.min(w.x);
+            min_y = min_y.min(w.y);
+            max_r = max_r.max(w.x + w.width);
+            max_b = max_b.max(w.y + w.height);
+        }
+        let pad = 8.0;
+        let gx = (min_x - pad).max(0.0);
+        let gy = (min_y - pad).max(0.0);
+        let gw = (max_r - gx + pad).max(container_kind.min_size().0);
+        let gh = (max_b - gy + pad).max(container_kind.min_size().1);
+
+        self.push_undo_snapshot();
+        let group_id = self.next_unique_id(container_kind);
+        let mut group = WidgetNode::new(group_id.clone(), container_kind, gx, gy);
+        group.width = gw;
+        group.height = gh;
+
+        for id in &targets {
+            if let Some(mut extracted) = extract_node_recursive(&mut self.design.root, id) {
+                extracted.x = (extracted.x - gx).max(0.0);
+                extracted.y = (extracted.y - gy).max(0.0);
+                group.children.push(extracted);
+            }
+        }
+        if let Some(parent) = self.find_widget_mut(&parent_id) {
+            parent.children.push(group);
+        }
+        self.select(Some(group_id.clone()));
+        Some(group_id)
+    }
+
+    /// Ungroups the currently selected container (`Ctrl+Shift+G`), promoting its children
+    /// back into the container's parent at preserved coordinates.
+    pub fn ungroup_selected(&mut self) -> bool {
+        let Some(cid) = self.selected_id.clone() else {
+            return false;
+        };
+        if cid == self.design.root.id {
+            return false;
+        }
+        let Some(parent_id) = self.find_parent_id(&cid) else {
+            return false;
+        };
+        let Some(container) = self.find_widget(&cid) else {
+            return false;
+        };
+        if !container.kind.is_container() || container.children.is_empty() {
+            return false;
+        }
+
+        self.push_undo_snapshot();
+        let Some(mut extracted_container) = extract_node_recursive(&mut self.design.root, &cid)
+        else {
+            return false;
+        };
+        let ox = extracted_container.x;
+        let oy = extracted_container.y;
+        let mut promoted_ids = Vec::new();
+        for child in &mut extracted_container.children {
+            child.x += ox;
+            child.y += oy;
+            promoted_ids.push(child.id.clone());
+        }
+        if let Some(parent) = self.find_widget_mut(&parent_id) {
+            parent.children.extend(extracted_container.children);
+        }
+        self.selected_ids = promoted_ids;
+        self.selected_id = self.selected_ids.last().cloned();
         true
     }
 
@@ -1212,5 +1339,23 @@ mod reparent_tests {
         assert!(doc.toggle_visibility(&b));
         assert_eq!(doc.auto_assign_tab_order(), 3);
         assert!(doc.find_widget(&a).expect("a").tab_index.is_some());
+
+        // SameWidth / SameHeight / SameSize + Group / Ungroup round-trip
+        doc.find_widget_mut(&a).expect("a").width = 180.0;
+        doc.find_widget_mut(&a).expect("a").height = 44.0;
+        doc.select(Some(a.clone()));
+        doc.toggle_select(b.clone());
+        assert!(doc.align_selected(AlignOp::SameSize));
+        assert!((doc.find_widget(&b).expect("b").width - 180.0).abs() < 0.01);
+        assert!((doc.find_widget(&b).expect("b").height - 44.0).abs() < 0.01);
+
+        let group_id = doc
+            .group_selected_into(WidgetKind::Panel)
+            .expect("group selected into panel");
+        assert_eq!(doc.find_widget(&group_id).expect("grp").children.len(), 2);
+        assert!(doc.ungroup_selected());
+        assert!(doc.find_widget(&group_id).is_none());
+        assert!(doc.find_widget(&a).is_some());
+        assert!(doc.find_widget(&b).is_some());
     }
 }

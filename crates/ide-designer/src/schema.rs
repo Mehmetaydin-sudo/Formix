@@ -1161,9 +1161,21 @@ impl FormDesign {
         locales
     }
 
-    /// Runs a static quality & schema audit across all widgets, bindings, routes, and tab indices.
+    /// Runs a static quality, accessibility (WCAG contrast), and schema audit across all widgets,
+    /// tokens, bindings, routes, and tab indices.
     pub fn audit_design(&self) -> Vec<DesignAuditIssue> {
         let mut issues = Vec::new();
+        let token_ratio = wcag_contrast_ratio(self.tokens.text_color, self.tokens.surface_color);
+        if token_ratio < 4.5 {
+            issues.push(DesignAuditIssue {
+                severity: DesignAuditSeverity::Warning,
+                widget_id: self.root.id.clone(),
+                code: "W005".to_string(),
+                message: format!(
+                    "DesignTokens text/surface WCAG contrast ratio is {token_ratio:.2}:1 (recommended >= 4.5:1 for AA)."
+                ),
+            });
+        }
         let mut seen_ids = std::collections::HashSet::new();
         let mut seen_tabs = std::collections::HashSet::new();
         audit_widget_recursive(&self.root, &mut seen_ids, &mut seen_tabs, &mut issues);
@@ -1277,9 +1289,43 @@ fn audit_widget_recursive(
             ),
         });
     }
+    if let (Some(fg), Some(bg)) = (node.style.foreground, node.style.background) {
+        let ratio = wcag_contrast_ratio(fg, bg);
+        if ratio < 4.5 {
+            issues.push(DesignAuditIssue {
+                severity: DesignAuditSeverity::Warning,
+                widget_id: node.id.clone(),
+                code: "W006".to_string(),
+                message: format!(
+                    "Widget '{}' foreground/background contrast ratio is {ratio:.2}:1 (< 4.5:1 WCAG AA).",
+                    node.id
+                ),
+            });
+        }
+    }
     for child in &node.children {
         audit_widget_recursive(child, seen_ids, seen_tabs, issues);
     }
+}
+
+/// Computes the WCAG 2.1 contrast ratio (`1.0..=21.0`) between two sRGB colors.
+pub fn wcag_contrast_ratio(c1: [u8; 3], c2: [u8; 3]) -> f32 {
+    let l1 = relative_luminance(c1);
+    let l2 = relative_luminance(c2);
+    let (hi, lo) = if l1 >= l2 { (l1, l2) } else { (l2, l1) };
+    (hi + 0.05) / (lo + 0.05)
+}
+
+fn relative_luminance(rgb: [u8; 3]) -> f32 {
+    let lin = |c: u8| -> f32 {
+        let v = (c as f32) / 255.0;
+        if v <= 0.03928 {
+            v / 12.92
+        } else {
+            ((v + 0.055) / 1.055).powf(2.4)
+        }
+    };
+    0.2126 * lin(rgb[0]) + 0.7152 * lin(rgb[1]) + 0.0722 * lin(rgb[2])
 }
 
 fn collect_inferred_fields(

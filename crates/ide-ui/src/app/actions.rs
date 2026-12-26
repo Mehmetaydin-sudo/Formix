@@ -248,6 +248,12 @@ impl FormixApp {
                 staged,
                 untracked,
             });
+            return;
+        }
+        if let Some(hash) = action.open_commit_diff {
+            self.git_state.busy = true;
+            self.git_worker
+                .dispatch(GitCommand::ShowCommit { repo_dir, hash });
         }
     }
 
@@ -904,6 +910,90 @@ impl FormixApp {
                     let _ = self.lsp_manager.request_code_actions(&profile, path, range);
                 }
             }
+            if ctx.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, egui::Key::G)) {
+                self.goto_line_modal.show();
+            }
+            if ctx.input_mut(|i| {
+                i.consume_key(
+                    egui::Modifiers::COMMAND | egui::Modifiers::SHIFT,
+                    egui::Key::O,
+                )
+            }) {
+                self.open_goto_symbol_modal();
+            }
+            if ctx.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, egui::Key::Slash)) {
+                self.toggle_active_tab_comment();
+            }
+        } else {
+            if ctx.input_mut(|i| {
+                i.consume_key(
+                    egui::Modifiers::COMMAND | egui::Modifiers::SHIFT,
+                    egui::Key::G,
+                )
+            }) {
+                if let Some(doc) = &mut self.designer_doc {
+                    doc.ungroup_selected();
+                }
+            } else if ctx.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, egui::Key::G)) {
+                if let Some(doc) = &mut self.designer_doc {
+                    doc.group_selected_into(ide_designer::WidgetKind::Panel);
+                }
+            }
+        }
+        if ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::F11)) {
+            self.zen_mode = !self.zen_mode;
+        }
+        if ctx.input_mut(|i| {
+            i.consume_key(
+                egui::Modifiers::COMMAND | egui::Modifiers::SHIFT,
+                egui::Key::H,
+            )
+        }) {
+            self.zen_mode = false;
+            self.explorer_state.active_tab = LeftPanelTab::Search;
+            self.explorer_state.search_focus = true;
+        }
+    }
+
+    pub(super) fn open_goto_symbol_modal(&mut self) {
+        if let Some(tab) = self.tabs.active_tab() {
+            let syms = ide_editor::extract_document_symbols(&tab.edit_cache);
+            self.goto_symbol_modal.show(syms);
+        }
+    }
+
+    pub(super) fn open_flow_graph_modal(&mut self) {
+        let form_paths: Vec<PathBuf> = self
+            .indexed_files
+            .iter()
+            .filter(|f| is_uidesign_file(&f.path))
+            .map(|f| f.path.clone())
+            .collect();
+        self.flow_graph_modal.open_for_workspace(&form_paths);
+    }
+
+    pub(super) fn toggle_active_tab_comment(&mut self) {
+        let Some(tab_id) = self.tabs.active_id() else {
+            return;
+        };
+        let Some(tab) = self.tabs.tab_mut(tab_id) else {
+            return;
+        };
+        let ext = tab
+            .path
+            .as_deref()
+            .and_then(|p| p.extension())
+            .and_then(|e| e.to_str())
+            .unwrap_or("rs");
+        let prefix = ide_editor::comment_prefix_for_extension(ext);
+        let char_pos = self.completion_popup.cursor_char_idx;
+        let (updated, new_start, _) =
+            ide_editor::toggle_line_comments(&tab.edit_cache, char_pos, char_pos, prefix);
+        if updated != tab.edit_cache {
+            tab.edit_cache = updated;
+            self.completion_popup.cursor_char_idx = new_start;
+            let delta = tab.commit_cache_to_buffer();
+            self.on_tab_modified(tab_id, delta);
         }
     }
 
@@ -1188,6 +1278,33 @@ impl FormixApp {
                 self.git_worker.dispatch(GitCommand::Refresh {
                     repo_dir: self.workspace_root.clone(),
                 });
+            }
+            CommandId::GoToLine => {
+                self.center_mode = CenterMode::Code;
+                self.goto_line_modal.show();
+            }
+            CommandId::GoToSymbol => {
+                self.center_mode = CenterMode::Code;
+                self.open_goto_symbol_modal();
+            }
+            CommandId::ToggleComment => {
+                self.toggle_active_tab_comment();
+            }
+            CommandId::ToggleZenMode => {
+                self.zen_mode = !self.zen_mode;
+            }
+            CommandId::OpenFlowGraph => {
+                self.open_flow_graph_modal();
+            }
+            CommandId::GroupWidgets => {
+                if let Some(doc) = &mut self.designer_doc {
+                    doc.group_selected_into(ide_designer::WidgetKind::Panel);
+                }
+            }
+            CommandId::UngroupWidgets => {
+                if let Some(doc) = &mut self.designer_doc {
+                    doc.ungroup_selected();
+                }
             }
         }
     }

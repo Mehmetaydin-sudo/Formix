@@ -81,6 +81,15 @@ pub struct GitBranch {
     pub is_current: bool,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GitCommitSummary {
+    pub short_hash: String,
+    pub full_hash: String,
+    pub author: String,
+    pub date: String,
+    pub subject: String,
+}
+
 fn git_command(repo_dir: &Path) -> Command {
     let mut cmd = Command::new("git");
     cmd.current_dir(repo_dir);
@@ -534,6 +543,69 @@ pub async fn file_gutter_diff(
     Ok(parse_unified_diff_gutter(&output))
 }
 
+/// Returns up to `limit` recent commits from `git log`.
+pub async fn log(repo_dir: &Path, limit: usize) -> Result<Vec<GitCommitSummary>, GitError> {
+    let n = limit.clamp(1, 200).to_string();
+    let out = match run_git(
+        repo_dir,
+        &[
+            "log",
+            "-n",
+            &n,
+            "--date=short",
+            "--pretty=format:%h%x1f%H%x1f%an%x1f%ad%x1f%s",
+        ],
+    )
+    .await
+    {
+        Ok(s) => s,
+        // Empty repo with zero commits returns empty history cleanly.
+        Err(GitError::CommandFailed { stderr, .. })
+            if stderr.contains("does not have any commits") =>
+        {
+            return Ok(Vec::new());
+        }
+        Err(e) => return Err(e),
+    };
+    Ok(parse_git_log_output(&out))
+}
+
+/// Pure parser for `\x1f`-delimited `git log` lines.
+pub fn parse_git_log_output(raw: &str) -> Vec<GitCommitSummary> {
+    raw.lines()
+        .filter_map(|line| {
+            let parts: Vec<&str> = line.trim_end_matches('\r').split('\x1f').collect();
+            if parts.len() < 5 {
+                return None;
+            }
+            Some(GitCommitSummary {
+                short_hash: parts[0].to_string(),
+                full_hash: parts[1].to_string(),
+                author: parts[2].to_string(),
+                date: parts[3].to_string(),
+                subject: parts[4..].join(" "),
+            })
+        })
+        .collect()
+}
+
+/// Returns the colored unified diff for a specific commit hash (`git show --no-color <hash>`).
+pub async fn show_commit_diff(repo_dir: &Path, hash: &str) -> Result<GitDiff, GitError> {
+    let clean = hash.trim();
+    if clean.is_empty() || !clean.chars().all(|c| c.is_ascii_hexdigit()) {
+        return Err(GitError::CommandFailed {
+            command: "git show".to_string(),
+            stderr: format!("Invalid commit hash: '{hash}'"),
+        });
+    }
+    let raw = run_git(repo_dir, &["show", "--no-color", clean]).await?;
+    Ok(GitDiff {
+        file_path: format!("commit {clean}"),
+        staged: false,
+        lines: parse_unified_diff(&raw),
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -659,6 +731,19 @@ mod tests {
 
         let blame = blame_file(&repo, "hello.txt").await.expect("blame file");
         assert!(blame.contains("Formix Test"));
+
+        // Verify commit log & commit diff
+        let commits = log(&repo, 10).await.expect("git log");
+        assert_eq!(commits.len(), 1);
+        assert_eq!(commits[0].subject, "feat: add hello");
+        let commit_diff = show_commit_diff(&repo, &commits[0].short_hash)
+            .await
+            .expect("show commit diff");
+        assert!(commit_diff
+            .lines
+            .iter()
+            .any(|l| l.kind == DiffLineKind::Added && l.text.contains("line one")));
+        assert!(show_commit_diff(&repo, "--exec=bad").await.is_err());
 
         std::fs::write(repo.join("hello.txt"), "stashed edit\n").expect("write stash edit");
         let _ = stash_push(&repo, Some("wip")).await.expect("stash push");
