@@ -1,6 +1,6 @@
 # yaml-language-server: $schema=https://aka.ms/winget-manifest.defaultLocale.1.6.0.schema.json
 PackageIdentifier: Mehmetaydin.Formix
-PackageVersion: 1.5.0
+PackageVersion: 1.7.0
 PackageLocale: en-US
 Publisher: MehmetAydin
 PublisherUrl: https://github.com/Mehmetaydin-sudo/Formix
@@ -9,7 +9,7 @@ PackageName: Formix IDE
 PackageUrl: https://mehmetaydin-sudo.github.io/Formix/
 License: MIT
 LicenseUrl: https://github.com/Mehmetaydin-sudo/Formix/blob/main/LICENSE
-ShortDescription: Modular Rust IDE, Headless CLI, and Visual Form Designer targeting Rust egui, Rust Slint, C# Avalonia, C++ GTK4, Python PySide6, Web HTML5, React+Tailwind, and Flutter.
+ShortDescription: Modular Rust IDE, Headless CLI, and Visual Form Designer targeting Rust egui, Rust Iced, Rust Slint, C# Avalonia, C++ GTK4, Python PySide6, Web HTML5, React+Tailwind, Svelte 5, and Flutter.
 Tags:
   - ide
   - rust

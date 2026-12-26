@@ -1,7 +1,7 @@
 # Maintainer: MehmetAydın <161177418+Mehmetaydin-sudo@users.noreply.github.com>
 pkgname=formix-bin
-pkgver=1.5.0
-_tag=v1.5.0
+pkgver=1.7.0
+_tag=v1.7.0
 pkgrel=1
 pkgdesc="Universal, modular Rust IDE with a drag-and-drop visual form designer, LSP/DAP, built-in Git, and JSON UI IR (prebuilt binary)"
 arch=('x86_64')
@@ -23,7 +23,7 @@ optdepends=(
     'rust-analyzer: Rust language server for LSP diagnostics and completion in Rust egui projects'
 )
 source=("${pkgname}-${pkgver}-x86_64.tar.gz::${url}/releases/download/${_tag}/formix-linux-x86_64.tar.gz")
-sha256sums=('013b7900a53f08cec36b62000a7ca45f95adca1bf03d5c5454ca75fdaab8394a')
+sha256sums=('0869840c37f703743f1e17e439394d931e0c2c425e2ad3533fe805941cc33af1')
 
 package() {
     install -Dm755 "${srcdir}/formix" "${pkgdir}/usr/bin/formix"

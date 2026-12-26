@@ -2,22 +2,22 @@
 # Publish in a `homebrew-formix` tap repository as `Formula/formix.rb`,
 # replacing sha256 values from the published GitHub Release `SHA256SUMS.txt`.
 class Formix < Formula
-  desc "Universal Rust IDE, Headless CLI & Visual Form Designer (8 native/web targets)"
+  desc "Universal Rust IDE, Headless CLI & Visual Form Designer (10 native/web targets)"
   homepage "https://mehmetaydin-sudo.github.io/Formix/"
-  version "1.5.0"
+  version "1.7.0"
   license "MIT"
 
   on_macos do
     on_arm do
-      url "https://github.com/Mehmetaydin-sudo/Formix/releases/download/v1.5.0/formix-macos-arm64.tar.gz"
-      sha256 "6a18c315a98b428004d531b2312a6720337086f65153f693257fed48228cc18d"
+      url "https://github.com/Mehmetaydin-sudo/Formix/releases/download/v1.7.0/formix-macos-arm64.tar.gz"
+      sha256 "5ee467bc3cb806ae1ddbd8d4e27232b74006d2f889371b649deaa42d5ecda4ec"
     end
   end
 
   on_linux do
     on_intel do
-      url "https://github.com/Mehmetaydin-sudo/Formix/releases/download/v1.5.0/formix-linux-x86_64.tar.gz"
-      sha256 "013b7900a53f08cec36b62000a7ca45f95adca1bf03d5c5454ca75fdaab8394a"
+      url "https://github.com/Mehmetaydin-sudo/Formix/releases/download/v1.7.0/formix-linux-x86_64.tar.gz"
+      sha256 "0869840c37f703743f1e17e439394d931e0c2c425e2ad3533fe805941cc33af1"
     end
   end
 
