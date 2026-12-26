@@ -21,7 +21,10 @@ fn char_to_byte(text: &str, char_idx: usize) -> usize {
 }
 
 fn byte_to_char(text: &str, byte_idx: usize) -> usize {
-    let clamped = byte_idx.min(text.len());
+    let mut clamped = byte_idx.min(text.len());
+    while clamped > 0 && !text.is_char_boundary(clamped) {
+        clamped -= 1;
+    }
     text[..clamped].chars().count()
 }
 

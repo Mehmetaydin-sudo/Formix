@@ -1101,4 +1101,58 @@ void g_object_unref(void*);
             .is_file());
         let _ = fs::remove_dir_all(&svelte_root);
     }
+
+    #[test]
+    fn escaping_and_target_syntax_regression_for_dart_slint_svelte_and_react() {
+        let mut form = FormDesign::new_empty("EscapeForm");
+        let mut card = WidgetNode::new("card_price", WidgetKind::Card, 12.0, 12.0);
+        card.text = "User's $128,400 Balance".to_string();
+        let mut txt = WidgetNode::new("txt_note", WidgetKind::TextBox, 12.0, 48.0);
+        txt.placeholder = "Type \"quoted\" & <tag>".to_string();
+        card.children.push(txt);
+        form.root.children.push(card);
+
+        let reg = CodegenRegistry::with_builtin_generators();
+
+        // Dart must escape both single quotes and `$` interpolation
+        let dart = reg
+            .generate("flutter_dart", &form, "EscapeForm")
+            .expect("dart");
+        assert!(dart
+            .designer_file
+            .content
+            .contains(r"User\'s \$128,400 Balance"));
+
+        // Slint Card must reference existing `ThemeTokens.border-radius` (not `ThemeTokens.radius`)
+        let slint = reg
+            .generate("rust_slint", &form, "EscapeForm")
+            .expect("slint");
+        assert!(slint
+            .designer_file
+            .content
+            .contains("ThemeTokens.border-radius"));
+        assert!(!slint.designer_file.content.contains("ThemeTokens.radius;"));
+
+        // Svelte 5 must emit `<script module lang="ts">` and HTML-entity escaped attributes
+        let svelte = reg
+            .generate("svelte_tailwind", &form, "EscapeForm")
+            .expect("svelte");
+        assert!(svelte
+            .designer_file
+            .content
+            .contains("<script module lang=\"ts\">"));
+        assert!(svelte
+            .designer_file
+            .content
+            .contains("placeholder=\"Type &quot;quoted&quot; &amp; &lt;tag&gt;\""));
+
+        // React must HTML-entity escape attributes instead of emitting `\"`
+        let react = reg
+            .generate("react_tailwind", &form, "EscapeForm")
+            .expect("react");
+        assert!(react
+            .designer_file
+            .content
+            .contains("placeholder=\"Type &quot;quoted&quot; &amp; &lt;tag&gt;\""));
+    }
 }

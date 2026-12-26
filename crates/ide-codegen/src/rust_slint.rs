@@ -375,7 +375,7 @@ fn emit_widget_slint(out: &mut String, widget: &WidgetNode, depth: usize) {
             let _ = writeln!(out, "{ind}Rectangle {{");
             let _ = writeln!(
                 out,
-                "{ind}    border-width: 1px; border-radius: ThemeTokens.radius;"
+                "{ind}    border-width: 1px; border-radius: ThemeTokens.border-radius;"
             );
             let _ = writeln!(out, "{ind}    VerticalBox {{");
             if !widget.text.is_empty() {

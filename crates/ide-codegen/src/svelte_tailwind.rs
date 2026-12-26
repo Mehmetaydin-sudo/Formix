@@ -1,5 +1,7 @@
 use crate::error::CodegenError;
-use crate::util::{escape_string_literal, sanitize_ident, to_pascal_ident, AUTO_GENERATED_HEADER};
+use crate::util::{
+    escape_html_attr, escape_string_literal, sanitize_ident, to_pascal_ident, AUTO_GENERATED_HEADER,
+};
 use crate::{CodeGenerator, GeneratedFile, GeneratedFiles, UiDocument};
 use ide_designer::{DesignTokens, ModelFieldType, Orientation, WidgetKind, WidgetNode};
 use std::collections::BTreeSet;
@@ -101,13 +103,7 @@ fn render_view_svelte(doc: &UiDocument, comp_name: &str, handlers: &BTreeSet<Str
     let danger_hex = DesignTokens::rgb_hex(doc.tokens.danger_color);
 
     let _ = writeln!(out, "<!-- {AUTO_GENERATED_HEADER} -->");
-    let _ = writeln!(out, "<script lang=\"ts\">");
-    let _ = writeln!(
-        out,
-        "  import {{ create{comp_name}Handlers, type {comp_name}Handlers }} from \"./{comp_name}Handlers\";"
-    );
-    let _ = writeln!(out);
-
+    let _ = writeln!(out, "<script module lang=\"ts\">");
     let _ = writeln!(out, "  export const {comp_name}Tokens = {{");
     let _ = writeln!(out, "    primary: \"{primary_hex}\",");
     let _ = writeln!(out, "    surface: \"{surface_hex}\",");
@@ -140,8 +136,15 @@ fn render_view_svelte(doc: &UiDocument, comp_name: &str, handlers: &BTreeSet<Str
             out,
             "  export const {comp_name}I18n: Record<string, Record<string, string>> = {i18n_json};"
         );
-        let _ = writeln!(out);
     }
+    let _ = writeln!(out, "</script>");
+    let _ = writeln!(out);
+    let _ = writeln!(out, "<script lang=\"ts\">");
+    let _ = writeln!(
+        out,
+        "  import {{ create{comp_name}Handlers, type {comp_name}Handlers }} from \"./{comp_name}Handlers\";"
+    );
+    let _ = writeln!(out);
 
     let _ = writeln!(out, "  interface Props {{");
     let _ = writeln!(out, "    handlers?: Partial<{comp_name}Handlers>;");
@@ -241,9 +244,9 @@ fn emit_widget_svelte(out: &mut String, widget: &WidgetNode, depth: usize, has_m
         return;
     }
     let ind = "  ".repeat(depth);
-    let id = escape_string_literal(&widget.id);
+    let id = escape_html_attr(&widget.id);
     let text = escape_svelte_text(&widget.text);
-    let placeholder = escape_string_literal(&widget.placeholder);
+    let placeholder = escape_html_attr(&widget.placeholder);
     let disabled_attr = if widget.style.enabled {
         ""
     } else {
@@ -254,7 +257,7 @@ fn emit_widget_svelte(out: &mut String, widget: &WidgetNode, depth: usize, has_m
     } else {
         format!(
             " aria-label=\"{}\"",
-            escape_string_literal(&widget.accessible_name)
+            escape_html_attr(&widget.accessible_name)
         )
     };
     let required_attr = if widget.validation.required {

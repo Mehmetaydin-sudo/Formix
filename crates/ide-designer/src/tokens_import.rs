@@ -190,6 +190,9 @@ fn apply_named_token(tokens: &mut DesignTokens, raw_key: &str, raw_val: &str) ->
 pub fn parse_css_color(raw: &str) -> Option<[u8; 3]> {
     let s = raw.trim();
     if let Some(hex) = s.strip_prefix('#') {
+        if !hex.is_ascii() {
+            return None;
+        }
         return match hex.len() {
             3 => {
                 let r = u8::from_str_radix(&hex[0..1], 16).ok()? * 17;
@@ -314,5 +317,8 @@ mod tests {
     fn rejects_empty_or_unrecognized_token_sources() {
         assert!(import_tokens_auto("   ", &DesignTokens::default()).is_err());
         assert!(import_tokens_auto("body { color: red; }", &DesignTokens::default()).is_err());
+        // Multi-byte UTF-8 3-byte / 6-byte strings after '#' must never panic
+        assert_eq!(parse_css_color("#öa"), None);
+        assert_eq!(parse_css_color("#şğü"), None);
     }
 }

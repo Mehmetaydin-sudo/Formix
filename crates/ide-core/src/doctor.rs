@@ -233,8 +233,9 @@ pub fn parse_first_version_line(stdout: &str, stderr: &str) -> Option<String> {
         for line in src.lines() {
             let trimmed = line.trim();
             if !trimmed.is_empty() {
-                let compact = if trimmed.len() > 80 {
-                    format!("{}...", &trimmed[..77])
+                let compact = if trimmed.chars().count() > 80 {
+                    let prefix: String = trimmed.chars().take(77).collect();
+                    format!("{prefix}...")
                 } else {
                     trimmed.to_string()
                 };
@@ -282,5 +283,11 @@ mod tests {
         assert!(checks.len() >= 10);
         // Rust/Cargo is guaranteed installed in the environment running `cargo test`.
         assert!(checks.iter().any(|c| c.id == "cargo" && c.installed));
+
+        // Long multi-byte UTF-8 version output must truncate cleanly without panicking
+        let long_tr = format!("{} — Türkçe sürüm bilgisi 1.0", "ğ".repeat(70));
+        let truncated = parse_first_version_line(&long_tr, "").expect("truncated");
+        assert!(truncated.ends_with("..."));
+        assert_eq!(truncated.chars().count(), 80);
     }
 }

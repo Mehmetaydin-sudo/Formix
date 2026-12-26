@@ -712,10 +712,10 @@ fn lex_highlight(grammar: GrammarId, source: &str) -> Vec<HighlightSpan> {
             continue;
         }
         // HTML comments: <!-- ... -->
-        if matches!(grammar, GrammarId::Html) && source[i..].starts_with("<!--") {
+        if matches!(grammar, GrammarId::Html) && bytes[i..].starts_with(b"<!--") {
             let start = i;
             i += 4;
-            if let Some(rel) = source[i..].find("-->") {
+            if let Some(rel) = bytes[i..].windows(3).position(|w| w == b"-->") {
                 i += rel + 3;
             } else {
                 i = len;
@@ -737,7 +737,16 @@ fn lex_highlight(grammar: GrammarId, source: &str) -> Vec<HighlightSpan> {
             i += 1;
             while i < len {
                 if bytes[i] == b'\\' && i + 1 < len {
-                    i += 2;
+                    let next_len = if source.is_char_boundary(i + 1) {
+                        source[i + 1..]
+                            .chars()
+                            .next()
+                            .map(|c| c.len_utf8())
+                            .unwrap_or(1)
+                    } else {
+                        1
+                    };
+                    i = (i + 1 + next_len).min(len);
                     continue;
                 }
                 if bytes[i] == quote {
@@ -845,11 +854,15 @@ fn lex_highlight(grammar: GrammarId, source: &str) -> Vec<HighlightSpan> {
             continue;
         }
         // Advance safely by UTF-8 char length
-        let ch_len = source[i..]
-            .chars()
-            .next()
-            .map(|c| c.len_utf8())
-            .unwrap_or(1);
+        let ch_len = if source.is_char_boundary(i) {
+            source[i..]
+                .chars()
+                .next()
+                .map(|c| c.len_utf8())
+                .unwrap_or(1)
+        } else {
+            1
+        };
         i += ch_len;
     }
 
@@ -1222,5 +1235,17 @@ impl Greeter {
             TokenKind::String
         ));
         assert!(has_token(&spans_json, json, "true", TokenKind::Keyword));
+
+        // HTML/Svelte with multi-byte UTF-8 chars, Turkish text, em-dash, and backslash escapes must never panic
+        let html_utf8 =
+            "<!-- AUTO-GENERATED — Türkçe şğüöçı -->\n<div title=\"Merhaba \\ö dünya\">Örnek</div>";
+        let mut hl_html = TreeSitterHighlighter::new(GrammarId::Html).expect("html");
+        let spans_html = hl_html.parse_full(html_utf8);
+        assert!(spans_html
+            .iter()
+            .any(|s| s.token_kind == TokenKind::Comment));
+        assert!(spans_html
+            .iter()
+            .any(|s| s.token_kind == TokenKind::Keyword));
     }
 }

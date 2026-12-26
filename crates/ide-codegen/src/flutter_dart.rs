@@ -1,6 +1,6 @@
 use crate::error::CodegenError;
 use crate::util::{
-    escape_string_literal, sanitize_ident, to_pascal_ident, to_snake_case, AUTO_GENERATED_HEADER,
+    escape_dart_string, sanitize_ident, to_pascal_ident, to_snake_case, AUTO_GENERATED_HEADER,
 };
 use crate::{CodeGenerator, GeneratedFile, GeneratedFiles, UiDocument};
 use ide_designer::{DesignTokens, ModelFieldType, Orientation, WidgetKind, WidgetNode};
@@ -114,7 +114,7 @@ fn render_view_dart(doc: &UiDocument, class_name: &str, handlers: &BTreeSet<Stri
             let (ty, def) = match f.field_type {
                 ModelFieldType::String => (
                     "String",
-                    format!("'{}'", escape_string_literal(&f.default_value)),
+                    format!("'{}'", escape_dart_string(&f.default_value)),
                 ),
                 ModelFieldType::Int => (
                     "int",
@@ -173,7 +173,7 @@ fn render_view_dart(doc: &UiDocument, class_name: &str, handlers: &BTreeSet<Stri
     let _ = writeln!(
         out,
         "      appBar: AppBar(title: const Text('{}')),",
-        escape_string_literal(title)
+        escape_dart_string(title)
     );
     let _ = writeln!(out, "      body: Form(");
     let _ = writeln!(out, "        key: formKey,");
@@ -203,8 +203,8 @@ fn emit_widget_dart(out: &mut String, widget: &WidgetNode, depth: usize) {
         return;
     }
     let ind = "  ".repeat(depth);
-    let text = escape_string_literal(&widget.text);
-    let placeholder = escape_string_literal(&widget.placeholder);
+    let text = escape_dart_string(&widget.text);
+    let placeholder = escape_dart_string(&widget.placeholder);
     let on_click = widget
         .events
         .get("on_click")
@@ -216,7 +216,7 @@ fn emit_widget_dart(out: &mut String, widget: &WidgetNode, depth: usize) {
         let _ = writeln!(
             out,
             "{ind}Semantics(label: '{}', child:",
-            escape_string_literal(&widget.accessible_name)
+            escape_dart_string(&widget.accessible_name)
         );
     }
 
@@ -284,7 +284,7 @@ fn emit_widget_dart(out: &mut String, widget: &WidgetNode, depth: usize) {
             let tabs = widget
                 .items
                 .iter()
-                .map(|i| format!("Tab(text: '{}')", escape_string_literal(i)))
+                .map(|i| format!("Tab(text: '{}')", escape_dart_string(i)))
                 .collect::<Vec<_>>()
                 .join(", ");
             let _ = writeln!(
@@ -299,7 +299,7 @@ fn emit_widget_dart(out: &mut String, widget: &WidgetNode, depth: usize) {
                 let _ = writeln!(
                     out,
                     "{ind}  TextButton(onPressed: () {{}}, child: const Text('{}')),",
-                    escape_string_literal(item)
+                    escape_dart_string(item)
                 );
             }
             let _ = writeln!(out, "{ind}]),");
@@ -353,9 +353,9 @@ fn emit_widget_dart(out: &mut String, widget: &WidgetNode, depth: usize) {
                 let _ = writeln!(out, "{ind}      final s = (v ?? '').trim();");
                 if widget.validation.required {
                     let msg = if widget.validation.error_message.is_empty() {
-                        format!("{} is required.", escape_string_literal(&widget.id))
+                        format!("{} is required.", escape_dart_string(&widget.id))
                     } else {
-                        escape_string_literal(&widget.validation.error_message)
+                        escape_dart_string(&widget.validation.error_message)
                     };
                     let _ = writeln!(out, "{ind}      if (s.isEmpty) return '{msg}';");
                 }
@@ -397,7 +397,7 @@ fn emit_widget_dart(out: &mut String, widget: &WidgetNode, depth: usize) {
                 .items
                 .iter()
                 .map(|i| {
-                    let esc = escape_string_literal(i);
+                    let esc = escape_dart_string(i);
                     format!("DropdownMenuItem(value: '{esc}', child: Text('{esc}'))")
                 })
                 .collect::<Vec<_>>()
@@ -446,7 +446,7 @@ fn emit_widget_dart(out: &mut String, widget: &WidgetNode, depth: usize) {
                 let _ = writeln!(
                     out,
                     "{ind}  ListTile(dense: true, title: Text('{}')),",
-                    escape_string_literal(item)
+                    escape_dart_string(item)
                 );
             }
             let _ = writeln!(out, "{ind}]),");
@@ -479,7 +479,7 @@ fn emit_widget_dart(out: &mut String, widget: &WidgetNode, depth: usize) {
             let _ = writeln!(
                 out,
                 "{ind}Tooltip(message: '{}', child: const Icon(Icons.star_rounded, size: 24)),",
-                escape_string_literal(icon_lbl)
+                escape_dart_string(icon_lbl)
             );
         }
         WidgetKind::DataGrid => {
@@ -497,7 +497,7 @@ fn emit_widget_dart(out: &mut String, widget: &WidgetNode, depth: usize) {
                 let _ = writeln!(
                     out,
                     "{ind}    DataColumn(label: Text('{}')),",
-                    escape_string_literal(col)
+                    escape_dart_string(col)
                 );
             }
             let _ = writeln!(out, "{ind}  ],");
@@ -508,7 +508,7 @@ fn emit_widget_dart(out: &mut String, widget: &WidgetNode, depth: usize) {
                     let _ = writeln!(
                         out,
                         "{ind}      DataCell(Text('{}')),",
-                        escape_string_literal(cell)
+                        escape_dart_string(cell)
                     );
                 }
                 let _ = writeln!(out, "{ind}    ]),");
@@ -529,7 +529,7 @@ fn emit_widget_dart(out: &mut String, widget: &WidgetNode, depth: usize) {
                 let _ = writeln!(
                     out,
                     "{ind}  Row(children: [SizedBox(width: 64, child: Text('{}')), Expanded(child: LinearProgressIndicator(value: {frac:.2}))]),",
-                    escape_string_literal(lbl)
+                    escape_dart_string(lbl)
                 );
             }
             let _ = writeln!(out, "{ind}]))),");

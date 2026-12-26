@@ -215,6 +215,40 @@ pub fn escape_string_literal(raw: &str) -> String {
     out
 }
 
+/// Escapes a string for safe inclusion inside Dart single-quoted string literals (`'...'`),
+/// preventing syntax errors from apostrophes (`'`) and string interpolation (`$`).
+pub fn escape_dart_string(raw: &str) -> String {
+    let mut out = String::with_capacity(raw.len());
+    for ch in raw.chars() {
+        match ch {
+            '\\' => out.push_str("\\\\"),
+            '\'' => out.push_str("\\'"),
+            '$' => out.push_str("\\$"),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\t' => out.push_str("\\t"),
+            c => out.push(c),
+        }
+    }
+    out
+}
+
+/// Escapes a string for safe inclusion inside double-quoted HTML/JSX/Svelte attribute values.
+pub fn escape_html_attr(raw: &str) -> String {
+    let mut out = String::with_capacity(raw.len());
+    for ch in raw.chars() {
+        match ch {
+            '&' => out.push_str("&amp;"),
+            '"' => out.push_str("&quot;"),
+            '<' => out.push_str("&lt;"),
+            '>' => out.push_str("&gt;"),
+            '\n' | '\r' => out.push(' '),
+            c => out.push(c),
+        }
+    }
+    out
+}
+
 /// Collects all non-root widgets in depth-first order.
 pub fn collect_descendants<'a>(node: &'a WidgetNode, out: &mut Vec<&'a WidgetNode>) {
     for child in &node.children {

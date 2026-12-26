@@ -1,5 +1,5 @@
 use crate::error::CodegenError;
-use crate::util::{escape_string_literal, sanitize_ident, to_pascal_ident, AUTO_GENERATED_HEADER};
+use crate::util::{escape_html_attr, sanitize_ident, to_pascal_ident, AUTO_GENERATED_HEADER};
 use crate::{CodeGenerator, GeneratedFile, GeneratedFiles, UiDocument};
 use ide_designer::{Orientation, WidgetKind, WidgetNode};
 use std::collections::BTreeSet;
@@ -139,9 +139,9 @@ fn emit_widget_tsx(out: &mut String, widget: &WidgetNode, depth: usize) {
         return;
     }
     let ind = "  ".repeat(depth);
-    let id = escape_string_literal(&widget.id);
+    let id = escape_html_attr(&widget.id);
     let text = escape_jsx(&widget.text);
-    let placeholder = escape_string_literal(&widget.placeholder);
+    let placeholder = escape_html_attr(&widget.placeholder);
     let disabled_attr = if widget.style.enabled {
         ""
     } else {
@@ -286,7 +286,7 @@ fn emit_widget_tsx(out: &mut String, widget: &WidgetNode, depth: usize) {
             let _ = writeln!(
                 out,
                 "{ind}<input id=\"{id}\" type=\"text\" defaultValue=\"{}\" placeholder=\"{placeholder}\" className=\"w-full rounded-md border border-slate-700 bg-slate-950 px-3 py-1.5 text-sm\"{disabled_attr}{ch} />",
-                escape_string_literal(&widget.text)
+                escape_html_attr(&widget.text)
             );
         }
         WidgetKind::TextArea => {
@@ -294,7 +294,7 @@ fn emit_widget_tsx(out: &mut String, widget: &WidgetNode, depth: usize) {
             let _ = writeln!(
                 out,
                 "{ind}<textarea id=\"{id}\" rows={{4}} defaultValue=\"{}\" placeholder=\"{placeholder}\" className=\"w-full rounded-md border border-slate-700 bg-slate-950 px-3 py-1.5 text-sm\"{disabled_attr}{ch} />",
-                escape_string_literal(&widget.text)
+                escape_html_attr(&widget.text)
             );
         }
         WidgetKind::PasswordBox => {
@@ -353,7 +353,7 @@ fn emit_widget_tsx(out: &mut String, widget: &WidgetNode, depth: usize) {
             let _ = writeln!(
                 out,
                 "{ind}<input id=\"{id}\" type=\"date\" defaultValue=\"{}\" className=\"w-48 rounded-md border border-slate-700 bg-slate-950 px-3 py-1.5 text-sm\"{disabled_attr}{ch} />",
-                escape_string_literal(&widget.text)
+                escape_html_attr(&widget.text)
             );
         }
         WidgetKind::Label => {
