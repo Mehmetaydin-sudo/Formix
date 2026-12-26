@@ -6,6 +6,7 @@ pub mod html_import;
 pub mod prompt_gen;
 pub mod schema;
 pub mod templates;
+pub mod tokens_import;
 
 pub use components::{ComponentLibrary, CustomComponent, COMPONENTS_FILE_NAME};
 pub use document::{
@@ -30,6 +31,9 @@ pub use schema::{
     BUILTIN_ICON_NAMES,
 };
 pub use templates::{build_form_template, FormTemplateKind};
+pub use tokens_import::{
+    import_tokens_auto, import_tokens_from_css, import_tokens_from_json, parse_css_color,
+};
 
 #[cfg(test)]
 mod tests {

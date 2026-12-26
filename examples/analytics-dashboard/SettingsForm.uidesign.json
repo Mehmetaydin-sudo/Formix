@@ -1,0 +1,69 @@
+{
+  "schema_version": 2,
+  "name": "DashboardSettingsForm",
+  "grid_size": 8.0,
+  "snap_to_grid": true,
+  "tokens": {
+    "primary_color": [59, 130, 246],
+    "surface_color": [17, 24, 39],
+    "text_color": [249, 250, 251],
+    "accent_color": [16, 185, 129],
+    "danger_color": [239, 68, 68],
+    "font_family": "Inter, Segoe UI, sans-serif",
+    "font_size_base": 14.0,
+    "border_radius": 8.0,
+    "spacing_unit": 12.0
+  },
+  "root": {
+    "id": "settings_window",
+    "type": "Window",
+    "x": 0.0,
+    "y": 0.0,
+    "width": 560.0,
+    "height": 360.0,
+    "text": "Dashboard Settings",
+    "children": [
+      {
+        "id": "lbl_heading",
+        "type": "Label",
+        "x": 24.0,
+        "y": 24.0,
+        "width": 320.0,
+        "height": 28.0,
+        "text": "Telemetry & Alert Preferences"
+      },
+      {
+        "id": "cmb_region",
+        "type": "ComboBox",
+        "x": 24.0,
+        "y": 68.0,
+        "width": 260.0,
+        "height": 32.0,
+        "items": ["eu-central-1", "us-east-1", "ap-northeast-1"]
+      },
+      {
+        "id": "chk_alerts",
+        "type": "CheckBox",
+        "x": 24.0,
+        "y": 116.0,
+        "width": 280.0,
+        "height": 28.0,
+        "text": "Enable anomaly email alerts",
+        "checked": true
+      },
+      {
+        "id": "btn_back",
+        "type": "Button",
+        "x": 24.0,
+        "y": 296.0,
+        "width": 160.0,
+        "height": 34.0,
+        "text": "<- Back to Dashboard",
+        "navigate_to": "MainForm",
+        "events": {
+          "on_click": "on_back_to_dashboard"
+        }
+      }
+    ]
+  }
+}

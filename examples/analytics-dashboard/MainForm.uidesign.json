@@ -1,0 +1,195 @@
+{
+  "schema_version": 2,
+  "name": "AnalyticsDashboardForm",
+  "grid_size": 8.0,
+  "snap_to_grid": true,
+  "tokens": {
+    "primary_color": [59, 130, 246],
+    "surface_color": [17, 24, 39],
+    "text_color": [249, 250, 251],
+    "accent_color": [16, 185, 129],
+    "danger_color": [239, 68, 68],
+    "font_family": "Inter, Segoe UI, sans-serif",
+    "font_size_base": 14.0,
+    "border_radius": 8.0,
+    "spacing_unit": 12.0
+  },
+  "model_fields": [
+    {
+      "name": "search_query",
+      "field_type": "String",
+      "default_value": ""
+    },
+    {
+      "name": "auto_refresh",
+      "field_type": "Bool",
+      "default_value": "true"
+    }
+  ],
+  "i18n_strings": {
+    "en": {
+      "title": "Revenue & Telemetry Dashboard",
+      "settings": "Dashboard Settings"
+    },
+    "tr": {
+      "title": "Gelir ve Telemetri Paneli",
+      "settings": "Panel Ayarları"
+    }
+  },
+  "root": {
+    "id": "main_window",
+    "type": "Window",
+    "x": 0.0,
+    "y": 0.0,
+    "width": 920.0,
+    "height": 600.0,
+    "text": "Formix Analytics Dashboard",
+    "children": [
+      {
+        "id": "card_kpi_mrr",
+        "type": "Card",
+        "x": 16.0,
+        "y": 16.0,
+        "width": 280.0,
+        "height": 112.0,
+        "text": "Monthly Recurring Revenue",
+        "children": [
+          {
+            "id": "ico_mrr",
+            "type": "Icon",
+            "x": 16.0,
+            "y": 40.0,
+            "width": 28.0,
+            "height": 28.0,
+            "icon_name": "trending-up"
+          },
+          {
+            "id": "lbl_mrr_val",
+            "type": "Label",
+            "x": 56.0,
+            "y": 42.0,
+            "width": 200.0,
+            "height": 28.0,
+            "text": "$128,400 (+14.2%)"
+          }
+        ]
+      },
+      {
+        "id": "card_kpi_users",
+        "type": "Card",
+        "x": 312.0,
+        "y": 16.0,
+        "width": 280.0,
+        "height": 112.0,
+        "text": "Active Workspaces",
+        "children": [
+          {
+            "id": "ico_users",
+            "type": "Icon",
+            "x": 16.0,
+            "y": 40.0,
+            "width": 28.0,
+            "height": 28.0,
+            "icon_name": "users"
+          },
+          {
+            "id": "lbl_users_val",
+            "type": "Label",
+            "x": 56.0,
+            "y": 42.0,
+            "width": 200.0,
+            "height": 28.0,
+            "text": "4,892 online"
+          }
+        ]
+      },
+      {
+        "id": "card_actions",
+        "type": "Card",
+        "x": 608.0,
+        "y": 16.0,
+        "width": 296.0,
+        "height": 112.0,
+        "text": "Quick Controls",
+        "children": [
+          {
+            "id": "tgl_refresh",
+            "type": "ToggleSwitch",
+            "x": 16.0,
+            "y": 36.0,
+            "width": 168.0,
+            "height": 28.0,
+            "text": "Auto Refresh",
+            "checked": true,
+            "bind_field": "auto_refresh"
+          },
+          {
+            "id": "btn_settings",
+            "type": "Button",
+            "x": 16.0,
+            "y": 72.0,
+            "width": 148.0,
+            "height": 28.0,
+            "text": "Settings ->",
+            "navigate_to": "SettingsForm",
+            "events": {
+              "on_click": "on_open_settings"
+            }
+          }
+        ]
+      },
+      {
+        "id": "txt_filter",
+        "type": "TextBox",
+        "x": 16.0,
+        "y": 144.0,
+        "width": 320.0,
+        "height": 32.0,
+        "placeholder": "Filter accounts or regions...",
+        "accessible_name": "Search Filter",
+        "bind_field": "search_query",
+        "events": {
+          "on_text_changed": "on_filter_changed"
+        }
+      },
+      {
+        "id": "cht_revenue",
+        "type": "Chart",
+        "x": 16.0,
+        "y": 192.0,
+        "width": 432.0,
+        "height": 360.0,
+        "text": "Quarterly Revenue (k$)",
+        "chart_kind": "Bar",
+        "items": ["Q1:84", "Q2:98", "Q3:112", "Q4:128"]
+      },
+      {
+        "id": "tbl_accounts",
+        "type": "DataGrid",
+        "x": 464.0,
+        "y": 192.0,
+        "width": 440.0,
+        "height": 360.0,
+        "text": "Top Enterprise Accounts",
+        "columns": ["Account", "Plan", "MRR", "Status"],
+        "rows": [
+          ["Acme Robotics", "Enterprise", "$18,500", "Healthy"],
+          ["Northstar Cloud", "Scale", "$12,200", "Healthy"],
+          ["Bosphorus Labs", "Enterprise", "$9,800", "Expanding"]
+        ],
+        "events": {
+          "on_selection_changed": "on_account_selected"
+        }
+      },
+      {
+        "id": "sts_dashboard",
+        "type": "StatusBar",
+        "x": 0.0,
+        "y": 572.0,
+        "width": 920.0,
+        "height": 28.0,
+        "text": "Connected to telemetry stream — All regions nominal"
+      }
+    ]
+  }
+}

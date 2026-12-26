@@ -2,7 +2,7 @@
 
 [![CI](https://github.com/Mehmetaydin-sudo/Formix/actions/workflows/ci.yml/badge.svg)](https://github.com/Mehmetaydin-sudo/Formix/actions/workflows/ci.yml)
 [![Release](https://github.com/Mehmetaydin-sudo/Formix/actions/workflows/release.yml/badge.svg)](https://github.com/Mehmetaydin-sudo/Formix/actions/workflows/release.yml)
-[![Version](https://img.shields.io/badge/Version-v1.5.0-brightgreen.svg)](CHANGELOG.md)
+[![Version](https://img.shields.io/badge/Version-v1.6.0-brightgreen.svg)](CHANGELOG.md)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 [![Rust](https://img.shields.io/badge/Built%20with-Rust-orange.svg)](https://www.rust-lang.org/)
 
@@ -30,7 +30,7 @@ Built for **Windows 10/11**, **Linux (Wayland-first with X11 support)**, and **m
   * **32 categorized controls** across *Layout & Containers* (`Panel`, `StackPanel`, `Grid`, `GroupBox`, `ScrollViewer`, `TabControl`, `Card`, `MenuBar`, `ToolBar`), *Buttons & Actions* (`Button`, `ToggleButton`, `LinkButton`), *Inputs & Selection* (`TextBox`, `TextArea`, `PasswordBox`, `NumericUpDown`, `CheckBox`, `RadioButton`, `ToggleSwitch`, `ComboBox`, `DatePicker`), and *Display & Data* (`Label`, `Image`, `Icon`, `Separator`, `Slider`, `ProgressBar`, `ListBox`, `DataGrid`, `Chart`, `TreeView`, `StatusBar`).
   * **✨ AI Prompt-to-Form, Iterative Refinement & Vision Image-to-Form** (works offline in English & Turkish, or connects to local **Ollama**, **Google Gemini**, or **OpenAI** APIs), **▶ Instant Live Preview** with validation & live data model inspector, **Linked Master Components** (`.formix-components.json` with one-click instance sync), **Multi-Form Routing (`navigate_to`)**, **Form-Level i18n String Tables**, **Responsive Breakpoint Rules**, **Static Design Audit**, **Multi-Format Reverse Importer (HTML / Qt `.ui` / Avalonia & WPF XAML)**, SVG/Markdown spec export, Undo/Redo, and Document Outline.
 * **Multi-Language Safe Code Generation (`ide-codegen` + `formix-cli`):**
-  * **8 built-in generators** behind an extensible `CodeGenerator` trait:
+  * **9 built-in generators** behind an extensible `CodeGenerator` trait:
     * **C# (Avalonia UI):** `FormName.designer.cs` + protected `FormName.cs`
     * **C++ (GTK4):** `form_name_ui.hpp` + protected `form_name.cpp`
     * **Python (PySide6 / Qt6):** `main_form_ui.py` + protected `main_form.py`
@@ -38,9 +38,10 @@ Built for **Windows 10/11**, **Linux (Wayland-first with X11 support)**, and **m
     * **Rust (`Slint`):** `ui/main_form.slint` + protected `src/main_form.rs`
     * **Web (`HTML5 / CSS3 / JS`):** `main_form.html` + protected `main_form.js`
     * **React + Tailwind (`TSX`):** `src/MainFormView.tsx` + protected `src/MainForm.tsx`
+    * **Svelte 5 + Tailwind (`.svelte`):** `src/MainFormView.svelte` + protected `src/MainFormHandlers.ts`
     * **Flutter (`Dart / Material 3`):** `lib/main_form_view.dart` + protected `lib/main_form.dart`
     * **External CLI Plugins (`plugins/*.toml`):** Ships with a ready-to-use **Vue 3** starter plugin; add SwiftUI, Jetpack Compose, or any custom target in any language ([Plugin API](docs/PLUGIN_API.md)).
-  * **Headless `formix-cli` binary:** Run `formix-cli generate`, `validate`, `export`, `import`, `targets`, and `doctor` directly from CI/CD pipelines or external editors.
+  * **Headless `formix-cli` binary:** Run `formix-cli generate`, `validate`, `export`, `import`, `tokens`, `targets`, and `doctor` directly from CI/CD pipelines or external editors.
   * **AI Code Assistant, Toolchain Doctor & Test Runner (`Ctrl+Shift+T`):** Built-in **Toolchain Doctor** modal detects installed SDKs/LSPs/DAPs, **clickable `file:line` error links** in Build/Test output, **AI Fix Diagnostic / Handler Helper** in the editor, and **✨ AI Commit Message** generation in the Git panel.
   * Strictly separates auto-generated designer files from user logic — existing user files are **never overwritten**.
   * **Visual Studio Double-Click Shortcut:** double-clicking a control auto-binds its primary event, regenerates code, and opens your user code file in a tab.
@@ -70,7 +71,7 @@ Built for **Windows 10/11**, **Linux (Wayland-first with X11 support)**, and **m
 
 ```text
 Formix/
-├── profiles/                # Data-driven TOML profiles (c, cpp, csharp, flutter, python, react, rust, slint, web)
+├── profiles/                # Data-driven TOML profiles (c, cpp, csharp, flutter, python, react, rust, slint, svelte, web)
 ├── plugins/                 # External CLI codegen plugins (includes vue3-starter)
 ├── scripts/                 # One-line Windows (.ps1), Linux (.sh) & macOS (.sh) installers
 ├── packaging/               # Arch Linux AUR, Windows Winget, Homebrew & .desktop manifests
@@ -83,8 +84,8 @@ Formix/
     ├── ide-git/             # Async Git CLI client (status, diff, gutter markers, branch, stash, blame)
     ├── ide-runner/          # Build/Run/Test auto-detection, VT screen buffer, multi-tab PTY terminal
     ├── ide-designer/        # FormDesign IR, 32 widgets, DataGrid/Chart/Card/Icon, i18n, routing, HTML/Qt/XAML import
-    ├── ide-codegen/         # CodeGenerator trait, 8 built-in targets + CLI plugin loader
-    ├── ide-cli/             # Headless `formix-cli` binary (generate, validate, export, import, targets, doctor)
+    ├── ide-codegen/         # CodeGenerator trait, 9 built-in targets + CLI plugin loader
+    ├── ide-cli/             # Headless `formix-cli` binary (generate, validate, export, import, tokens, targets, doctor)
     └── ide-ui/              # eframe/egui desktop shell, Split View, Live Preview, AI Assistant & modals
 ```
 
@@ -107,6 +108,7 @@ Formix/
 - [x] **`v1.3.0`:** **Native Formix App Icon** (Windows/Linux/macOS), **React+Tailwind (TSX) & Rust Slint** (7 built-in targets), **HTML → `.uidesign.json` Reverse Importer**, **External CLI Codegen Plugin API**, **Data Binding (`bind_field`)**, **`examples/` Gallery**, and **automated multi-PM hash sync**.
 - [x] **`v1.4.0`:** **End-to-End Data Binding, Validation & Design Tokens** across all **8 built-in targets (adding Flutter / Dart Material 3)**, **Vue 3 starter CLI plugin**, **Iterative AI Refinement & Vision Image-to-Form**, **SVG/Markdown Export**, **Tab Order / Lock / Hide**, **13-language highlighting**, **Multi-Cursor (`Ctrl+D`)**, **Git Gutter & Code Minimap**, **Multi-Tab Terminal**, **LSP References/Code Actions & DAP Watch/Conditional Breakpoints**, and **Crash Recovery**.
 - [x] **`v1.5.0`:** **Headless `formix-cli`** (`generate`, `validate`, `export`, `import`, `targets`, `doctor`), **32 Designer Controls** adding **`DataGrid`**, **`Chart`** (Bar/Line/Pie), **`Card`**, and **`Icon`** across all 8 targets, **Multi-Format Reverse Importer** (**HTML + Qt `.ui` XML + Avalonia/WPF XAML**), **Multi-Form Routing (`navigate_to`)**, **Form-Level i18n String Tables**, **Linked Master Component Sync**, **Static Form Design Audit**, **Toolchain Doctor Modal**, **Project Test Runner (`Ctrl+Shift+T`)**, **Clickable `file:line` Output Links**, **AI Code Assistant**, and **AI Git Commit Message Generator**.
+- [x] **`v1.6.0`:** **Svelte 5 + TypeScript + Tailwind CSS (`svelte_tailwind`)** 9th built-in target (Runes `$state`/`$props`, all 32 widgets, `ProjectTemplateKind::SvelteTailwind`, `profiles/svelte.toml`), **Interactive Multi-Form Live Preview Navigation** (`navigate_to` route resolution, breadcrumb trail & `← Back` stack), **Design Tokens Importer** (CSS Custom Properties + W3C DTCG / Figma Tokens Studio JSON + `formix-cli tokens`), **`examples/analytics-dashboard`** multi-form v1.5+ gallery, deep UI/designer modularization (`app/*`, `designer/*`, `document/*`, `editor/*`, `inspector/*`, `worker/*`), and **110+ automated tests**.
 
 ---
 
@@ -175,7 +177,7 @@ curl -fsSL https://raw.githubusercontent.com/Mehmetaydin-sudo/Formix/main/script
 
 ## Documentation & Contributing
 
-* **Release History:** See [`CHANGELOG.md`](CHANGELOG.md) for detailed release notes across all versions (`v0.1.0-alpha` → `v1.5.0`).
+* **Release History:** See [`CHANGELOG.md`](CHANGELOG.md) for detailed release notes across all versions (`v0.1.0-alpha` → `v1.6.0`).
 * **Website & Docs:** https://mehmetaydin-sudo.github.io/Formix/ ([`docs/site/index.html`](docs/site/index.html))
 * **Examples Gallery:** [`examples/`](examples/README.md) (Calculator, Todo Manager, System Monitor)
 * **External CLI Plugins:** [`docs/PLUGIN_API.md`](docs/PLUGIN_API.md)

@@ -112,6 +112,13 @@ pub fn template_display_and_desc(
                 ".uidesign.json dosyasından üretilen Vite + React + TypeScript + Tailwind CSS uygulaması",
             ),
         ),
+        ProjectTemplateKind::SvelteTailwind => (
+            lang.t("Svelte 5 + Tailwind Web App (.svelte)", "Svelte 5 + Tailwind Web Uygulaması (.svelte)"),
+            lang.t(
+                "Vite + Svelte 5 (Runes) + TypeScript + Tailwind CSS app from .uidesign.json",
+                ".uidesign.json dosyasından Vite + Svelte 5 (Runes) + TypeScript + Tailwind CSS uygulaması",
+            ),
+        ),
         ProjectTemplateKind::FlutterDart => (
             lang.t("Flutter App (Dart / Material 3)", "Flutter Uygulaması (Dart / Material 3)"),
             lang.t(

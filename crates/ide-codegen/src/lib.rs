@@ -7,6 +7,7 @@ pub mod python_pyside6;
 pub mod react_tailwind;
 pub mod rust_egui;
 pub mod rust_slint;
+pub mod svelte_tailwind;
 pub mod templates;
 pub mod util;
 pub mod web_html;
@@ -21,6 +22,7 @@ pub use python_pyside6::PythonPySide6Generator;
 pub use react_tailwind::ReactTailwindGenerator;
 pub use rust_egui::RustEguiGenerator;
 pub use rust_slint::RustSlintGenerator;
+pub use svelte_tailwind::SvelteTailwindGenerator;
 pub use templates::{
     create_project_from_template, sanitize_project_name, CreatedProject, ProjectTemplateKind,
 };
@@ -82,6 +84,7 @@ impl CodegenRegistry {
         reg.register(Box::new(RustSlintGenerator));
         reg.register(Box::new(WebHtmlGenerator));
         reg.register(Box::new(ReactTailwindGenerator));
+        reg.register(Box::new(SvelteTailwindGenerator));
         reg.register(Box::new(FlutterDartGenerator));
         reg
     }
@@ -850,13 +853,14 @@ void g_object_unref(void*);
         let _ = fs::remove_file(created.project_dir.join("src/main_form.rs"));
         let reg = CodegenRegistry::with_builtin_generators();
 
-        // Verify all 8 targets generate cleanly for all 32 toolbox widgets.
+        // Verify all 9 targets generate cleanly for all 32 toolbox widgets.
         for target in [
             "csharp_avalonia",
             "cpp_gtk4",
             "python_pyside6",
             "web_html",
             "react_tailwind",
+            "svelte_tailwind",
             "rust_slint",
             "rust_egui",
             "flutter_dart",
@@ -920,7 +924,7 @@ void g_object_unref(void*);
         }
 
         let reg = CodegenRegistry::with_builtin_generators();
-        assert_eq!(reg.available_targets().len(), 8);
+        assert_eq!(reg.available_targets().len(), 9);
 
         let cs = reg
             .generate("csharp_avalonia", &form, "LoginForm")
@@ -988,6 +992,27 @@ void g_object_unref(void*);
             .content
             .contains("export const LoginFormTokens"));
 
+        let svelte = reg
+            .generate("svelte_tailwind", &form, "LoginForm")
+            .expect("svelte_tailwind");
+        assert_eq!(
+            svelte.designer_file.relative_path,
+            PathBuf::from("src/LoginFormView.svelte")
+        );
+        assert!(svelte
+            .designer_file
+            .content
+            .contains("$state<LoginFormModel>"));
+        assert!(svelte
+            .designer_file
+            .content
+            .contains("export const LoginFormTokens"));
+        assert!(svelte.designer_file.content.contains("validateForm()"));
+        assert!(svelte
+            .user_stub_file
+            .content
+            .contains("createLoginFormHandlers"));
+
         let flutter = reg
             .generate("flutter_dart", &form, "LoginForm")
             .expect("flutter_dart");
@@ -1038,6 +1063,7 @@ void g_object_unref(void*);
             "rust_slint",
             "web_html",
             "react_tailwind",
+            "svelte_tailwind",
             "flutter_dart",
         ] {
             let out = reg
@@ -1048,5 +1074,31 @@ void g_object_unref(void*);
                 "empty designer file for {target}"
             );
         }
+
+        // Verify Svelte 5 + Tailwind project template scaffolding
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0);
+        let svelte_root = std::env::temp_dir().join(format!("formix_svelte_tpl_{nanos}"));
+        let _ = fs::create_dir_all(&svelte_root);
+        let created = create_project_from_template(
+            &svelte_root,
+            "SvelteDash",
+            ProjectTemplateKind::SvelteTailwind,
+        )
+        .expect("scaffold svelte project");
+        assert!(created.project_dir.join("package.json").is_file());
+        assert!(created.project_dir.join("vite.config.ts").is_file());
+        assert!(created.project_dir.join("src/App.svelte").is_file());
+        assert!(created
+            .project_dir
+            .join("src/MainFormView.svelte")
+            .is_file());
+        assert!(created
+            .project_dir
+            .join("src/MainFormHandlers.ts")
+            .is_file());
+        let _ = fs::remove_dir_all(&svelte_root);
     }
 }

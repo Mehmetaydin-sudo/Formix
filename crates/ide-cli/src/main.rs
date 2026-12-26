@@ -5,6 +5,7 @@
 //! - `validate <form.uidesign.json> [--json]`
 //! - `export <form.uidesign.json> --format svg|md [--out <file>]`
 //! - `import <file.html|file.ui|file.axaml> [--name <FormName>] [--out <file.uidesign.json>]`
+//! - `tokens <tokens.css|tokens.json> --form <form.uidesign.json> [--out <out.uidesign.json>]`
 //! - `targets [--plugins <dir>] [--json]`
 //! - `doctor [--json]`
 
@@ -12,8 +13,8 @@ use anyhow::{bail, Context, Result};
 use ide_codegen::{discover_cli_plugins, write_generated_files, CodegenRegistry};
 use ide_core::{run_toolchain_doctor, CURRENT_VERSION};
 use ide_designer::{
-    export_design_to_markdown, export_design_to_svg, import_ui_auto, DesignAuditSeverity,
-    FormDesign,
+    export_design_to_markdown, export_design_to_svg, import_tokens_auto, import_ui_auto,
+    DesignAuditSeverity, FormDesign,
 };
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -48,6 +49,7 @@ pub fn run_cli(args: &[String]) -> Result<String> {
         "generate" => cmd_generate(&args[1..]),
         "export" => cmd_export(&args[1..]),
         "import" => cmd_import(&args[1..]),
+        "tokens" => cmd_tokens(&args[1..]),
         other => bail!("unknown command '{other}'. Run `formix-cli --help` for usage."),
     }
 }
@@ -60,6 +62,7 @@ USAGE:\n\
   formix-cli validate <form.uidesign.json> [--json]\n\
   formix-cli export <form.uidesign.json> --format <svg|md> [--out <file>]\n\
   formix-cli import <input.html|.ui|.axaml> [--name <FormName>] [--out <form.uidesign.json>]\n\
+  formix-cli tokens <tokens.css|tokens.json> --form <form.uidesign.json> [--out <out.uidesign.json>]\n\
   formix-cli targets [--plugins <dir>] [--json]\n\
   formix-cli doctor [--json]\n"
     )
@@ -302,6 +305,32 @@ fn cmd_import(args: &[String]) -> Result<String> {
     }
 }
 
+fn cmd_tokens(args: &[String]) -> Result<String> {
+    let Some(token_file) = find_positional_arg(args, &["--form", "--out"]) else {
+        bail!("missing <tokens.css|tokens.json> argument");
+    };
+    let form_file = find_flag_value(args, "--form")
+        .ok_or_else(|| anyhow::anyhow!("missing required `--form <form.uidesign.json>` option"))?;
+    let raw_tokens = fs::read_to_string(&token_file)
+        .with_context(|| format!("failed to read token file '{token_file}'"))?;
+    let mut form = load_form(Path::new(&form_file))?;
+    let (updated_tokens, detected, count) = import_tokens_auto(&raw_tokens, &form.tokens)?;
+    form.tokens = updated_tokens;
+    let out_path = find_flag_value(args, "--out")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from(&form_file));
+    if let Some(parent) = out_path.parent() {
+        if !parent.as_os_str().is_empty() {
+            fs::create_dir_all(parent)?;
+        }
+    }
+    fs::write(&out_path, form.to_json_pretty()?)?;
+    Ok(format!(
+        "Applied {count} token(s) from {detected} -> {}",
+        out_path.display()
+    ))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -406,15 +435,40 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("formix_cli_flags_{nanos}"));
         fs::create_dir_all(&dir).expect("mkdir");
 
-        // targets --json returns all 8 built-in targets as JSON array
+        // targets --json returns all 9 built-in targets as JSON array
         let targets_json = run_cli(&["targets".into(), "--json".into()]).expect("targets --json");
         let parsed: serde_json::Value = serde_json::from_str(&targets_json).expect("valid json");
         let arr = parsed.as_array().expect("json array");
-        assert!(arr.len() >= 8);
+        assert!(arr.len() >= 9);
+        assert!(targets_json.contains("svelte_tailwind"));
 
+        // tokens subcommand applies CSS custom properties onto a form
+        let css_path = dir.join("brand.css");
+        fs::write(
+            &css_path,
+            ":root { --primary: #2563EB; --border-radius: 12px; }",
+        )
+        .expect("write css");
         let form = build_form_template(FormTemplateKind::LoginForm, "FlagOrderForm");
         let form_path = dir.join("FlagOrderForm.uidesign.json");
         fs::write(&form_path, form.to_json_pretty().expect("json")).expect("write");
+
+        let themed_path = dir.join("ThemedForm.uidesign.json");
+        let tok_out = run_cli(&[
+            "tokens".into(),
+            "--form".into(),
+            form_path.display().to_string(),
+            "--out".into(),
+            themed_path.display().to_string(),
+            css_path.display().to_string(),
+        ])
+        .expect("tokens css");
+        assert!(tok_out.contains("CSS Variables"));
+        let themed_loaded =
+            FormDesign::from_json(&fs::read_to_string(&themed_path).expect("read themed"))
+                .expect("parse themed");
+        assert_eq!(themed_loaded.tokens.primary_color, [37, 99, 235]);
+        assert!((themed_loaded.tokens.border_radius - 12.0).abs() < 0.01);
 
         // validate --json <file> (flag before positional)
         let val_json = run_cli(&[
@@ -550,6 +604,8 @@ mod tests {
             .join("..")
             .join("..");
         let examples = [
+            "examples/analytics-dashboard/MainForm.uidesign.json",
+            "examples/analytics-dashboard/SettingsForm.uidesign.json",
             "examples/calculator/MainForm.uidesign.json",
             "examples/system-monitor/MainForm.uidesign.json",
             "examples/todo-manager/MainForm.uidesign.json",

@@ -1,0 +1,9 @@
+name = "Svelte 5 + Tailwind"
+extensions = [".svelte"]
+treesitter_grammar = "html"
+lsp_command = "svelteserver"
+lsp_args = ["--stdio"]
+build_command = "npm run build"
+run_command = "npm run dev"
+supports_designer = true
+codegen_target = "svelte_tailwind"

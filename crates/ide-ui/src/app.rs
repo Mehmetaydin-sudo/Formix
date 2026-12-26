@@ -1585,9 +1585,16 @@ impl eframe::App for FormixApp {
             }
         }
         if let Some(doc) = &self.designer_doc {
+            let workspace_forms: Vec<PathBuf> = self
+                .indexed_files
+                .iter()
+                .filter(|f| is_uidesign_file(&f.path))
+                .map(|f| f.path.clone())
+                .collect();
             render_live_preview_window(
                 ctx,
                 &doc.design,
+                &workspace_forms,
                 &mut self.live_preview,
                 self.settings.language,
             );

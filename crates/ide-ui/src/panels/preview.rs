@@ -2,8 +2,10 @@ use egui::{Color32, CornerRadius, RichText, ScrollArea, Ui};
 use ide_core::UiLanguage;
 use ide_designer::{FormDesign, Orientation, WidgetKind, WidgetNode};
 use std::collections::HashMap;
+use std::path::{Path, PathBuf};
 
-/// Runtime state powering Formix's instant zero-compile Live Preview window.
+/// Runtime state powering Formix's instant zero-compile Live Preview window
+/// (including interactive multi-form `navigate_to` routing & Back stack).
 #[derive(Debug, Default)]
 pub struct LivePreviewState {
     pub open: bool,
@@ -14,11 +16,22 @@ pub struct LivePreviewState {
     event_log: Vec<String>,
     validation_errors: Vec<String>,
     validation_checked: bool,
+    nav_stack: Vec<FormDesign>,
+    active_override: Option<FormDesign>,
+    pending_navigate: Option<String>,
 }
 
 impl LivePreviewState {
     /// Resets interactive widget values from the current `FormDesign` and opens the preview.
     pub fn open_for(&mut self, design: &FormDesign) {
+        self.nav_stack.clear();
+        self.active_override = None;
+        self.pending_navigate = None;
+        self.reset_runtime_for(design);
+        self.open = true;
+    }
+
+    fn reset_runtime_for(&mut self, design: &FormDesign) {
         self.texts.clear();
         self.bools.clear();
         self.numbers.clear();
@@ -27,7 +40,18 @@ impl LivePreviewState {
         self.validation_errors.clear();
         self.validation_checked = false;
         self.seed_recursive(&design.root);
-        self.open = true;
+    }
+
+    fn trigger_navigation(&mut self, widget_id: &str, route: &str) {
+        let clean = route.trim();
+        if !clean.is_empty() {
+            self.event_log
+                .push(format!("↪ {widget_id}.navigate_to → {clean}"));
+            if self.event_log.len() > 25 {
+                self.event_log.remove(0);
+            }
+            self.pending_navigate = Some(clean.to_string());
+        }
     }
 
     fn run_validation(&mut self, design: &FormDesign) {
@@ -146,13 +170,19 @@ impl LivePreviewState {
 
 pub fn render_live_preview_window(
     ctx: &egui::Context,
-    design: &FormDesign,
+    base_design: &FormDesign,
+    workspace_forms: &[PathBuf],
     state: &mut LivePreviewState,
     lang: UiLanguage,
 ) {
     if !state.open {
         return;
     }
+
+    let design = state
+        .active_override
+        .clone()
+        .unwrap_or_else(|| base_design.clone());
 
     let title = format!(
         "▶ {} — {}",
@@ -166,6 +196,7 @@ pub fn render_live_preview_window(
 
     let mut keep_open = state.open;
     let mut reset_requested = false;
+    let mut go_back_requested = false;
 
     egui::Window::new(title)
         .open(&mut keep_open)
@@ -176,14 +207,32 @@ pub fn render_live_preview_window(
         ])
         .show(ctx, |ui| {
             ui.horizontal(|ui| {
-                ui.label(
-                    RichText::new(lang.t(
-                        "Interactive runtime preview — click, type, toggle & test events live.",
-                        "Etkileşimli önizleme — tıklayın, yazın ve olayları canlı test edin.",
-                    ))
-                    .small()
-                    .weak(),
-                );
+                if !state.nav_stack.is_empty() {
+                    if ui.small_button(lang.t("← Back", "← Geri")).clicked() {
+                        go_back_requested = true;
+                    }
+                    let trail: Vec<&str> = state
+                        .nav_stack
+                        .iter()
+                        .map(|f| f.name.as_str())
+                        .chain(std::iter::once(design.name.as_str()))
+                        .collect();
+                    ui.label(
+                        RichText::new(trail.join(" › "))
+                            .small()
+                            .strong()
+                            .color(Color32::from_rgb(96, 165, 250)),
+                    );
+                } else {
+                    ui.label(
+                        RichText::new(lang.t(
+                            "Interactive runtime preview — click, type, toggle & test events live.",
+                            "Etkileşimli önizleme — tıklayın, yazın ve olayları canlı test edin.",
+                        ))
+                        .small()
+                        .weak(),
+                    );
+                }
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     if ui.small_button(lang.t("Reset", "Sıfırla")).clicked() {
                         reset_requested = true;
@@ -192,7 +241,7 @@ pub fn render_live_preview_window(
                         .small_button(lang.t("✓ Validate", "✓ Doğrula"))
                         .clicked()
                     {
-                        state.run_validation(design);
+                        state.run_validation(&design);
                     }
                 });
             });
@@ -292,9 +341,86 @@ pub fn render_live_preview_window(
         });
 
     state.open = keep_open;
-    if reset_requested {
-        state.open_for(design);
+    if go_back_requested {
+        if let Some(prev) = state.nav_stack.pop() {
+            let is_root = state.nav_stack.is_empty() && prev.name == base_design.name;
+            state.reset_runtime_for(&prev);
+            state.active_override = if is_root { None } else { Some(prev) };
+        }
+    } else if let Some(route) = state.pending_navigate.take() {
+        if let Some(target_path) = resolve_preview_route(&route, workspace_forms) {
+            match std::fs::read_to_string(&target_path)
+                .ok()
+                .and_then(|raw| FormDesign::from_json(&raw).ok())
+            {
+                Some(next_form) => {
+                    state.nav_stack.push(design.clone());
+                    state.reset_runtime_for(&next_form);
+                    state
+                        .event_log
+                        .push(format!("✓ Navigated → {}", next_form.name));
+                    state.active_override = Some(next_form);
+                }
+                None => {
+                    state
+                        .event_log
+                        .push(format!("⚠ Failed to load form '{}'", target_path.display()));
+                }
+            }
+        } else {
+            state.event_log.push(format!(
+                "⚠ Route '{route}' not found in workspace (.uidesign.json)"
+            ));
+        }
+    } else if reset_requested {
+        state.open_for(base_design);
     }
+}
+
+/// Resolves a `navigate_to` route (e.g. `"SettingsForm"`, `"modal:SettingsForm"`, or `"SettingsForm.uidesign.json"`)
+/// to a matching `.uidesign.json` file in the workspace.
+pub fn resolve_preview_route(route: &str, workspace_forms: &[PathBuf]) -> Option<PathBuf> {
+    let clean = route
+        .trim()
+        .strip_prefix("modal:")
+        .unwrap_or(route.trim())
+        .trim_end_matches(".uidesign.json")
+        .to_ascii_lowercase();
+    if clean.is_empty() {
+        return None;
+    }
+
+    // 1. Fast match by filename stem (e.g. `SettingsForm.uidesign.json` -> `settingsform`)
+    for path in workspace_forms {
+        if let Some(stem) = form_file_stem(path) {
+            if stem == clean {
+                return Some(path.clone());
+            }
+        }
+    }
+
+    // 2. Fallback match by `FormDesign.name` inside workspace forms
+    for path in workspace_forms {
+        if let Ok(raw) = std::fs::read_to_string(path) {
+            if let Ok(form) = FormDesign::from_json(&raw) {
+                if form.name.to_ascii_lowercase() == clean {
+                    return Some(path.clone());
+                }
+            }
+        }
+    }
+    None
+}
+
+fn form_file_stem(path: &Path) -> Option<String> {
+    let name = path.file_name()?.to_str()?;
+    let lower = name.to_ascii_lowercase();
+    Some(
+        lower
+            .strip_suffix(".uidesign.json")
+            .unwrap_or(&lower)
+            .to_string(),
+    )
 }
 
 fn render_preview_widget(ui: &mut Ui, node: &WidgetNode, state: &mut LivePreviewState) {
@@ -428,6 +554,9 @@ fn render_preview_widget(ui: &mut Ui, node: &WidgetNode, state: &mut LivePreview
                 .clicked()
             {
                 state.push_event(&node.id, "on_click", node.events.get("on_click"));
+                if !node.navigate_to.trim().is_empty() {
+                    state.trigger_navigation(&node.id, &node.navigate_to);
+                }
             }
         }
         WidgetKind::ToggleButton => {
@@ -450,6 +579,9 @@ fn render_preview_widget(ui: &mut Ui, node: &WidgetNode, state: &mut LivePreview
         WidgetKind::LinkButton => {
             if ui.link(&node.text).clicked() {
                 state.push_event(&node.id, "on_click", node.events.get("on_click"));
+                if !node.navigate_to.trim().is_empty() {
+                    state.trigger_navigation(&node.id, &node.navigate_to);
+                }
             }
         }
         WidgetKind::TextBox => {
@@ -817,4 +949,31 @@ fn render_preview_widget(ui: &mut Ui, node: &WidgetNode, state: &mut LivePreview
             });
         }
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn resolves_preview_routes_by_stem_modal_prefix_and_case_insensitive() {
+        let forms = vec![
+            PathBuf::from("/ws/MainForm.uidesign.json"),
+            PathBuf::from("/ws/sub/SettingsForm.uidesign.json"),
+        ];
+        assert_eq!(
+            resolve_preview_route("SettingsForm", &forms),
+            Some(PathBuf::from("/ws/sub/SettingsForm.uidesign.json"))
+        );
+        assert_eq!(
+            resolve_preview_route("modal:settingsform", &forms),
+            Some(PathBuf::from("/ws/sub/SettingsForm.uidesign.json"))
+        );
+        assert_eq!(
+            resolve_preview_route("MainForm.uidesign.json", &forms),
+            Some(PathBuf::from("/ws/MainForm.uidesign.json"))
+        );
+        assert_eq!(resolve_preview_route("MissingForm", &forms), None);
+        assert_eq!(resolve_preview_route("   ", &forms), None);
+    }
 }

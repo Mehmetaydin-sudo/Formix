@@ -5,6 +5,26 @@ All notable changes to **Formix** are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.6.0] - 2026-12-26
+
+### Added
+- **9th Built-in Codegen Target — Svelte 5 + TypeScript + Tailwind CSS (`ide-codegen`, `profiles/svelte.toml`):**
+  - Added `SvelteTailwindGenerator` (`svelte_tailwind`) emitting modern Svelte 5 Runes (`$state`, `$props`), CSS custom properties from `DesignTokens`, `validateForm()`, `i18n_strings`, `navigate_to` routing, all **32 controls**, and protected user logic stub (`src/<FormName>Handlers.ts`).
+  - Added `ProjectTemplateKind::SvelteTailwind` in the New Project Wizard (`Vite + Svelte 5 + TypeScript + Tailwind CSS`) and `profiles/svelte.toml` (`svelteserver` LSP).
+- **Interactive Multi-Form Live Preview Navigation (`ide-ui`):**
+  - Clicking `Button` or `LinkButton` controls with `navigate_to` inside **Live Preview** now resolves and loads target `.uidesign.json` forms in the workspace with a live breadcrumb trail and `← Back` navigation stack.
+- **Design Tokens / CSS Variables Importer (`ide-designer`, `ide-cli`):**
+  - Added `import_tokens_auto`, `import_tokens_from_css`, and `import_tokens_from_json` supporting CSS Custom Properties (`:root { --primary: ...; }`) and W3C DTCG / Figma Tokens Studio JSON (`$value` / `value`).
+  - Added `formix-cli tokens <tokens.css|tokens.json> --form <form.uidesign.json> [--out <out.uidesign.json>]` and `formix-cli targets --json`.
+- **Analytics Dashboard Multi-Form Example (`examples/analytics-dashboard/`):**
+  - Added `MainForm.uidesign.json` and `SettingsForm.uidesign.json` showcasing `Card`, `Icon`, `Chart`, `DataGrid`, `DesignTokens`, `i18n_strings`, and bidirectional `navigate_to` routing.
+
+### Changed
+- **Deep Architecture Modularization (`ide-ui`, `ide-designer`):**
+  - Split `app.rs` (`app/actions.rs`, `app/events.rs`, `app/modals.rs`), `panels/designer.rs` (`canvas.rs`, `paint.rs`), `panels/editor.rs` (`find.rs`, `layout.rs`), `panels/inspector.rs` (`code_props.rs`), `worker.rs` (`ai_client.rs`, `git_worker.rs`, `highlight.rs`), and `ide-designer/src/document.rs` (`layout.rs`, `tree_ops.rs`).
+- **Expanded Workspace Test Suite & 9-Target E2E Verification:**
+  - Expanded automated coverage across `ide-cli`, `ide-codegen`, `ide-core`, `ide-dap`, `ide-designer`, `ide-fs`, `ide-git`, and `ide-ui`, including `examples/` validation regression tests and 9-target 32-widget E2E verification.
+
 ## [1.5.0] - 2026-12-24
 
 ### Added

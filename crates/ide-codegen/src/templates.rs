@@ -15,11 +15,12 @@ pub enum ProjectTemplateKind {
     RustSlint,
     WebHtml,
     ReactTailwind,
+    SvelteTailwind,
     FlutterDart,
 }
 
 impl ProjectTemplateKind {
-    pub const ALL: [Self; 8] = [
+    pub const ALL: [Self; 9] = [
         Self::CSharpAvalonia,
         Self::CppGtk4,
         Self::PythonPySide6,
@@ -27,6 +28,7 @@ impl ProjectTemplateKind {
         Self::RustSlint,
         Self::WebHtml,
         Self::ReactTailwind,
+        Self::SvelteTailwind,
         Self::FlutterDart,
     ];
 
@@ -39,6 +41,7 @@ impl ProjectTemplateKind {
             Self::RustSlint => "Rust Slint Desktop (Native)",
             Self::WebHtml => "Web App (HTML5 / CSS / JS)",
             Self::ReactTailwind => "React + Tailwind Web App (TSX)",
+            Self::SvelteTailwind => "Svelte 5 + Tailwind Web App (.svelte)",
             Self::FlutterDart => "Flutter Cross-Platform App (Dart)",
         }
     }
@@ -64,6 +67,9 @@ impl ProjectTemplateKind {
             Self::ReactTailwind => {
                 "Modern Vite + React + TypeScript + Tailwind CSS web app from .uidesign.json."
             }
+            Self::SvelteTailwind => {
+                "Modern Vite + Svelte 5 (Runes) + TypeScript + Tailwind CSS web app from .uidesign.json."
+            }
             Self::FlutterDart => {
                 "Material 3 Flutter app for Mobile, Desktop & Web generated from .uidesign.json."
             }
@@ -79,6 +85,7 @@ impl ProjectTemplateKind {
             Self::RustSlint => "rust_slint",
             Self::WebHtml => "web_html",
             Self::ReactTailwind => "react_tailwind",
+            Self::SvelteTailwind => "svelte_tailwind",
             Self::FlutterDart => "flutter_dart",
         }
     }
@@ -150,6 +157,9 @@ pub fn create_project_from_template(
         }
         ProjectTemplateKind::ReactTailwind => {
             write_react_tailwind_project_files(&project_dir, &project_name)?;
+        }
+        ProjectTemplateKind::SvelteTailwind => {
+            write_svelte_tailwind_project_files(&project_dir, &project_name)?;
         }
         ProjectTemplateKind::FlutterDart => {
             write_flutter_dart_project_files(&project_dir, &project_name)?;
@@ -492,6 +502,78 @@ ReactDOM.createRoot(document.getElementById("root")!).render(
     write_file(&project_dir.join("package.json"), &pkg_json)?;
     write_file(&project_dir.join("index.html"), &index_html)?;
     write_file(&src_dir.join("main.tsx"), main_tsx)?;
+    Ok(())
+}
+
+fn write_svelte_tailwind_project_files(
+    project_dir: &Path,
+    project_name: &str,
+) -> Result<(), CodegenError> {
+    let pkg_name = to_snake_case(project_name, "formix_svelte_app").replace('_', "-");
+    let pkg_json = format!(
+        r#"{{
+  "name": "{pkg_name}",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "scripts": {{
+    "dev": "vite",
+    "build": "vite build"
+  }},
+  "devDependencies": {{
+    "@sveltejs/vite-plugin-svelte": "^5.0.0",
+    "svelte": "^5.19.0",
+    "tailwindcss": "^4.0.0",
+    "typescript": "^5.7.0",
+    "vite": "^6.0.0"
+  }}
+}}
+"#
+    );
+    let index_html = format!(
+        r#"<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>{project_name}</title>
+  </head>
+  <body class="bg-slate-950 text-slate-100 p-6">
+    <div id="app"></div>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>
+"#
+    );
+    let vite_config = r#"import { defineConfig } from "vite";
+import { svelte } from "@sveltejs/vite-plugin-svelte";
+
+export default defineConfig({
+  plugins: [svelte()],
+});
+"#;
+    let app_svelte = r#"<script lang="ts">
+  import MainFormView from "./MainFormView.svelte";
+</script>
+
+<MainFormView />
+"#;
+    let main_ts = r#"import { mount } from "svelte";
+import App from "./App.svelte";
+
+const target = document.getElementById("app")!;
+mount(App, { target });
+"#;
+    let src_dir = project_dir.join("src");
+    fs::create_dir_all(&src_dir).map_err(|source| CodegenError::CreateDir {
+        path: src_dir.clone(),
+        source,
+    })?;
+    write_file(&project_dir.join("package.json"), &pkg_json)?;
+    write_file(&project_dir.join("index.html"), &index_html)?;
+    write_file(&project_dir.join("vite.config.ts"), vite_config)?;
+    write_file(&src_dir.join("App.svelte"), app_svelte)?;
+    write_file(&src_dir.join("main.ts"), main_ts)?;
     Ok(())
 }
 

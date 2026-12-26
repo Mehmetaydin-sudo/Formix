@@ -16,4 +16,7 @@ pub enum DesignerError {
 
     #[error("widget id '{0}' is already in use")]
     DuplicateWidgetId(String),
+
+    #[error("invalid design tokens input: {0}")]
+    InvalidTokens(String),
 }
